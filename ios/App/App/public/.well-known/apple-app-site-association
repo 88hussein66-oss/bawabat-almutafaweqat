@@ -1,0 +1,19 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["TEAM_ID.iq.edu.abu_edwad_baneen"],
+        "components": [
+          {
+            "/": "/*",
+            "comment": "Universal Links for بوابة المتفوقات iOS app"
+          }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": ["TEAM_ID.iq.edu.abu_edwad_baneen"]
+  }
+}

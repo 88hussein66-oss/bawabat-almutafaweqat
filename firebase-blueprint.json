@@ -1,0 +1,419 @@
+{
+  "entities": {
+    "School": {
+      "title": "School",
+      "description": "Canonical single-school metadata for ثانوية المتفوقات الثانية في تربية ميسان.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "primaryAdminEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user role and student or admin linkage mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "student"] },
+        "linkedStudentId": { "type": "string", "maxLength": 128 },
+        "linkedAdminId": { "type": "string", "maxLength": 128 },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "linkedStudentId", "schoolId", "claimId", "createdAt", "updatedAt"]
+    },
+    "AdminProfile": {
+      "title": "AdminProfile",
+      "description": "Private admin/director/supervisor record containing optional email PII and credentials (admin/owner readable only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 32 },
+        "accessCode": { "type": "string", "maxLength": 64 },
+        "claimId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "roleLevel": { "type": "string", "enum": ["primary", "director", "supervisor"] },
+        "isPrimary": { "type": "boolean" },
+        "subjects": { "type": "array", "description": "Subject tags supervised by this staff member (max 20)." },
+        "active": { "type": "boolean" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "schoolName", "email", "displayName", "roleLevel", "isPrimary", "subjects", "active", "inviteId", "createdAt", "updatedAt"]
+    },
+    "SchoolContact": {
+      "title": "SchoolContact",
+      "description": "Public school staff contact projection without PII email for student direct-message recipient picker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "roleLevel": { "type": "string", "enum": ["primary", "director", "supervisor"] },
+        "isPrimary": { "type": "boolean" },
+        "subjects": { "type": "array", "description": "Subject tags supervised by this staff member (max 20)." },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "displayName", "roleLevel", "isPrimary", "subjects", "active", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Pre-authorized admin/director/supervisor invite keyed by SHA-256 of email or username+accessCode.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "roleLevel": { "type": "string", "enum": ["primary", "director", "supervisor"] },
+        "subjects": { "type": "array" },
+        "inviteType": { "type": "string", "enum": ["email", "code"] },
+        "targetAdminId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "schoolName", "email", "displayName", "roleLevel", "subjects", "status", "claimedByUid", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student school profile and credentials directory metadata (admin or linked student only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "gradeLevel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "section": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "parentPhone": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "accessCode": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "linkedEmail": { "type": "string", "maxLength": 160 },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "claimId": { "type": "string", "maxLength": 128 },
+        "hasAvatar": { "type": "boolean" },
+        "messagingBlocked": { "type": "boolean" },
+        "messagingBlockedReason": { "type": "string", "maxLength": 300 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "schoolName", "adminId", "fullName", "gradeLevel", "section", "parentPhone", "notes", "username", "accessCode", "linkedEmail", "linkedUid", "claimId", "hasAvatar", "messagingBlocked", "messagingBlockedReason", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "StudentClaim": {
+      "title": "StudentClaim",
+      "description": "One-time cryptographic claim token mapping sticker username+code or pre-entered email to studentId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimType": { "type": "string", "enum": ["code", "email"] },
+        "expectedEmail": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "schoolId", "claimType", "expectedEmail", "status", "claimedByUid", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "StudentAvatar": {
+      "title": "StudentAvatar",
+      "description": "Compressed profile avatar image stored separately from student list documents.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "dataBase64": { "type": "string", "minLength": 16, "maxLength": 500000 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "schoolId", "mimeType", "dataBase64", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "Grade": {
+      "title": "Grade",
+      "description": "Term or final grade record for a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentFullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "gradeLevel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "section": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "term": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "teacherNote": { "type": "string", "maxLength": 400 },
+        "createdByAdminId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByAdminName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdByAdminRole": { "type": "string", "enum": ["primary", "director", "supervisor"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "studentId", "studentFullName", "gradeLevel", "section", "subject", "score", "maxScore", "term", "teacherNote", "createdByAdminId", "createdByAdminName", "createdByAdminRole", "createdAt", "updatedAt"]
+    },
+    "SectionSchedule": {
+      "title": "SectionSchedule",
+      "description": "Shared weekly schedule period for a grade and section.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gradeLevel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "section": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "dayOfWeek": { "type": "string", "enum": ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "السبت"] },
+        "periodOrder": { "type": "number" },
+        "startTime": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "endTime": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "room": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "gradeLevel", "section", "dayOfWeek", "periodOrder", "startTime", "endTime", "subject", "teacherName", "room", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "StudentSchedule": {
+      "title": "StudentSchedule",
+      "description": "Individual student weekly schedule entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dayOfWeek": { "type": "string", "enum": ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "السبت"] },
+        "periodOrder": { "type": "number" },
+        "startTime": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "endTime": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "room": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "studentId", "dayOfWeek", "periodOrder", "startTime", "endTime", "subject", "teacherName", "room", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Exam schedule item assigned to a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "examDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "examTime": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "hall": { "type": "string", "maxLength": 60 },
+        "syllabus": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "studentId", "subject", "examDate", "examTime", "hall", "syllabus", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "School or personal notice directed to a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "priority": { "type": "string", "enum": ["normal", "important", "urgent"] },
+        "isRead": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "studentId", "title", "body", "priority", "isRead", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SchoolFile": {
+      "title": "SchoolFile",
+      "description": "Metadata for an uploaded file scoped to school, grade, section, or student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetScope": { "type": "string", "enum": ["school", "grade", "section", "student"] },
+        "targetGrade": { "type": "string", "maxLength": 60 },
+        "targetSection": { "type": "string", "maxLength": 30 },
+        "targetStudentId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "fileSize": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "targetScope", "targetGrade", "targetSection", "targetStudentId", "title", "description", "originalName", "mimeType", "fileSize", "chunkCount", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FileChunk": {
+      "title": "FileChunk",
+      "description": "Chunked base64 payload (<= 700KB) for a SchoolFile or ScheduleImage.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "createdByUid", "createdAt"]
+    },
+    "ScheduleImage": {
+      "title": "ScheduleImage",
+      "description": "Metadata for a timetable image scoped to school, grade, section, or student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetScope": { "type": "string", "enum": ["school", "grade", "section", "student"] },
+        "targetGrade": { "type": "string", "maxLength": 60 },
+        "targetSection": { "type": "string", "maxLength": 30 },
+        "targetStudentId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "fileSize": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "targetScope", "targetGrade", "targetSection", "targetStudentId", "title", "originalName", "mimeType", "fileSize", "chunkCount", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Strictly private message between one student and one supervisor/director.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentFullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "studentGradeLevel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "studentSection": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "recipientAdminId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientAdminName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "recipientAdminRole": { "type": "string", "enum": ["primary", "director", "supervisor"] },
+        "senderRole": { "type": "string", "enum": ["student", "admin"] },
+        "senderAdminId": { "type": "string", "maxLength": 128 },
+        "senderDisplayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "isReadByAdmin": { "type": "boolean" },
+        "isReadByStudent": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "studentId", "studentFullName", "studentGradeLevel", "studentSection", "recipientAdminId", "recipientAdminName", "recipientAdminRole", "senderRole", "senderAdminId", "senderDisplayName", "subject", "body", "isReadByAdmin", "isReadByStudent", "createdByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Canonical school profile document."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User authentication profile linking UID to studentId or admin role."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminProfile" },
+      "description": "Admin/director/supervisor profiles with PII email isolated from students."
+    },
+    "/schoolContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/SchoolContact" },
+      "description": "Non-PII staff contact projection for student private messaging picker."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Pending invites for directors/supervisors keyed by SHA-256 of email."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student directory profiles and login claim codes."
+    },
+    "/studentClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/StudentClaim" },
+      "description": "One-time cryptographic claim tokens for linking a Google account to a student record."
+    },
+    "/studentAvatars/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentAvatar" },
+      "description": "Compressed profile avatar base64 image per student."
+    },
+    "/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/Grade" },
+      "description": "Student term and final grade records."
+    },
+    "/sectionSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/SectionSchedule" },
+      "description": "Shared weekly timetable slots by grade and section."
+    },
+    "/studentSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/StudentSchedule" },
+      "description": "Per-student custom weekly timetable slots."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Student exam schedules."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/Notice" },
+      "description": "Notices delivered to students."
+    },
+    "/schoolFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/SchoolFile" },
+      "description": "School files metadata."
+    },
+    "/schoolFiles/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FileChunk" },
+      "description": "Base64 payload chunks for SchoolFile."
+    },
+    "/scheduleImages/{imageId}": {
+      "schema": { "$ref": "#/entities/ScheduleImage" },
+      "description": "Schedule timetable images metadata."
+    },
+    "/scheduleImages/{imageId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FileChunk" },
+      "description": "Base64 payload chunks for ScheduleImage."
+    },
+    "/directMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private 1-to-1 direct messages between a student and a chosen supervisor/director."
+    }
+  }
+}

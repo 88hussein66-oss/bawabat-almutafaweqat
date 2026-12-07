@@ -1,0 +1,8 @@
+{
+  "name": "بوابة المتفوقات",
+  "description": "بوابة المتفوقات الإلكترونية الخاصة بثانوية المتفوقات الثانية في تربية ميسان لإدارة حسابات الطلبة وسجل الدرجات الفصلية والنهائية والجداول والتبليغات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

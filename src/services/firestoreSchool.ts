@@ -1,0 +1,4089 @@
+import {
+  GoogleAuthProvider,
+  type User,
+  signInAnonymously,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  type DocumentData,
+  type QuerySnapshot,
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import ExcelJS from 'exceljs';
+import { OperationType, appleProvider, auth, db, handleFirestoreError } from '../firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  type AccountCredentialIndexEntry,
+  type AccountCredentialRole,
+  type AdminAccount,
+  type AdminRoleLevel,
+  type AdminSummary,
+  type BulkStudentImportRow,
+  CANONICAL_SCHOOL_NAME,
+  type DayOfWeek,
+  type DirectMessageItem,
+  type ExamScheduleItem,
+  type FileTargetScope,
+  type GradeRecord,
+  type NoticeItem,
+  type NoticePriority,
+  type ScheduleImageItem,
+  type SchoolContactAdmin,
+  type SchoolFileItem,
+  type SchoolGradebookItem,
+  type SectionScheduleItem,
+  type StudentCredentialDirectoryItem,
+  type StudentPortalData,
+  type StudentProfile,
+  type StudentSummary,
+  type WeeklyScheduleItem,
+  type LoginPortalTab,
+  buildUsernameConflictAlert,
+  calculateGradeSummary,
+  checkLoginRoleTabAccess,
+  findUsernameConflicts,
+  generateReadableStudentPassword,
+  generateUsernameSuggestions,
+  parseStudentImportRowsFromText,
+  sha256HexSync,
+  sortExams,
+  sortNotices,
+  sortStudentsByGradeSectionName,
+  sortWeeklySchedule,
+  transliterateToUsernameBase,
+} from '../utils/schoolLogic';
+
+export const PRIMARY_ADMIN_EMAIL = '88hussein66@gmail.com';
+export const CANONICAL_SCHOOL_ID = 'main_school';
+
+export const UNREGISTERED_EMAIL_STUDENT_MESSAGE =
+  'هذا البريد الإلكتروني غير مسجل من قبل الإدارة أو المشرف. يرجى استخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.';
+
+export const UNREGISTERED_EMAIL_ADMIN_MESSAGE =
+  'هذا البريد الإلكتروني غير مسجل في قائمة الإدارة أو المشرفين. يمكنكِ الدخول باسم المستخدم وكلمة المرور الإدارية أو التواصل مع الأدمن الرئيسي لإضافة بريدكِ.';
+
+export type ResolvedSession =
+  | {
+      status: 'authenticated';
+      session: {
+        token: string;
+        user:
+          | {
+              role: 'admin';
+              id: string;
+              schoolId: string;
+              fullName: string;
+              schoolName: string;
+              roleLevel: AdminRoleLevel;
+              isPrimary: boolean;
+              email: string;
+            }
+          | {
+              role: 'student';
+              id: string;
+              schoolId: string | null;
+              fullName: string;
+              schoolName: string;
+              gradeLevel: string;
+              section: string;
+              email: string;
+            };
+      };
+    }
+  | {
+      status: 'unregistered_email';
+      email: string;
+      message: string;
+    }
+  | {
+      status: 'unauthenticated';
+      message?: string;
+    };
+
+function createSafeId(prefix: string): string {
+  const rand =
+    typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 14)
+      : Math.random().toString(36).slice(2, 14);
+  const raw = `${prefix}_${Date.now().toString(36)}_${rand}`;
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 96);
+}
+
+function tsToIso(val: unknown): string {
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString();
+  }
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return val;
+  }
+  return new Date().toISOString();
+}
+
+function normalizeEmail(email: string | null | undefined): string {
+  return (email ?? '').trim().toLowerCase();
+}
+
+export function isBootstrappedAdminEmail(email: string | null | undefined): boolean {
+  return normalizeEmail(email) === PRIMARY_ADMIN_EMAIL;
+}
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GoogleTokenClient {
+  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (resp: GoogleTokenResponse) => void;
+            error_callback?: (err: { type?: string; message?: string }) => void;
+          }) => GoogleTokenClient;
+        };
+      };
+    };
+  }
+}
+
+let googleGsiLoadPromise: Promise<void> | null = null;
+
+function loadGoogleIdentityServices(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Google Sign-In requires a browser context.'));
+  }
+  if (window.google?.accounts?.oauth2?.initTokenClient) {
+    return Promise.resolve();
+  }
+  if (googleGsiLoadPromise) {
+    return googleGsiLoadPromise;
+  }
+
+  googleGsiLoadPromise = new Promise<void>((resolve, reject) => {
+    const finishIfReady = () => {
+      if (window.google?.accounts?.oauth2?.initTokenClient) {
+        resolve();
+        return true;
+      }
+      return false;
+    };
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src^="https://accounts.google.com/gsi/client"]'
+    );
+    const script = existing ?? document.createElement('script');
+
+    const timeout = window.setTimeout(() => {
+      googleGsiLoadPromise = null;
+      reject(new Error('تعذر تحميل خدمة الدخول عبر Google، يرجى المحاولة مرة أخرى أو استخدام اسم المستخدم وكلمة المرور.'));
+    }, 12000);
+
+    const onLoaded = () => {
+      window.clearTimeout(timeout);
+      if (finishIfReady()) return;
+      googleGsiLoadPromise = null;
+      reject(new Error('تعذر تهيئة خدمة الدخول عبر Google حالياً.'));
+    };
+
+    const onError = () => {
+      window.clearTimeout(timeout);
+      googleGsiLoadPromise = null;
+      reject(new Error('تعذر الاتصال بخدمة الدخول عبر Google، يرجى التحقق من الإنترنت أو الدخول باسم المستخدم وكلمة المرور.'));
+    };
+
+    if (existing) {
+      if (finishIfReady()) {
+        window.clearTimeout(timeout);
+        return;
+      }
+      existing.addEventListener('load', onLoaded, { once: true });
+      existing.addEventListener('error', onError, { once: true });
+      return;
+    }
+
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.addEventListener('load', onLoaded, { once: true });
+    script.addEventListener('error', onError, { once: true });
+    document.head.appendChild(script);
+  });
+
+  return googleGsiLoadPromise;
+}
+
+function isNativeCapacitorRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(
+      (
+        window as unknown as {
+          Capacitor?: { isNativePlatform?: () => boolean };
+        }
+      ).Capacitor?.isNativePlatform?.()
+    )
+  );
+}
+
+export async function signInWithGoogleAccount(): Promise<User> {
+  await loadGoogleIdentityServices();
+  const oauth2 = window.google?.accounts?.oauth2;
+  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId?.trim() || '';
+  if (!oauth2?.initTokenClient || !clientId) {
+    throw new Error('تعذر تهيئة خدمة تسجيل الدخول عبر Google، يرجى استخدام اسم المستخدم وكلمة المرور.');
+  }
+
+  const isNative = isNativeCapacitorRuntime();
+  const accessToken = await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const tokenClient = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'openid email profile',
+      callback: (resp) => {
+        if (settled) return;
+        settled = true;
+        if (resp.access_token) {
+          resolve(resp.access_token);
+          return;
+        }
+        if (resp.error === 'access_denied') {
+          reject(new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.'));
+          return;
+        }
+        reject(
+          new Error(
+            isNative
+              ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+              : 'تعذر إتمام تسجيل الدخول عبر Google، يرجى المحاولة مرة أخرى.'
+          )
+        );
+      },
+      error_callback: (err) => {
+        if (settled) return;
+        settled = true;
+        if (err?.type === 'popup_closed') {
+          reject(new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.'));
+          return;
+        }
+        if (err?.type === 'popup_failed_to_open') {
+          reject(
+            new Error(
+              isNative
+                ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+                : 'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها والمحاولة مرة أخرى.'
+            )
+          );
+          return;
+        }
+        reject(
+          new Error(
+            isNative
+              ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+              : 'تعذر فتح نافذة تسجيل الدخول عبر Google، يمكنكِ الدخول باسم المستخدم وكلمة المرور.'
+          )
+        );
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
+  });
+
+  const credential = GoogleAuthProvider.credential(null, accessToken);
+  const cred = await signInWithCredential(auth, credential);
+  if (!cred.user.email || !cred.user.emailVerified) {
+    await signOut(auth).catch(() => {});
+    throw new Error('يجب استخدام حساب Google موثّق بالبريد الإلكتروني.');
+  }
+  return cred.user;
+}
+
+export async function signInWithAppleAccount(): Promise<User> {
+  const isNative = isNativeCapacitorRuntime();
+  try {
+    const cred = await signInWithPopup(auth, appleProvider);
+    if (!cred.user.email || !cred.user.emailVerified) {
+      await signOut(auth).catch(() => {});
+      throw new Error('يجب استخدام حساب Apple موثّق ومشاركة البريد الإلكتروني لإتمام تسجيل الدخول.');
+    }
+    return cred.user;
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      throw new Error(
+        'يتطلب تسجيل الدخول عبر Apple تفعيل مزوّد «Apple» في إعدادات المصادقة لقاعدة البيانات، أو يمكنكِ الدخول باسم المستخدم وكلمة المرور أو عبر Google.'
+      );
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      throw new Error(
+        'هذا البريد الإلكتروني مرتبط بطريقة دخول أخرى (مثل Google). يرجى الدخول بالطريقة السابقة أو باسم المستخدم وكلمة المرور.'
+      );
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Apple قبل إتمامها.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        isNative
+          ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+          : 'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها والمحاولة مرة أخرى.'
+      );
+    }
+    if (
+      code === 'auth/unauthorized-domain' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      isNative
+    ) {
+      throw new Error(
+        'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+      );
+    }
+    const rawMsg = err instanceof Error ? err.message : '';
+    if (rawMsg && /firebaseapp\.com|total-research/i.test(rawMsg)) {
+      throw new Error('تعذر إتمام تسجيل الدخول عبر Apple، يمكنكِ الدخول باسم المستخدم وكلمة المرور.');
+    }
+    throw err;
+  }
+}
+
+export async function signOutAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+let activeCredentialLoginPromise: Promise<unknown> | null = null;
+let activeOAuthTabLoginPromise: Promise<ResolvedSession> | null = null;
+const inFlightResolveByUid = new Map<string, Promise<ResolvedSession>>();
+
+export async function signInWithGoogleForTab(
+  selectedTab: LoginPortalTab
+): Promise<ResolvedSession> {
+  const run = (async (): Promise<ResolvedSession> => {
+    const fbUser = await signInWithGoogleAccount();
+    return resolveAuthenticatedSessionInternal(fbUser, selectedTab);
+  })();
+  activeOAuthTabLoginPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (activeOAuthTabLoginPromise === run) {
+      activeOAuthTabLoginPromise = null;
+    }
+  }
+}
+
+export async function signInWithAppleForTab(
+  selectedTab: LoginPortalTab
+): Promise<ResolvedSession> {
+  const run = (async (): Promise<ResolvedSession> => {
+    const fbUser = await signInWithAppleAccount();
+    return resolveAuthenticatedSessionInternal(fbUser, selectedTab);
+  })();
+  activeOAuthTabLoginPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (activeOAuthTabLoginPromise === run) {
+      activeOAuthTabLoginPromise = null;
+    }
+  }
+}
+
+export async function resolveAuthenticatedSession(
+  firebaseUser: User,
+  expectedTab?: LoginPortalTab
+): Promise<ResolvedSession> {
+  if (firebaseUser.isAnonymous && activeCredentialLoginPromise) {
+    try {
+      await activeCredentialLoginPromise;
+    } catch {
+      // credential login failed and signed out
+    }
+    if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
+      return { status: 'unauthenticated' };
+    }
+  }
+
+  if (!expectedTab && activeOAuthTabLoginPromise) {
+    try {
+      const oauthResolved = await activeOAuthTabLoginPromise;
+      if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
+        return { status: 'unauthenticated' };
+      }
+      return oauthResolved;
+    } catch {
+      return { status: 'unauthenticated' };
+    }
+  }
+
+  if (!expectedTab) {
+    const existing = inFlightResolveByUid.get(firebaseUser.uid);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const run = resolveAuthenticatedSessionInternal(firebaseUser, expectedTab).finally(() => {
+    if (!expectedTab && inFlightResolveByUid.get(firebaseUser.uid) === run) {
+      inFlightResolveByUid.delete(firebaseUser.uid);
+    }
+  });
+  if (!expectedTab) {
+    inFlightResolveByUid.set(firebaseUser.uid, run);
+  }
+  return run;
+}
+
+async function resolveAuthenticatedSessionInternal(
+  firebaseUser: User,
+  expectedTab?: LoginPortalTab
+): Promise<ResolvedSession> {
+  const uid = firebaseUser.uid;
+
+  // 0. Existing Anonymous (Username + Password) Student or Admin Session
+  if (firebaseUser.isAnonymous) {
+    try {
+      const userSnap = await getDoc(doc(db, 'users', uid));
+      if (userSnap.exists()) {
+        const userData = userSnap.data();
+        const userClaimId = String(userData.claimId || '');
+
+        if (userData.role === 'admin') {
+          const linkedAdminId = String(userData.linkedAdminId || '');
+          if (linkedAdminId && userClaimId) {
+            const adminSnap = await getDoc(doc(db, 'admins', linkedAdminId));
+            if (adminSnap.exists()) {
+              const adm = adminSnap.data();
+              if (adm.active === true && String(adm.claimId || '') === userClaimId) {
+                if (expectedTab) {
+                  const access = checkLoginRoleTabAccess('admin', expectedTab);
+                  if (!access.allowed) {
+                    await signOut(auth).catch(() => {});
+                    return { status: 'unauthenticated', message: access.message };
+                  }
+                }
+                const roleLevel: AdminRoleLevel =
+                  adm.roleLevel === 'primary' || adm.roleLevel === 'director'
+                    ? adm.roleLevel
+                    : 'supervisor';
+                return {
+                  status: 'authenticated',
+                  session: {
+                    token: uid,
+                    user: {
+                      role: 'admin',
+                      id: linkedAdminId,
+                      schoolId: String(adm.schoolId || CANONICAL_SCHOOL_ID),
+                      fullName: String(adm.displayName || 'إدارة المدرسة'),
+                      schoolName: String(adm.schoolName || CANONICAL_SCHOOL_NAME),
+                      roleLevel,
+                      isPrimary: Boolean(adm.isPrimary) && roleLevel === 'primary',
+                      email: String(adm.email || ''),
+                    },
+                  },
+                };
+              }
+            }
+          }
+        }
+
+        const studentId = String(userData.linkedStudentId || '');
+        if (userData.role === 'student' && studentId && userClaimId) {
+          const studentSnap = await getDoc(doc(db, 'students', studentId));
+          if (
+            studentSnap.exists() &&
+            String(studentSnap.data().claimId || '') === userClaimId
+          ) {
+            if (expectedTab) {
+              const access = checkLoginRoleTabAccess('student', expectedTab);
+              if (!access.allowed) {
+                await signOut(auth).catch(() => {});
+                return { status: 'unauthenticated', message: access.message };
+              }
+            }
+            const st = studentSnap.data();
+            return {
+              status: 'authenticated',
+              session: {
+                token: uid,
+                user: {
+                  role: 'student',
+                  id: studentId,
+                  schoolId: String(st.schoolId || CANONICAL_SCHOOL_ID),
+                  fullName: String(st.fullName || ''),
+                  schoolName: String(st.schoolName || CANONICAL_SCHOOL_NAME),
+                  gradeLevel: String(st.gradeLevel || ''),
+                  section: String(st.section || 'شعبة أ'),
+                  email: String(st.linkedEmail || ''),
+                },
+              },
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to sign out stale/invalid anonymous session
+    }
+    await signOut(auth).catch(() => {});
+    return { status: 'unauthenticated' };
+  }
+
+  const email = normalizeEmail(firebaseUser.email);
+  if (!email || !firebaseUser.emailVerified) {
+    await signOut(auth).catch(() => {});
+    return {
+      status: 'unauthenticated',
+      message: 'يرجى تسجيل الدخول بحساب موثّق بالبريد الإلكتروني (Google أو Apple).',
+    };
+  }
+
+  // Read current canonical school doc to know the linked Primary Admin Email (fallback: PRIMARY_ADMIN_EMAIL)
+  const schoolRef = doc(db, 'schools', CANONICAL_SCHOOL_ID);
+  let schoolExists = false;
+  let schoolPrimaryEmail = PRIMARY_ADMIN_EMAIL;
+  try {
+    const schoolSnap = await getDoc(schoolRef);
+    if (schoolSnap.exists()) {
+      schoolExists = true;
+      const configuredEmail = normalizeEmail(String(schoolSnap.data().primaryAdminEmail || ''));
+      if (configuredEmail && configuredEmail.includes('@')) {
+        schoolPrimaryEmail = configuredEmail;
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `schools/${CANONICAL_SCHOOL_ID}`);
+  }
+
+  // 1. Primary Admin (current primaryAdminEmail on schools/main_school, initially 88hussein66@gmail.com)
+  if (email === schoolPrimaryEmail) {
+    if (expectedTab === 'student') {
+      await signOut(auth).catch(() => {});
+      return {
+        status: 'unauthenticated',
+        message: checkLoginRoleTabAccess('admin', 'student').message,
+      };
+    }
+
+    const userRef = doc(db, 'users', uid);
+    let userDocData: DocumentData | null = null;
+    try {
+      const userSnap = await getDoc(userRef);
+      if (userSnap.exists()) userDocData = userSnap.data();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+    }
+
+    const existingLinkedAdminId =
+      userDocData?.role === 'admin' && typeof userDocData.linkedAdminId === 'string' && userDocData.linkedAdminId
+        ? String(userDocData.linkedAdminId)
+        : '';
+    const canonicalAdminId = existingLinkedAdminId || uid;
+    const adminRef = doc(db, 'admins', canonicalAdminId);
+    const contactRef = doc(db, 'schoolContacts', canonicalAdminId);
+
+    let adminData: DocumentData | null = null;
+    try {
+      const adminSnap = await getDoc(adminRef);
+      if (adminSnap.exists()) {
+        adminData = adminSnap.data();
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `admins/${canonicalAdminId}`);
+    }
+
+    const displayName =
+      String(adminData?.displayName || '').trim() ||
+      (firebaseUser.displayName ?? '').trim().slice(0, 80) ||
+      'الأدمن الرئيسي';
+
+    const needsSchoolBootstrap = !schoolExists;
+    const needsAdminCreate = !adminData;
+    const needsAdminUpgrade =
+      Boolean(adminData) &&
+      (!adminData!.isPrimary ||
+        adminData!.roleLevel !== 'primary' ||
+        adminData!.active !== true ||
+        normalizeEmail(String(adminData!.email || '')) !== email);
+    const needsUserSync =
+      !userDocData ||
+      userDocData.role !== 'admin' ||
+      String(userDocData.linkedAdminId || '') !== canonicalAdminId ||
+      normalizeEmail(String(userDocData.email || '')) !== email;
+
+    if (needsSchoolBootstrap || needsAdminCreate || needsAdminUpgrade || needsUserSync) {
+      const batch = writeBatch(db);
+      if (!schoolExists) {
+        batch.set(schoolRef, {
+          id: CANONICAL_SCHOOL_ID,
+          name: CANONICAL_SCHOOL_NAME,
+          primaryAdminEmail: email,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!adminData) {
+        batch.set(adminRef, {
+          id: canonicalAdminId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          schoolName: CANONICAL_SCHOOL_NAME,
+          email,
+          username: '',
+          accessCode: '',
+          claimId: '',
+          displayName,
+          roleLevel: 'primary',
+          isPrimary: true,
+          subjects: [],
+          active: true,
+          inviteId: 'self',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(contactRef, {
+          id: canonicalAdminId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          displayName,
+          roleLevel: 'primary',
+          isPrimary: true,
+          subjects: [],
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (needsAdminUpgrade) {
+        batch.update(adminRef, {
+          email,
+          roleLevel: 'primary',
+          isPrimary: true,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(contactRef, {
+          roleLevel: 'primary',
+          isPrimary: true,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!userDocData) {
+        batch.set(userRef, {
+          uid,
+          email,
+          displayName,
+          role: 'admin',
+          linkedStudentId: '',
+          linkedAdminId: canonicalAdminId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          claimId: 'self',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (needsUserSync) {
+        batch.update(userRef, {
+          email,
+          displayName,
+          role: 'admin',
+          linkedStudentId: '',
+          linkedAdminId: canonicalAdminId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          claimId: 'self',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `admins/${canonicalAdminId}`);
+      }
+      adminData = {
+        ...(adminData ?? {}),
+        id: canonicalAdminId,
+        schoolId: CANONICAL_SCHOOL_ID,
+        schoolName: CANONICAL_SCHOOL_NAME,
+        displayName,
+        roleLevel: 'primary',
+        isPrimary: true,
+      };
+    }
+
+    return {
+      status: 'authenticated',
+      session: {
+        token: uid,
+        user: {
+          role: 'admin',
+          id: canonicalAdminId,
+          schoolId: String(adminData?.schoolId || CANONICAL_SCHOOL_ID),
+          fullName: String(adminData?.displayName || displayName),
+          schoolName: String(adminData?.schoolName || CANONICAL_SCHOOL_NAME),
+          roleLevel: 'primary',
+          isPrimary: true,
+          email,
+        },
+      },
+    };
+  }
+
+  // 2. Existing Linked or Direct Admin/Director/Supervisor document
+  try {
+    let resolvedAdminId = uid;
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    if (userSnap.exists()) {
+      const uData = userSnap.data();
+      if (uData.role === 'admin' && typeof uData.linkedAdminId === 'string' && uData.linkedAdminId) {
+        resolvedAdminId = String(uData.linkedAdminId);
+      }
+    }
+
+    const adminSnap = await getDoc(doc(db, 'admins', resolvedAdminId));
+    if (adminSnap.exists()) {
+      const data = adminSnap.data();
+      const admEmail = normalizeEmail(String(data.email || ''));
+      if (data.active === true && (!admEmail || admEmail === email)) {
+        if (expectedTab === 'student') {
+          await signOut(auth).catch(() => {});
+          return {
+            status: 'unauthenticated',
+            message: checkLoginRoleTabAccess('admin', 'student').message,
+          };
+        }
+        const roleLevel: AdminRoleLevel =
+          data.roleLevel === 'primary' && email === schoolPrimaryEmail
+            ? 'primary'
+            : data.roleLevel === 'director' || data.roleLevel === 'primary'
+            ? 'director'
+            : 'supervisor';
+        return {
+          status: 'authenticated',
+          session: {
+            token: uid,
+            user: {
+              role: 'admin',
+              id: resolvedAdminId,
+              schoolId: String(data.schoolId || CANONICAL_SCHOOL_ID),
+              fullName: String(data.displayName || 'مشرفة المدرسة'),
+              schoolName: String(data.schoolName || CANONICAL_SCHOOL_NAME),
+              roleLevel,
+              isPrimary: roleLevel === 'primary',
+              email,
+            },
+          },
+        };
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `admins/${uid}`);
+  }
+
+  // 3. Pending Admin/Supervisor Invite matching verified Google/Apple email
+  const adminInviteId = sha256HexSync(`admin:${email}`);
+  try {
+    const inviteSnap = await getDoc(doc(db, 'adminInvites', adminInviteId));
+    if (inviteSnap.exists()) {
+      const inv = inviteSnap.data();
+      if (inv.status === 'pending' && normalizeEmail(String(inv.email)) === email) {
+        if (expectedTab === 'student') {
+          await signOut(auth).catch(() => {});
+          return {
+            status: 'unauthenticated',
+            message: checkLoginRoleTabAccess('admin', 'student').message,
+          };
+        }
+        const targetAdminId = String(inv.targetAdminId || '').trim();
+        const roleLevel: AdminRoleLevel =
+          inv.roleLevel === 'director' ? 'director' : 'supervisor';
+        const displayName = String(inv.displayName || firebaseUser.displayName || 'مشرفة المدرسة').slice(0, 80);
+        const subjects = Array.isArray(inv.subjects) ? inv.subjects.slice(0, 20).map(String) : [];
+
+        if (targetAdminId) {
+          const targetSnap = await getDoc(doc(db, 'admins', targetAdminId));
+          if (targetSnap.exists() && targetSnap.data().active === true) {
+            const targetData = targetSnap.data();
+            const resolvedRole: AdminRoleLevel =
+              targetData.roleLevel === 'director' ? 'director' : 'supervisor';
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'users', uid), {
+              uid,
+              email,
+              displayName: String(targetData.displayName || displayName).slice(0, 100),
+              role: 'admin',
+              linkedStudentId: '',
+              linkedAdminId: targetAdminId,
+              schoolId: String(targetData.schoolId || CANONICAL_SCHOOL_ID),
+              claimId: adminInviteId,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.update(doc(db, 'adminInvites', adminInviteId), {
+              status: 'claimed',
+              claimedByUid: uid,
+              updatedAt: serverTimestamp(),
+            });
+            await batch.commit();
+            return {
+              status: 'authenticated',
+              session: {
+                token: uid,
+                user: {
+                  role: 'admin',
+                  id: targetAdminId,
+                  schoolId: String(targetData.schoolId || CANONICAL_SCHOOL_ID),
+                  fullName: String(targetData.displayName || displayName),
+                  schoolName: String(targetData.schoolName || CANONICAL_SCHOOL_NAME),
+                  roleLevel: resolvedRole,
+                  isPrimary: false,
+                  email,
+                },
+              },
+            };
+          }
+        } else {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'admins', uid), {
+            id: uid,
+            schoolId: String(inv.schoolId || CANONICAL_SCHOOL_ID),
+            schoolName: String(inv.schoolName || CANONICAL_SCHOOL_NAME),
+            email,
+            username: '',
+            accessCode: '',
+            claimId: '',
+            displayName,
+            roleLevel,
+            isPrimary: false,
+            subjects,
+            active: true,
+            inviteId: adminInviteId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'schoolContacts', uid), {
+            id: uid,
+            schoolId: String(inv.schoolId || CANONICAL_SCHOOL_ID),
+            displayName,
+            roleLevel,
+            isPrimary: false,
+            subjects,
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'users', uid), {
+            uid,
+            email,
+            displayName,
+            role: 'admin',
+            linkedStudentId: '',
+            linkedAdminId: uid,
+            schoolId: String(inv.schoolId || CANONICAL_SCHOOL_ID),
+            claimId: adminInviteId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'adminInvites', adminInviteId), {
+            status: 'claimed',
+            claimedByUid: uid,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          return {
+            status: 'authenticated',
+            session: {
+              token: uid,
+              user: {
+                role: 'admin',
+                id: uid,
+                schoolId: String(inv.schoolId || CANONICAL_SCHOOL_ID),
+                fullName: displayName,
+                schoolName: String(inv.schoolName || CANONICAL_SCHOOL_NAME),
+                roleLevel,
+                isPrimary: false,
+                email,
+              },
+            },
+          };
+        }
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `adminInvites/${adminInviteId}`);
+  }
+
+  // 4. Existing Linked Student User (must still match pre-assigned linkedEmail)
+  try {
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    if (userSnap.exists()) {
+      const userData = userSnap.data();
+      const studentId = String(userData.linkedStudentId || '');
+      if (userData.role === 'student' && studentId) {
+        const studentSnap = await getDoc(doc(db, 'students', studentId));
+        if (studentSnap.exists()) {
+          const st = studentSnap.data();
+          const stEmail = normalizeEmail(String(st.linkedEmail || ''));
+          if (st.linkedUid === uid && stEmail === email) {
+            if (expectedTab === 'admin') {
+              await signOut(auth).catch(() => {});
+              return {
+                status: 'unauthenticated',
+                message: checkLoginRoleTabAccess('student', 'admin').message,
+              };
+            }
+            return {
+              status: 'authenticated',
+              session: {
+                token: uid,
+                user: {
+                  role: 'student',
+                  id: studentId,
+                  schoolId: String(st.schoolId || CANONICAL_SCHOOL_ID),
+                  fullName: String(st.fullName || ''),
+                  schoolName: String(st.schoolName || CANONICAL_SCHOOL_NAME),
+                  gradeLevel: String(st.gradeLevel || ''),
+                  section: String(st.section || 'شعبة أ'),
+                  email,
+                },
+              },
+            };
+          }
+        }
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+
+  // 5. Auto-claim Student by pre-assigned Google/Apple Email claim (preserves code claimId)
+  const emailClaimId = sha256HexSync(`email:${email}`);
+  try {
+    const claimSnap = await getDoc(doc(db, 'studentClaims', emailClaimId));
+    if (claimSnap.exists()) {
+      const claim = claimSnap.data();
+      if (
+        claim.status !== 'revoked' &&
+        normalizeEmail(String(claim.expectedEmail || '')) === email
+      ) {
+        if (expectedTab === 'admin') {
+          await signOut(auth).catch(() => {});
+          return {
+            status: 'unauthenticated',
+            message: checkLoginRoleTabAccess('student', 'admin').message,
+          };
+        }
+        if (claim.status === 'pending') {
+          const studentId = String(claim.studentId);
+          const schoolId = String(claim.schoolId || CANONICAL_SCHOOL_ID);
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'users', uid), {
+            uid,
+            email,
+            displayName: (firebaseUser.displayName ?? '').trim().slice(0, 100) || 'طالبة المتفوقات',
+            role: 'student',
+            linkedStudentId: studentId,
+            schoolId,
+            claimId: emailClaimId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'students', studentId), {
+            linkedUid: uid,
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'studentClaims', emailClaimId), {
+            status: 'claimed',
+            claimedByUid: uid,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+
+          const studentSnap = await getDoc(doc(db, 'students', studentId));
+          if (studentSnap.exists()) {
+            const st = studentSnap.data();
+            return {
+              status: 'authenticated',
+              session: {
+                token: uid,
+                user: {
+                  role: 'student',
+                  id: studentId,
+                  schoolId: String(st.schoolId || schoolId),
+                  fullName: String(st.fullName || ''),
+                  schoolName: String(st.schoolName || CANONICAL_SCHOOL_NAME),
+                  gradeLevel: String(st.gradeLevel || ''),
+                  section: String(st.section || 'شعبة أ'),
+                  email,
+                },
+              },
+            };
+          }
+        }
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `studentClaims/${emailClaimId}`);
+  }
+
+  // 6. Unregistered Google/Apple Email — sign out immediately and instruct per selected tab
+  await signOut(auth).catch(() => {});
+  return {
+    status: 'unregistered_email',
+    email,
+    message:
+      expectedTab === 'admin'
+        ? UNREGISTERED_EMAIL_ADMIN_MESSAGE
+        : UNREGISTERED_EMAIL_STUDENT_MESSAGE,
+  };
+}
+
+export async function signInStudentWithCredentialsFirestore(
+  username: string,
+  accessCode: string
+): Promise<Extract<ResolvedSession, { status: 'authenticated' }>['session']> {
+  const runSignIn = async (): Promise<
+    Extract<ResolvedSession, { status: 'authenticated' }>['session']
+  > => {
+    const cleanUser = username.trim().toLowerCase();
+    const cleanCode = accessCode.trim();
+    if (!cleanUser || !cleanCode) {
+      throw new Error('يرجى إدخال اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.');
+    }
+
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+    }
+
+    let fbUser: User;
+    try {
+      const cred = await signInAnonymously(auth);
+      fbUser = cred.user;
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+        throw new Error(
+          'يتطلب تسجيل الدخول باسم المستخدم وكلمة المرور تفعيل خيار «Anonymous / مجهول» في إعدادات المصادقة لقاعدة البيانات، أو استخدمي تسجيل الدخول ببريد Google أو Apple المسجل لدى الإدارة.'
+        );
+      }
+      throw new Error('تعذر الاتصال بخدمة التحقق السحابية، يرجى المحاولة مرة أخرى.');
+    }
+
+    const uid = fbUser.uid;
+    const claimId = sha256HexSync(`code:${cleanUser}:${cleanCode}`);
+
+    let claimData: DocumentData | null = null;
+    try {
+      const claimSnap = await getDoc(doc(db, 'studentClaims', claimId));
+      if (claimSnap.exists()) {
+        claimData = claimSnap.data();
+      }
+    } catch {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    }
+
+    if (!claimData || claimData.claimType !== 'code' || claimData.status === 'revoked') {
+      // Check if credentials belong to an Admin/Director/Supervisor account instead
+      try {
+        const adminCheckId = sha256HexSync(`admincode:${cleanUser}:${cleanCode}`);
+        const adminInvSnap = await getDoc(doc(db, 'adminInvites', adminCheckId));
+        if (
+          adminInvSnap.exists() &&
+          adminInvSnap.data().inviteType === 'code' &&
+          adminInvSnap.data().status !== 'revoked'
+        ) {
+          await signOut(auth).catch(() => {});
+          throw new Error(checkLoginRoleTabAccess('admin', 'student').message);
+        }
+      } catch (roleErr) {
+        if (
+          roleErr instanceof Error &&
+          roleErr.message === checkLoginRoleTabAccess('admin', 'student').message
+        ) {
+          throw roleErr;
+        }
+      }
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    }
+
+    const studentId = String(claimData.studentId || '');
+    const schoolId = String(claimData.schoolId || CANONICAL_SCHOOL_ID);
+    if (!studentId) {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    }
+
+    try {
+      await setDoc(doc(db, 'users', uid), {
+        uid,
+        email: '',
+        displayName: cleanUser.slice(0, 100),
+        role: 'student',
+        linkedStudentId: studentId,
+        schoolId,
+        claimId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور لم تعد صالحة، يرجى مراجعة إدارة المدرسة.');
+    }
+
+    let studentSnapData: DocumentData | null = null;
+    try {
+      const stSnap = await getDoc(doc(db, 'students', studentId));
+      if (stSnap.exists()) studentSnapData = stSnap.data();
+    } catch {
+      await signOut(auth).catch(() => {});
+      throw new Error('تعذر تحميل بيانات الطالبة، يرجى المحاولة مرة أخرى.');
+    }
+
+    if (!studentSnapData || String(studentSnapData.claimId || '') !== claimId) {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    }
+
+    return {
+      token: uid,
+      user: {
+        role: 'student',
+        id: studentId,
+        schoolId: String(studentSnapData.schoolId || schoolId),
+        fullName: String(studentSnapData.fullName || ''),
+        schoolName: String(studentSnapData.schoolName || CANONICAL_SCHOOL_NAME),
+        gradeLevel: String(studentSnapData.gradeLevel || ''),
+        section: String(studentSnapData.section || 'شعبة أ'),
+        email: String(studentSnapData.linkedEmail || ''),
+      },
+    };
+  };
+
+  const promise = runSignIn();
+  activeCredentialLoginPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (activeCredentialLoginPromise === promise) {
+      activeCredentialLoginPromise = null;
+    }
+  }
+}
+
+export async function signInAdminWithCredentialsFirestore(
+  username: string,
+  accessCode: string
+): Promise<Extract<ResolvedSession, { status: 'authenticated' }>['session']> {
+  const runSignIn = async (): Promise<
+    Extract<ResolvedSession, { status: 'authenticated' }>['session']
+  > => {
+    const cleanUser = username.trim().toLowerCase();
+    const cleanCode = accessCode.trim();
+    if (!cleanUser || !cleanCode) {
+      throw new Error('يرجى إدخال اسم المستخدم وكلمة المرور الإدارية.');
+    }
+
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+    }
+
+    let fbUser: User;
+    try {
+      const cred = await signInAnonymously(auth);
+      fbUser = cred.user;
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+        throw new Error(
+          'يتطلب تسجيل الدخول باسم المستخدم وكلمة المرور تفعيل خيار «Anonymous / مجهول» في إعدادات المصادقة، أو استخدمي تسجيل الدخول بالبريد المعتمد (Google أو Apple).'
+        );
+      }
+      throw new Error('تعذر الاتصال بخدمة التحقق السحابية، يرجى المحاولة مرة أخرى.');
+    }
+
+    const uid = fbUser.uid;
+    const claimId = sha256HexSync(`admincode:${cleanUser}:${cleanCode}`);
+
+    let inviteData: DocumentData | null = null;
+    try {
+      const invSnap = await getDoc(doc(db, 'adminInvites', claimId));
+      if (invSnap.exists()) {
+        inviteData = invSnap.data();
+      }
+    } catch {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة.');
+    }
+
+    if (
+      !inviteData ||
+      inviteData.inviteType !== 'code' ||
+      inviteData.status === 'revoked'
+    ) {
+      // Check if credentials belong to a Student account instead
+      try {
+        const studentCheckId = sha256HexSync(`code:${cleanUser}:${cleanCode}`);
+        const studentClaimSnap = await getDoc(doc(db, 'studentClaims', studentCheckId));
+        if (
+          studentClaimSnap.exists() &&
+          studentClaimSnap.data().claimType === 'code' &&
+          studentClaimSnap.data().status !== 'revoked'
+        ) {
+          await signOut(auth).catch(() => {});
+          throw new Error(checkLoginRoleTabAccess('student', 'admin').message);
+        }
+      } catch (roleErr) {
+        if (
+          roleErr instanceof Error &&
+          roleErr.message === checkLoginRoleTabAccess('student', 'admin').message
+        ) {
+          throw roleErr;
+        }
+      }
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة.');
+    }
+
+    const targetAdminId = String(inviteData.targetAdminId || '');
+    const schoolId = String(inviteData.schoolId || CANONICAL_SCHOOL_ID);
+    if (!targetAdminId) {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة.');
+    }
+
+    try {
+      await setDoc(doc(db, 'users', uid), {
+        uid,
+        email: '',
+        displayName: String(inviteData.displayName || cleanUser).slice(0, 100),
+        role: 'admin',
+        linkedStudentId: '',
+        linkedAdminId: targetAdminId,
+        schoolId,
+        claimId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await signOut(auth).catch(() => {});
+      throw new Error('بيانات الدخول الإدارية لم تعد صالحة أو تم إيقاف الحساب.');
+    }
+
+    let adminData: DocumentData | null = null;
+    try {
+      const admSnap = await getDoc(doc(db, 'admins', targetAdminId));
+      if (admSnap.exists()) adminData = admSnap.data();
+    } catch {
+      await signOut(auth).catch(() => {});
+      throw new Error('تعذر تحميل بيانات الحساب الإداري، يرجى المحاولة مرة أخرى.');
+    }
+
+    if (!adminData || adminData.active !== true || String(adminData.claimId || '') !== claimId) {
+      await signOut(auth).catch(() => {});
+      throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة أو تم تغييرها.');
+    }
+
+    const roleLevel: AdminRoleLevel =
+      adminData.roleLevel === 'primary' || adminData.roleLevel === 'director'
+        ? adminData.roleLevel
+        : 'supervisor';
+
+    return {
+      token: uid,
+      user: {
+        role: 'admin',
+        id: targetAdminId,
+        schoolId: String(adminData.schoolId || schoolId),
+        fullName: String(adminData.displayName || 'إدارة المدرسة'),
+        schoolName: String(adminData.schoolName || CANONICAL_SCHOOL_NAME),
+        roleLevel,
+        isPrimary: Boolean(adminData.isPrimary) && roleLevel === 'primary',
+        email: String(adminData.email || ''),
+      },
+    };
+  };
+
+  const promise = runSignIn();
+  activeCredentialLoginPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (activeCredentialLoginPromise === promise) {
+      activeCredentialLoginPromise = null;
+    }
+  }
+}
+
+// ---------- Mapping Helpers ----------
+function mapStudentDoc(id: string, d: DocumentData): StudentProfile & {
+  username: string;
+  accessCode: string;
+  linkedEmail: string;
+  linkedUid: string;
+  hasAvatar: boolean;
+} {
+  const hasAvatar = Boolean(d.hasAvatar);
+  return {
+    id,
+    adminId: d.adminId ? String(d.adminId) : null,
+    schoolId: d.schoolId ? String(d.schoolId) : CANONICAL_SCHOOL_ID,
+    schoolName: String(d.schoolName || CANONICAL_SCHOOL_NAME),
+    fullName: String(d.fullName || ''),
+    gradeLevel: String(d.gradeLevel || ''),
+    section: String(d.section || 'شعبة أ'),
+    parentPhone: String(d.parentPhone || ''),
+    notes: String(d.notes || ''),
+    avatarUrl: hasAvatar ? `firestore:${id}:${tsToIso(d.updatedAt)}` : null,
+    messagingBlocked: Boolean(d.messagingBlocked),
+    messagingBlockedReason: String(d.messagingBlockedReason || ''),
+    createdAt: tsToIso(d.createdAt),
+    updatedAt: tsToIso(d.updatedAt),
+    username: String(d.username || ''),
+    accessCode: String(d.accessCode || ''),
+    linkedEmail: String(d.linkedEmail || ''),
+    linkedUid: String(d.linkedUid || ''),
+    hasAvatar,
+  };
+}
+
+function mapGradeDoc(id: string, d: DocumentData): SchoolGradebookItem {
+  return {
+    id,
+    studentId: String(d.studentId || ''),
+    studentFullName: String(d.studentFullName || ''),
+    gradeLevel: String(d.gradeLevel || ''),
+    section: String(d.section || 'شعبة أ'),
+    subject: String(d.subject || ''),
+    score: Number(d.score ?? 0),
+    maxScore: Number(d.maxScore ?? 100),
+    term: String(d.term || ''),
+    teacherNote: String(d.teacherNote || ''),
+    updatedAt: tsToIso(d.updatedAt),
+    createdByAdminId: d.createdByAdminId ? String(d.createdByAdminId) : null,
+    createdByAdminName: d.createdByAdminName ? String(d.createdByAdminName) : undefined,
+    createdByAdminRole:
+      d.createdByAdminRole === 'primary' ||
+      d.createdByAdminRole === 'director' ||
+      d.createdByAdminRole === 'supervisor'
+        ? d.createdByAdminRole
+        : 'supervisor',
+  };
+}
+
+function mapSectionScheduleDoc(id: string, d: DocumentData): SectionScheduleItem {
+  return {
+    id,
+    schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
+    gradeLevel: String(d.gradeLevel || ''),
+    section: String(d.section || 'شعبة أ'),
+    dayOfWeek: d.dayOfWeek as DayOfWeek,
+    periodOrder: Number(d.periodOrder ?? 1),
+    startTime: String(d.startTime || '08:00'),
+    endTime: String(d.endTime || '08:45'),
+    subject: String(d.subject || ''),
+    teacherName: String(d.teacherName || ''),
+    room: String(d.room || ''),
+  };
+}
+
+function mapStudentScheduleDoc(id: string, d: DocumentData): WeeklyScheduleItem {
+  return {
+    id,
+    studentId: String(d.studentId || ''),
+    dayOfWeek: d.dayOfWeek as DayOfWeek,
+    periodOrder: Number(d.periodOrder ?? 1),
+    startTime: String(d.startTime || '08:00'),
+    endTime: String(d.endTime || '08:45'),
+    subject: String(d.subject || ''),
+    teacherName: String(d.teacherName || ''),
+    room: String(d.room || ''),
+  };
+}
+
+function mapExamDoc(id: string, d: DocumentData): ExamScheduleItem {
+  return {
+    id,
+    studentId: String(d.studentId || ''),
+    subject: String(d.subject || ''),
+    examDate: String(d.examDate || ''),
+    examTime: String(d.examTime || ''),
+    hall: String(d.hall || ''),
+    syllabus: String(d.syllabus || ''),
+  };
+}
+
+function mapNoticeDoc(id: string, d: DocumentData): NoticeItem {
+  const pr = d.priority;
+  return {
+    id,
+    studentId: String(d.studentId || ''),
+    title: String(d.title || ''),
+    body: String(d.body || ''),
+    priority: pr === 'urgent' || pr === 'important' ? pr : 'normal',
+    isRead: Boolean(d.isRead),
+    createdAt: tsToIso(d.createdAt),
+  };
+}
+
+function mapSchoolFileDoc(id: string, d: DocumentData): SchoolFileItem {
+  return {
+    id,
+    schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
+    targetScope: d.targetScope as FileTargetScope,
+    targetGrade: String(d.targetGrade || ''),
+    targetSection: String(d.targetSection || ''),
+    targetStudentId: d.targetStudentId ? String(d.targetStudentId) : null,
+    title: String(d.title || ''),
+    description: String(d.description || ''),
+    originalName: String(d.originalName || ''),
+    mimeType: String(d.mimeType || 'application/octet-stream'),
+    fileSize: Number(d.fileSize ?? 0),
+    createdAt: tsToIso(d.createdAt),
+  };
+}
+
+function mapScheduleImageDoc(id: string, d: DocumentData): ScheduleImageItem {
+  return {
+    id,
+    schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
+    targetScope: d.targetScope as FileTargetScope,
+    targetGrade: String(d.targetGrade || ''),
+    targetSection: String(d.targetSection || ''),
+    targetStudentId: d.targetStudentId ? String(d.targetStudentId) : null,
+    title: String(d.title || ''),
+    originalName: String(d.originalName || ''),
+    mimeType: String(d.mimeType || 'image/png'),
+    fileSize: Number(d.fileSize ?? 0),
+    createdAt: tsToIso(d.createdAt),
+  };
+}
+
+function mapDirectMessageDoc(id: string, d: DocumentData): DirectMessageItem {
+  return {
+    id,
+    schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
+    studentId: String(d.studentId || ''),
+    studentFullName: String(d.studentFullName || ''),
+    studentGradeLevel: String(d.studentGradeLevel || ''),
+    studentSection: String(d.studentSection || ''),
+    recipientAdminId: String(d.recipientAdminId || ''),
+    recipientAdminName: String(d.recipientAdminName || ''),
+    recipientAdminRole:
+      d.recipientAdminRole === 'primary' || d.recipientAdminRole === 'director'
+        ? d.recipientAdminRole
+        : 'supervisor',
+    senderRole: d.senderRole === 'admin' ? 'admin' : 'student',
+    senderAdminId: d.senderAdminId ? String(d.senderAdminId) : null,
+    senderDisplayName: String(d.senderDisplayName || ''),
+    subject: String(d.subject || ''),
+    body: String(d.body || ''),
+    isReadByAdmin: Boolean(d.isReadByAdmin),
+    isReadByStudent: Boolean(d.isReadByStudent),
+    createdAt: tsToIso(d.createdAt),
+  };
+}
+
+// ---------- Avatar & File Blob Helpers ----------
+const avatarObjectUrlCache = new Map<string, string>();
+const fileBlobUrlCache = new Map<string, string>();
+
+export async function fetchFirestoreAvatarUrl(studentId: string, cacheKey?: string): Promise<string | null> {
+  const key = `${studentId}:${cacheKey ?? 'v1'}`;
+  const existing = avatarObjectUrlCache.get(key);
+  if (existing) return existing;
+  try {
+    const snap = await getDoc(doc(db, 'studentAvatars', studentId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const mime = String(data.mimeType || 'image/jpeg');
+    const b64 = String(data.dataBase64 || '');
+    if (!b64) return null;
+    const dataUrl = `data:${mime};base64,${b64}`;
+    avatarObjectUrlCache.set(key, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
+  }
+}
+
+export async function compressAvatarFileToBase64(
+  file: File
+): Promise<{ mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; dataBase64: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 320;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('تعذر معالجة الصورة الشخصية.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const commaIdx = dataUrl.indexOf(',');
+        const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        resolve({ mimeType: 'image/jpeg', dataBase64 });
+      };
+      img.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('فشلت قراءة الصورة المحددة.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadStudentAvatarFirestore(studentId: string, file: File): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const { mimeType, dataBase64 } = await compressAvatarFileToBase64(file);
+  if (dataBase64.length > 480000) {
+    throw new Error('حجم الصورة بعد الضغط كبير جداً، يرجى اختيار صورة أصغر.');
+  }
+  const avatarRef = doc(db, 'studentAvatars', studentId);
+  let exists = false;
+  try {
+    exists = (await getDoc(avatarRef)).exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `studentAvatars/${studentId}`);
+  }
+  const batch = writeBatch(db);
+  if (exists) {
+    batch.update(avatarRef, {
+      mimeType,
+      dataBase64,
+      updatedByUid: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(avatarRef, {
+      studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      mimeType,
+      dataBase64,
+      updatedByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  batch.update(doc(db, 'students', studentId), {
+    hasAvatar: true,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `studentAvatars/${studentId}`);
+  }
+}
+
+export async function removeStudentAvatarFirestore(studentId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  try {
+    await deleteDoc(doc(db, 'studentAvatars', studentId));
+  } catch {
+    // ignore if absent
+  }
+  try {
+    await updateDoc(doc(db, 'students', studentId), {
+      hasAvatar: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${studentId}`);
+  }
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binaryStr = atob(base64);
+  const len = binaryStr.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binaryStr.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function fetchChunkedBinaryBlob(
+  kind: 'schoolFiles' | 'scheduleImages',
+  docId: string,
+  mimeType: string
+): Promise<Blob> {
+  const cacheKey = `${kind}:${docId}`;
+  const cachedDataUrl = fileBlobUrlCache.get(cacheKey);
+  if (cachedDataUrl) {
+    const res = await fetch(cachedDataUrl);
+    return await res.blob();
+  }
+  const chunksPath = `${kind}/${docId}/chunks`;
+  let snap: QuerySnapshot<DocumentData>;
+  try {
+    snap = await getDocs(query(collection(db, kind, docId, 'chunks'), limit(40)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, chunksPath);
+  }
+  const sorted = snap.docs
+    .map((d) => d.data())
+    .sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+  const fullBase64 = sorted.map((c) => String(c.data ?? '')).join('');
+  if (!fullBase64) {
+    throw new Error('محتوى الملف غير متوفر.');
+  }
+  const bytes = base64ToUint8Array(fullBase64);
+  const copyBuffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copyBuffer).set(bytes);
+  return new Blob([copyBuffer], { type: mimeType });
+}
+
+export async function fetchChunkedImageObjectUrl(
+  kind: 'schoolFiles' | 'scheduleImages',
+  docId: string,
+  mimeType = 'image/png'
+): Promise<string | null> {
+  try {
+    const blob = await fetchChunkedBinaryBlob(kind, docId, mimeType);
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadFirestoreBlobFile(
+  kind: 'schoolFiles' | 'scheduleImages',
+  docId: string,
+  originalName: string,
+  mimeType: string
+): Promise<void> {
+  const blob = await fetchChunkedBinaryBlob(kind, docId, mimeType);
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = originalName || 'file';
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+const BASE64_CHUNK_SIZE = 600000;
+
+async function uploadChunkedPayload(input: {
+  parentCollection: 'schoolFiles' | 'scheduleImages';
+  docId: string;
+  metadata: Record<string, unknown>;
+  dataBase64: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const cleanB64 = input.dataBase64.trim();
+  const chunks: string[] = [];
+  for (let i = 0; i < cleanB64.length; i += BASE64_CHUNK_SIZE) {
+    chunks.push(cleanB64.slice(i, i + BASE64_CHUNK_SIZE));
+  }
+  if (chunks.length === 0 || chunks.length > 32) {
+    throw new Error('حجم الملف يتجاوز الحد المسموح به (10 ميجابايت).');
+  }
+
+  // Create parent metadata document first so chunk Master Gate get() succeeds
+  try {
+    await setDoc(doc(db, input.parentCollection, input.docId), {
+      ...input.metadata,
+      id: input.docId,
+      chunkCount: chunks.length,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `${input.parentCollection}/${input.docId}`);
+  }
+
+  for (let idx = 0; idx < chunks.length; idx += 1) {
+    const chunkId = `chunk_${idx}`;
+    try {
+      await setDoc(doc(db, input.parentCollection, input.docId, 'chunks', chunkId), {
+        index: idx,
+        data: chunks[idx],
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.CREATE,
+        `${input.parentCollection}/${input.docId}/chunks/${chunkId}`
+      );
+    }
+  }
+}
+
+// ---------- Admin Real-Time Subscriptions ----------
+export interface AdminLiveSnapshotState {
+  primaryAdminEmail: string;
+  schoolName: string;
+  students: StudentSummary[];
+  rawStudents: Array<ReturnType<typeof mapStudentDoc>>;
+  credentials: StudentCredentialDirectoryItem[];
+  credentialIndex: AccountCredentialIndexEntry[];
+  gradebook: SchoolGradebookItem[];
+  sectionSchedules: SectionScheduleItem[];
+  scheduleImages: ScheduleImageItem[];
+  schoolFiles: SchoolFileItem[];
+  messages: DirectMessageItem[];
+  admins: AdminSummary[];
+  pendingInvites: Array<{
+    id: string;
+    email: string;
+    displayName: string;
+    roleLevel: AdminRoleLevel;
+    subjects: string[];
+    status: string;
+  }>;
+}
+
+export function subscribeAdminLiveDashboard(
+  adminUid: string,
+  canManageAdmins: boolean,
+  onState: (state: AdminLiveSnapshotState) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const current: {
+    primaryAdminEmail: string;
+    schoolName: string;
+    rawStudents: Array<ReturnType<typeof mapStudentDoc>>;
+    grades: SchoolGradebookItem[];
+    sectionSchedules: SectionScheduleItem[];
+    scheduleImages: ScheduleImageItem[];
+    schoolFiles: SchoolFileItem[];
+    messages: DirectMessageItem[];
+    admins: AdminAccount[];
+    adminCredentialEntries: AccountCredentialIndexEntry[];
+    pendingInvites: AdminLiveSnapshotState['pendingInvites'];
+  } = {
+    primaryAdminEmail: PRIMARY_ADMIN_EMAIL,
+    schoolName: CANONICAL_SCHOOL_NAME,
+    rawStudents: [],
+    grades: [],
+    sectionSchedules: [],
+    scheduleImages: [],
+    schoolFiles: [],
+    messages: [],
+    admins: [],
+    adminCredentialEntries: [],
+    pendingInvites: [],
+  };
+
+  const emit = () => {
+    // Recompute student summaries in memory from live grades & sectionSchedules
+    const gradesByStudent = new Map<string, GradeRecord[]>();
+    for (const g of current.grades) {
+      const list = gradesByStudent.get(g.studentId) ?? [];
+      list.push(g);
+      gradesByStudent.set(g.studentId, list);
+    }
+    const sectionCountMap = new Map<string, number>();
+    for (const s of current.sectionSchedules) {
+      const key = `${s.gradeLevel.trim()}::${s.section.trim()}`;
+      sectionCountMap.set(key, (sectionCountMap.get(key) ?? 0) + 1);
+    }
+
+    const students: StudentSummary[] = sortStudentsByGradeSectionName(
+      current.rawStudents.map((st) => {
+        const stGrades = gradesByStudent.get(st.id) ?? [];
+        const gradeSummary = calculateGradeSummary(stGrades);
+        const secKey = `${st.gradeLevel.trim()}::${st.section.trim()}`;
+        return {
+          ...st,
+          gradesCount: stGrades.length,
+          scheduleCount: sectionCountMap.get(secKey) ?? 0,
+          examsCount: 0,
+          unreadNoticesCount: 0,
+          averagePercentage: stGrades.length > 0 ? gradeSummary.averagePercentage : null,
+        };
+      })
+    );
+
+    const credentials: StudentCredentialDirectoryItem[] = sortStudentsByGradeSectionName(
+      current.rawStudents.map((st) => ({
+        studentId: st.id,
+        fullName: st.fullName,
+        gradeLevel: st.gradeLevel,
+        section: st.section,
+        username: st.username || null,
+        password: st.accessCode || null,
+        vaultStatus: st.username && st.accessCode ? 'available' : 'needs_reset',
+        messagingBlocked: Boolean(st.messagingBlocked),
+        avatarUrl: st.avatarUrl ?? null,
+        updatedAt: st.updatedAt,
+      }))
+    );
+
+    const studentCredentialEntries: AccountCredentialIndexEntry[] = current.rawStudents.map((st) => {
+      const rawUser = (st.username || '').trim();
+      return {
+        id: st.id,
+        role: 'student',
+        displayName: st.fullName,
+        usernameLower: rawUser.toLowerCase(),
+        rawUsername: rawUser,
+      };
+    });
+
+    const credentialIndex: AccountCredentialIndexEntry[] = [
+      ...current.adminCredentialEntries,
+      ...studentCredentialEntries,
+    ];
+
+    const adminsWithCount: AdminSummary[] = current.admins.map((a) => ({
+      ...a,
+      studentsCount: students.length,
+    }));
+
+    onState({
+      primaryAdminEmail: current.primaryAdminEmail,
+      schoolName: current.schoolName,
+      students,
+      rawStudents: current.rawStudents,
+      credentials,
+      credentialIndex,
+      gradebook: [...current.grades].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      sectionSchedules: sortWeeklySchedule(current.sectionSchedules),
+      scheduleImages: [...current.scheduleImages].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      ),
+      schoolFiles: [...current.schoolFiles].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      messages: [...current.messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      admins: adminsWithCount,
+      pendingInvites: current.pendingInvites,
+    });
+  };
+
+  const reportError = (err: unknown, path: string) => {
+    try {
+      handleFirestoreError(err, OperationType.LIST, path);
+    } catch (wrapped) {
+      onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+    }
+  };
+
+  const unsubs: Array<() => void> = [];
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'schools', CANONICAL_SCHOOL_ID),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          const cfgEmail = normalizeEmail(String(data.primaryAdminEmail || ''));
+          current.primaryAdminEmail = cfgEmail && cfgEmail.includes('@') ? cfgEmail : PRIMARY_ADMIN_EMAIL;
+          current.schoolName = String(data.name || CANONICAL_SCHOOL_NAME);
+          emit();
+        }
+      },
+      (err) => reportError(err, `schools/${CANONICAL_SCHOOL_ID}`)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'students'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(500)),
+      (snap) => {
+        current.rawStudents = snap.docs.map((d) => mapStudentDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'students')
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'grades'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(1500)),
+      (snap) => {
+        current.grades = snap.docs.map((d) => mapGradeDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'grades')
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'sectionSchedules'),
+        where('schoolId', '==', CANONICAL_SCHOOL_ID),
+        limit(500)
+      ),
+      (snap) => {
+        current.sectionSchedules = snap.docs.map((d) => mapSectionScheduleDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'sectionSchedules')
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'scheduleImages'),
+        where('schoolId', '==', CANONICAL_SCHOOL_ID),
+        limit(200)
+      ),
+      (snap) => {
+        current.scheduleImages = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'scheduleImages')
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'schoolFiles'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(300)),
+      (snap) => {
+        current.schoolFiles = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'schoolFiles')
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'directMessages'),
+        where('recipientAdminId', '==', adminUid),
+        limit(300)
+      ),
+      (snap) => {
+        current.messages = snap.docs.map((d) => mapDirectMessageDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'directMessages')
+    )
+  );
+
+  // Subscribe to admins credential index for ALL admins
+  // so every supervisor/director/primary gets live cross-role username conflict & similarity detection.
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'admins'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(100)),
+      (snap) => {
+        current.adminCredentialEntries = snap.docs.map((d) => {
+          const data = d.data();
+          const role: AccountCredentialRole =
+            data.roleLevel === 'primary' || data.isPrimary
+              ? 'primary'
+              : data.roleLevel === 'director'
+              ? 'director'
+              : 'supervisor';
+          const rawUser = String(data.username || '').trim();
+          return {
+            id: d.id,
+            role,
+            displayName: String(data.displayName || ''),
+            usernameLower: rawUser.toLowerCase(),
+            rawUsername: rawUser,
+          };
+        });
+
+        if (canManageAdmins) {
+          current.admins = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              schoolId: String(data.schoolId || CANONICAL_SCHOOL_ID),
+              displayName: String(data.displayName || ''),
+              schoolName: String(data.schoolName || CANONICAL_SCHOOL_NAME),
+              roleLevel:
+                data.roleLevel === 'primary' || data.roleLevel === 'director'
+                  ? data.roleLevel
+                  : 'supervisor',
+              isPrimary: Boolean(data.isPrimary),
+              email: String(data.email || ''),
+              username: String(data.username || ''),
+              accessCode: String(data.accessCode || ''),
+              subjects: Array.isArray(data.subjects) ? data.subjects.map(String) : [],
+              active: data.active !== false,
+              createdAt: tsToIso(data.createdAt),
+            };
+          });
+        }
+        emit();
+      },
+      (err) => reportError(err, 'admins')
+    )
+  );
+
+  if (canManageAdmins) {
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'adminInvites'),
+          where('schoolId', '==', CANONICAL_SCHOOL_ID),
+          limit(100)
+        ),
+        (snap) => {
+          current.pendingInvites = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                email: String(data.email || ''),
+                displayName: String(data.displayName || ''),
+                roleLevel: (data.roleLevel === 'director' ? 'director' : 'supervisor') as AdminRoleLevel,
+                subjects: Array.isArray(data.subjects) ? data.subjects.map(String) : [],
+                status: String(data.status || 'pending'),
+                inviteType: String(data.inviteType || 'email'),
+                targetAdminId: String(data.targetAdminId || ''),
+              };
+            })
+            .filter((it) => it.status === 'pending' && it.inviteType === 'email' && !it.targetAdminId)
+            .map(({ id, email, displayName, roleLevel, subjects, status }) => ({
+              id,
+              email,
+              displayName,
+              roleLevel,
+              subjects,
+              status,
+            }));
+          emit();
+        },
+        (err) => reportError(err, 'adminInvites')
+      )
+    );
+  }
+
+  return () => {
+    for (const unsub of unsubs) unsub();
+  };
+}
+
+// ---------- Admin Selected Student Editor Live Subscription ----------
+export function subscribeSelectedStudentPortal(
+  student: StudentProfile,
+  onPortal: (portal: StudentPortalData) => void
+): () => void {
+  const schoolId = student.schoolId || CANONICAL_SCHOOL_ID;
+  const state = {
+    profile: student,
+    grades: [] as GradeRecord[],
+    individualSchedule: [] as WeeklyScheduleItem[],
+    sectionSchedule: [] as SectionScheduleItem[],
+    exams: [] as ExamScheduleItem[],
+    notices: [] as NoticeItem[],
+    files: [] as SchoolFileItem[],
+    scheduleImages: [] as ScheduleImageItem[],
+  };
+
+  const emit = () => {
+    const mergedSchedule: WeeklyScheduleItem[] = [
+      ...state.sectionSchedule.map((s) => ({
+        id: s.id,
+        studentId: student.id,
+        dayOfWeek: s.dayOfWeek,
+        periodOrder: s.periodOrder,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        subject: s.subject,
+        teacherName: s.teacherName,
+        room: s.room,
+      })),
+      ...state.individualSchedule,
+    ];
+    const matchingFiles = state.files.filter((f) => {
+      if (f.targetScope === 'school') return true;
+      if (f.targetScope === 'grade') return f.targetGrade === state.profile.gradeLevel;
+      if (f.targetScope === 'section') {
+        return (
+          f.targetGrade === state.profile.gradeLevel &&
+          f.targetSection === state.profile.section
+        );
+      }
+      return f.targetStudentId === student.id;
+    });
+    const matchingImgs = state.scheduleImages.filter((im) => {
+      if (im.targetScope === 'school') return true;
+      if (im.targetScope === 'grade') return im.targetGrade === state.profile.gradeLevel;
+      if (im.targetScope === 'section') {
+        return (
+          im.targetGrade === state.profile.gradeLevel &&
+          im.targetSection === state.profile.section
+        );
+      }
+      return im.targetStudentId === student.id;
+    });
+
+    onPortal({
+      student: state.profile,
+      grades: [...state.grades].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      weeklySchedule: sortWeeklySchedule(mergedSchedule),
+      scheduleImages: [...matchingImgs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      examSchedule: sortExams(state.exams),
+      notices: sortNotices(state.notices),
+      files: [...matchingFiles].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    });
+  };
+
+  const unsubs: Array<() => void> = [
+    onSnapshot(doc(db, 'students', student.id), (snap) => {
+      if (snap.exists()) {
+        state.profile = mapStudentDoc(snap.id, snap.data());
+        emit();
+      }
+    }),
+    onSnapshot(
+      query(collection(db, 'grades'), where('studentId', '==', student.id), limit(300)),
+      (snap) => {
+        state.grades = snap.docs.map((d) => mapGradeDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+    onSnapshot(
+      query(collection(db, 'studentSchedules'), where('studentId', '==', student.id), limit(150)),
+      (snap) => {
+        state.individualSchedule = snap.docs.map((d) => mapStudentScheduleDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'sectionSchedules'),
+        where('schoolId', '==', schoolId),
+        where('gradeLevel', '==', student.gradeLevel),
+        where('section', '==', student.section),
+        limit(150)
+      ),
+      (snap) => {
+        state.sectionSchedule = snap.docs.map((d) => mapSectionScheduleDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+    onSnapshot(
+      query(collection(db, 'exams'), where('studentId', '==', student.id), limit(150)),
+      (snap) => {
+        state.exams = snap.docs.map((d) => mapExamDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+    onSnapshot(
+      query(collection(db, 'notices'), where('studentId', '==', student.id), limit(200)),
+      (snap) => {
+        state.notices = snap.docs.map((d) => mapNoticeDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+    onSnapshot(
+      query(collection(db, 'schoolFiles'), where('schoolId', '==', schoolId), limit(300)),
+      (snap) => {
+        state.files = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+    onSnapshot(
+      query(collection(db, 'scheduleImages'), where('schoolId', '==', schoolId), limit(200)),
+      (snap) => {
+        state.scheduleImages = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
+        emit();
+      }
+    ),
+  ];
+
+  emit();
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+// ---------- Student Portal Real-Time Subscription ----------
+export function subscribeStudentLivePortal(
+  studentId: string,
+  initialGradeLevel: string,
+  initialSection: string,
+  onPortal: (portal: StudentPortalData) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const schoolId = CANONICAL_SCHOOL_ID;
+  const state = {
+    profile: null as StudentProfile | null,
+    grades: [] as GradeRecord[],
+    individualSchedule: [] as WeeklyScheduleItem[],
+    sectionSchedule: [] as SectionScheduleItem[],
+    exams: [] as ExamScheduleItem[],
+    notices: [] as NoticeItem[],
+    filesSchool: [] as SchoolFileItem[],
+    filesGrade: [] as SchoolFileItem[],
+    filesSection: [] as SchoolFileItem[],
+    filesStudent: [] as SchoolFileItem[],
+    imgsSchool: [] as ScheduleImageItem[],
+    imgsGrade: [] as ScheduleImageItem[],
+    imgsSection: [] as ScheduleImageItem[],
+    imgsStudent: [] as ScheduleImageItem[],
+    contacts: [] as SchoolContactAdmin[],
+    messages: [] as DirectMessageItem[],
+  };
+
+  let activeGrade = initialGradeLevel;
+  let activeSection = initialSection;
+
+  const emit = () => {
+    if (!state.profile) return;
+    const mergedSchedule: WeeklyScheduleItem[] = [
+      ...state.sectionSchedule.map((s) => ({
+        id: s.id,
+        studentId,
+        dayOfWeek: s.dayOfWeek,
+        periodOrder: s.periodOrder,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        subject: s.subject,
+        teacherName: s.teacherName,
+        room: s.room,
+      })),
+      ...state.individualSchedule,
+    ];
+
+    const filesMap = new Map<string, SchoolFileItem>();
+    for (const f of [
+      ...state.filesSchool,
+      ...state.filesGrade,
+      ...state.filesSection,
+      ...state.filesStudent,
+    ]) {
+      filesMap.set(f.id, f);
+    }
+
+    const imgsMap = new Map<string, ScheduleImageItem>();
+    for (const im of [
+      ...state.imgsSchool,
+      ...state.imgsGrade,
+      ...state.imgsSection,
+      ...state.imgsStudent,
+    ]) {
+      imgsMap.set(im.id, im);
+    }
+
+    const unreadDirectMessagesCount = state.messages.filter((m) => !m.isReadByStudent).length;
+
+    onPortal({
+      student: state.profile,
+      grades: [...state.grades].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      weeklySchedule: sortWeeklySchedule(mergedSchedule),
+      scheduleImages: Array.from(imgsMap.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      ),
+      examSchedule: sortExams(state.exams),
+      notices: sortNotices(state.notices),
+      files: Array.from(filesMap.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      adminContacts: state.contacts,
+      directMessages: [...state.messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      unreadDirectMessagesCount,
+    });
+  };
+
+  const reportError = (err: unknown, path: string) => {
+    try {
+      handleFirestoreError(err, OperationType.LIST, path);
+    } catch (wrapped) {
+      onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+    }
+  };
+
+  let scopedUnsubs: Array<() => void> = [];
+  const attachClassScopedListeners = (gradeLevel: string, section: string) => {
+    for (const u of scopedUnsubs) u();
+    scopedUnsubs = [
+      onSnapshot(
+        query(
+          collection(db, 'sectionSchedules'),
+          where('schoolId', '==', schoolId),
+          where('gradeLevel', '==', gradeLevel),
+          where('section', '==', section),
+          limit(150)
+        ),
+        (snap) => {
+          state.sectionSchedule = snap.docs.map((d) => mapSectionScheduleDoc(d.id, d.data()));
+          emit();
+        },
+        (err) => reportError(err, 'sectionSchedules')
+      ),
+      onSnapshot(
+        query(
+          collection(db, 'schoolFiles'),
+          where('schoolId', '==', schoolId),
+          where('targetScope', '==', 'grade'),
+          where('targetGrade', '==', gradeLevel),
+          limit(100)
+        ),
+        (snap) => {
+          state.filesGrade = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
+          emit();
+        },
+        (err) => reportError(err, 'schoolFiles')
+      ),
+      onSnapshot(
+        query(
+          collection(db, 'schoolFiles'),
+          where('schoolId', '==', schoolId),
+          where('targetScope', '==', 'section'),
+          where('targetGrade', '==', gradeLevel),
+          where('targetSection', '==', section),
+          limit(100)
+        ),
+        (snap) => {
+          state.filesSection = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
+          emit();
+        },
+        (err) => reportError(err, 'schoolFiles')
+      ),
+      onSnapshot(
+        query(
+          collection(db, 'scheduleImages'),
+          where('schoolId', '==', schoolId),
+          where('targetScope', '==', 'grade'),
+          where('targetGrade', '==', gradeLevel),
+          limit(60)
+        ),
+        (snap) => {
+          state.imgsGrade = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
+          emit();
+        },
+        (err) => reportError(err, 'scheduleImages')
+      ),
+      onSnapshot(
+        query(
+          collection(db, 'scheduleImages'),
+          where('schoolId', '==', schoolId),
+          where('targetScope', '==', 'section'),
+          where('targetGrade', '==', gradeLevel),
+          where('targetSection', '==', section),
+          limit(60)
+        ),
+        (snap) => {
+          state.imgsSection = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
+          emit();
+        },
+        (err) => reportError(err, 'scheduleImages')
+      ),
+    ];
+  };
+
+  attachClassScopedListeners(activeGrade, activeSection);
+
+  const staticUnsubs: Array<() => void> = [
+    onSnapshot(
+      doc(db, 'students', studentId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const mapped = mapStudentDoc(snap.id, snap.data());
+        state.profile = mapped;
+        if (mapped.gradeLevel !== activeGrade || mapped.section !== activeSection) {
+          activeGrade = mapped.gradeLevel;
+          activeSection = mapped.section;
+          attachClassScopedListeners(activeGrade, activeSection);
+        }
+        emit();
+      },
+      (err) => reportError(err, `students/${studentId}`)
+    ),
+    onSnapshot(
+      query(collection(db, 'grades'), where('studentId', '==', studentId), limit(300)),
+      (snap) => {
+        state.grades = snap.docs.map((d) => mapGradeDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'grades')
+    ),
+    onSnapshot(
+      query(collection(db, 'studentSchedules'), where('studentId', '==', studentId), limit(150)),
+      (snap) => {
+        state.individualSchedule = snap.docs.map((d) => mapStudentScheduleDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'studentSchedules')
+    ),
+    onSnapshot(
+      query(collection(db, 'exams'), where('studentId', '==', studentId), limit(150)),
+      (snap) => {
+        state.exams = snap.docs.map((d) => mapExamDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'exams')
+    ),
+    onSnapshot(
+      query(collection(db, 'notices'), where('studentId', '==', studentId), limit(200)),
+      (snap) => {
+        state.notices = snap.docs.map((d) => mapNoticeDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'notices')
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'schoolFiles'),
+        where('schoolId', '==', schoolId),
+        where('targetScope', '==', 'school'),
+        limit(100)
+      ),
+      (snap) => {
+        state.filesSchool = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'schoolFiles')
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'schoolFiles'),
+        where('schoolId', '==', schoolId),
+        where('targetScope', '==', 'student'),
+        where('targetStudentId', '==', studentId),
+        limit(100)
+      ),
+      (snap) => {
+        state.filesStudent = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'schoolFiles')
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'scheduleImages'),
+        where('schoolId', '==', schoolId),
+        where('targetScope', '==', 'school'),
+        limit(60)
+      ),
+      (snap) => {
+        state.imgsSchool = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'scheduleImages')
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'scheduleImages'),
+        where('schoolId', '==', schoolId),
+        where('targetScope', '==', 'student'),
+        where('targetStudentId', '==', studentId),
+        limit(60)
+      ),
+      (snap) => {
+        state.imgsStudent = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'scheduleImages')
+    ),
+    onSnapshot(
+      query(
+        collection(db, 'schoolContacts'),
+        where('schoolId', '==', schoolId),
+        where('active', '==', true),
+        limit(100)
+      ),
+      (snap) => {
+        state.contacts = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            displayName: String(data.displayName || ''),
+            roleLevel:
+              data.roleLevel === 'primary' || data.roleLevel === 'director'
+                ? data.roleLevel
+                : 'supervisor',
+            isPrimary: Boolean(data.isPrimary),
+            subjects: Array.isArray(data.subjects) ? data.subjects.map(String) : [],
+          };
+        });
+        emit();
+      },
+      (err) => reportError(err, 'schoolContacts')
+    ),
+    onSnapshot(
+      query(collection(db, 'directMessages'), where('studentId', '==', studentId), limit(200)),
+      (snap) => {
+        state.messages = snap.docs.map((d) => mapDirectMessageDoc(d.id, d.data()));
+        emit();
+      },
+      (err) => reportError(err, 'directMessages')
+    ),
+  ];
+
+  return () => {
+    for (const u of scopedUnsubs) u();
+    for (const u of staticUnsubs) u();
+  };
+}
+
+// ---------- Authoritative Cross-Role Credential Index Fetch ----------
+async function fetchSchoolCredentialIndexFirestore(): Promise<AccountCredentialIndexEntry[]> {
+  try {
+    const [studentsSnap, adminsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'students'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(2000))),
+      getDocs(query(collection(db, 'admins'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(200))),
+    ]);
+
+    const entries: AccountCredentialIndexEntry[] = [];
+    for (const d of adminsSnap.docs) {
+      const data = d.data();
+      const role: AccountCredentialRole =
+        data.roleLevel === 'primary' || data.isPrimary
+          ? 'primary'
+          : data.roleLevel === 'director'
+          ? 'director'
+          : 'supervisor';
+      const rawUser = String(data.username || '').trim();
+      entries.push({
+        id: d.id,
+        role,
+        displayName: String(data.displayName || ''),
+        usernameLower: rawUser.toLowerCase(),
+        rawUsername: rawUser,
+      });
+    }
+    for (const d of studentsSnap.docs) {
+      const data = d.data();
+      const rawUser = String(data.username || '').trim();
+      entries.push({
+        id: d.id,
+        role: 'student',
+        displayName: String(data.fullName || ''),
+        usernameLower: rawUser.toLowerCase(),
+        rawUsername: rawUser,
+      });
+    }
+    return entries;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'students');
+  }
+}
+
+// ---------- Admin CRUD Mutations (All Live, Instant, Zero Publish Needed) ----------
+export async function createStudentsBulkFirestore(input: {
+  rows: BulkStudentImportRow[];
+  existingUsernames: Iterable<string>;
+}): Promise<StudentCredentialDirectoryItem[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  if (input.rows.length === 0) return [];
+
+  const credentialIndex = await fetchSchoolCredentialIndexFirestore();
+  const taken = new Set<string>(
+    Array.from(input.existingUsernames, (u) => u.trim().toLowerCase()).filter(Boolean)
+  );
+  for (const entry of credentialIndex) {
+    if (entry.usernameLower) taken.add(entry.usernameLower);
+  }
+
+  const createdItems: StudentCredentialDirectoryItem[] = [];
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+  for (const row of input.rows) {
+    const fullName = row.fullName.trim().slice(0, 80);
+    const gradeLevel = row.gradeLevel.trim().slice(0, 60) || 'الثاني المتوسط';
+    const section = row.section.trim().slice(0, 30) || 'شعبة أ';
+    if (fullName.length < 2) continue;
+
+    const base = transliterateToUsernameBase(fullName);
+    const suggestions = generateUsernameSuggestions(base, fullName, taken, 1);
+    const username = suggestions[0] || `${base.slice(0, 22)}_${Math.floor(Math.random() * 900 + 100)}`;
+    taken.add(username.toLowerCase());
+    const accessCode = generateReadableStudentPassword(8);
+    const studentId = createSafeId('st');
+    const claimId = sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
+
+    ops.push((batch) => {
+      batch.set(doc(db, 'students', studentId), {
+        id: studentId,
+        schoolId: CANONICAL_SCHOOL_ID,
+        schoolName: CANONICAL_SCHOOL_NAME,
+        adminId: uid,
+        fullName,
+        gradeLevel,
+        section,
+        parentPhone: '',
+        notes: '',
+        username,
+        accessCode,
+        linkedEmail: '',
+        linkedUid: '',
+        claimId,
+        hasAvatar: false,
+        messagingBlocked: false,
+        messagingBlockedReason: '',
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'studentClaims', claimId), {
+        id: claimId,
+        studentId,
+        schoolId: CANONICAL_SCHOOL_ID,
+        claimType: 'code',
+        expectedEmail: '',
+        status: 'pending',
+        claimedByUid: '',
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    createdItems.push({
+      studentId,
+      fullName,
+      gradeLevel,
+      section,
+      username,
+      password: accessCode,
+      vaultStatus: 'available',
+      messagingBlocked: false,
+      avatarUrl: null,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  // Commit in batches of max 150 students (300 writes < 500 Firestore batch limit)
+  for (let i = 0; i < ops.length; i += 150) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 150)) {
+      op(batch);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'students');
+    }
+  }
+
+  return createdItems;
+}
+
+export async function parseXlsxFileToRows(
+  file: File,
+  defaultGrade: string,
+  defaultSection: string
+): Promise<BulkStudentImportRow[]> {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
+    const text = await file.text();
+    return parseStudentImportRowsFromText(text, defaultGrade, defaultSection);
+  }
+
+  const buf = await file.arrayBuffer();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buf);
+  const sheet = workbook.worksheets[0];
+  if (!sheet) return [];
+
+  const rowsText: string[] = [];
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    const cells: string[] = [];
+    const maxCol = Math.min(4, Math.max(3, row.cellCount));
+    for (let c = 1; c <= maxCol; c += 1) {
+      const val = row.getCell(c).value;
+      if (val === null || val === undefined) {
+        cells.push('');
+      } else if (typeof val === 'object' && 'richText' in val && Array.isArray(val.richText)) {
+        cells.push(val.richText.map((p) => p.text ?? '').join('').trim());
+      } else if (typeof val === 'object' && 'result' in val && val.result != null) {
+        cells.push(String(val.result).trim());
+      } else {
+        cells.push(String(val).trim());
+      }
+    }
+    if (cells.some(Boolean)) {
+      rowsText.push(cells.slice(0, 3).join(','));
+    }
+  });
+
+  return parseStudentImportRowsFromText(rowsText.join('\n'), defaultGrade, defaultSection);
+}
+
+export async function createSingleStudentFirestore(input: {
+  fullName: string;
+  gradeLevel: string;
+  section: string;
+  parentPhone?: string;
+  username?: string;
+  accessCode?: string;
+  linkedEmail?: string;
+  existingUsernames: Iterable<string>;
+}): Promise<{
+  student: StudentProfile;
+  username: string;
+  password: string;
+}> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const credentialIndex = await fetchSchoolCredentialIndexFirestore();
+  const taken = new Set<string>(
+    Array.from(input.existingUsernames, (u) => u.trim().toLowerCase()).filter(Boolean)
+  );
+  for (const entry of credentialIndex) {
+    if (entry.usernameLower) taken.add(entry.usernameLower);
+  }
+
+  const fullName = input.fullName.trim().slice(0, 80);
+  const gradeLevel = input.gradeLevel.trim().slice(0, 60) || 'الثاني المتوسط';
+  const section = input.section.trim().slice(0, 30) || 'شعبة أ';
+  const parentPhone = (input.parentPhone ?? '').trim().slice(0, 32);
+  const linkedEmail = normalizeEmail(input.linkedEmail);
+
+  const explicitUsername = (input.username ?? '').trim();
+  let username = explicitUsername;
+  if (explicitUsername) {
+    const userConflict = findUsernameConflicts(explicitUsername, credentialIndex);
+    if (userConflict.exactMatch) {
+      const alert = buildUsernameConflictAlert(userConflict);
+      throw new Error(alert?.text || 'اسم المستخدم مستخدم مسبقاً.');
+    }
+  } else {
+    username =
+      generateUsernameSuggestions(fullName, fullName, taken, 1)[0] ||
+      `${transliterateToUsernameBase(fullName)}_${Math.floor(Math.random() * 900 + 100)}`;
+  }
+
+  const explicitCode = (input.accessCode ?? '').trim();
+  const accessCode = explicitCode || generateReadableStudentPassword(8);
+  const studentId = createSafeId('st');
+  const codeClaimId = sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'students', studentId), {
+    id: studentId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    schoolName: CANONICAL_SCHOOL_NAME,
+    adminId: uid,
+    fullName,
+    gradeLevel,
+    section,
+    parentPhone,
+    notes: '',
+    username,
+    accessCode,
+    linkedEmail,
+    linkedUid: '',
+    claimId: codeClaimId,
+    hasAvatar: false,
+    messagingBlocked: false,
+    messagingBlockedReason: '',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'studentClaims', codeClaimId), {
+    id: codeClaimId,
+    studentId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    claimType: 'code',
+    expectedEmail: '',
+    status: 'pending',
+    claimedByUid: '',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (linkedEmail && linkedEmail.includes('@')) {
+    const emailClaimId = sha256HexSync(`email:${linkedEmail}`);
+    batch.set(doc(db, 'studentClaims', emailClaimId), {
+      id: emailClaimId,
+      studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'email',
+      expectedEmail: linkedEmail,
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `students/${studentId}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    student: {
+      id: studentId,
+      adminId: uid,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      fullName,
+      gradeLevel,
+      section,
+      parentPhone,
+      notes: '',
+      avatarUrl: null,
+      messagingBlocked: false,
+      messagingBlockedReason: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    username,
+    password: accessCode,
+  };
+}
+
+export async function regenerateStudentCredentialsFirestore(
+  studentId: string,
+  newAccessCode?: string
+): Promise<StudentCredentialDirectoryItem> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+
+  let snapData: DocumentData | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'students', studentId));
+    if (snap.exists()) snapData = snap.data();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `students/${studentId}`);
+  }
+  if (!snapData) throw new Error('تعذر العثور على سجل الطالبة.');
+
+  const username = String(snapData.username || transliterateToUsernameBase(String(snapData.fullName)));
+  const explicitCode = (newAccessCode ?? '').trim();
+  const accessCode = explicitCode || generateReadableStudentPassword(8);
+  const newClaimId = sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
+  const oldClaimId = String(snapData.claimId || '');
+  const oldUid = String(snapData.linkedUid || '');
+  const linkedEmail = normalizeEmail(String(snapData.linkedEmail || ''));
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'students', studentId), {
+    username,
+    accessCode,
+    linkedUid: '',
+    claimId: newClaimId,
+    updatedAt: serverTimestamp(),
+  });
+  if (oldClaimId && oldClaimId !== newClaimId) {
+    batch.delete(doc(db, 'studentClaims', oldClaimId));
+  }
+  batch.set(doc(db, 'studentClaims', newClaimId), {
+    id: newClaimId,
+    studentId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    claimType: 'code',
+    expectedEmail: '',
+    status: 'pending',
+    claimedByUid: '',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  if (linkedEmail && linkedEmail.includes('@')) {
+    const emailClaimId = sha256HexSync(`email:${linkedEmail}`);
+    batch.set(doc(db, 'studentClaims', emailClaimId), {
+      id: emailClaimId,
+      studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'email',
+      expectedEmail: linkedEmail,
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  if (oldUid) {
+    batch.delete(doc(db, 'users', oldUid));
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `students/${studentId}`);
+  }
+
+  return {
+    studentId,
+    fullName: String(snapData.fullName || ''),
+    gradeLevel: String(snapData.gradeLevel || ''),
+    section: String(snapData.section || 'شعبة أ'),
+    username,
+    password: accessCode,
+    vaultStatus: 'available',
+    messagingBlocked: Boolean(snapData.messagingBlocked),
+    avatarUrl: snapData.hasAvatar ? `firestore:${studentId}:${Date.now()}` : null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function updateStudentProfileFirestore(
+  studentId: string,
+  updates: {
+    fullName?: string;
+    gradeLevel?: string;
+    section?: string;
+    parentPhone?: string;
+    notes?: string;
+    username?: string;
+    accessCode?: string;
+    linkedEmail?: string;
+    messagingBlocked?: boolean;
+    messagingBlockedReason?: string;
+  }
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  let cur: DocumentData | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'students', studentId));
+    if (snap.exists()) cur = snap.data();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `students/${studentId}`);
+  }
+  if (!cur) throw new Error('تعذر العثور على الطالبة.');
+
+  const nextUsername = (updates.username ?? String(cur.username)).trim();
+  const nextAccessCode = (updates.accessCode ?? String(cur.accessCode)).trim();
+  const prevEmail = normalizeEmail(String(cur.linkedEmail || ''));
+  const nextEmail =
+    updates.linkedEmail !== undefined ? normalizeEmail(updates.linkedEmail) : prevEmail;
+  const emailChanged = updates.linkedEmail !== undefined && nextEmail !== prevEmail;
+  const usernameChanged = nextUsername.toLowerCase() !== String(cur.username || '').trim().toLowerCase();
+  const credChanged =
+    nextUsername !== String(cur.username) || nextAccessCode !== String(cur.accessCode);
+
+  if (usernameChanged && nextUsername) {
+    const credentialIndex = await fetchSchoolCredentialIndexFirestore();
+    const userConflict = findUsernameConflicts(nextUsername, credentialIndex, studentId);
+    if (userConflict.exactMatch) {
+      const alert = buildUsernameConflictAlert(userConflict);
+      throw new Error(alert?.text || 'اسم المستخدم مستخدم مسبقاً.');
+    }
+  }
+
+  const oldClaimId = String(cur.claimId || '');
+  const nextClaimId = credChanged
+    ? sha256HexSync(`code:${nextUsername.toLowerCase()}:${nextAccessCode}`)
+    : oldClaimId;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'students', studentId), {
+    fullName: (updates.fullName ?? String(cur.fullName)).trim().slice(0, 80),
+    gradeLevel: (updates.gradeLevel ?? String(cur.gradeLevel)).trim().slice(0, 60),
+    section: (updates.section ?? String(cur.section)).trim().slice(0, 30),
+    parentPhone: (updates.parentPhone ?? String(cur.parentPhone || '')).trim().slice(0, 32),
+    notes: (updates.notes ?? String(cur.notes || '')).trim().slice(0, 1000),
+    username: nextUsername,
+    accessCode: nextAccessCode,
+    linkedEmail: nextEmail,
+    linkedUid: emailChanged ? '' : String(cur.linkedUid || ''),
+    claimId: nextClaimId,
+    messagingBlocked:
+      updates.messagingBlocked !== undefined
+        ? Boolean(updates.messagingBlocked)
+        : Boolean(cur.messagingBlocked),
+    messagingBlockedReason:
+      updates.messagingBlockedReason !== undefined
+        ? updates.messagingBlockedReason.trim().slice(0, 300)
+        : String(cur.messagingBlockedReason || ''),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (credChanged && nextClaimId) {
+    if (oldClaimId && oldClaimId !== nextClaimId) {
+      batch.delete(doc(db, 'studentClaims', oldClaimId));
+    }
+    batch.set(doc(db, 'studentClaims', nextClaimId), {
+      id: nextClaimId,
+      studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'code',
+      expectedEmail: '',
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (emailChanged) {
+    if (prevEmail && prevEmail.includes('@')) {
+      batch.delete(doc(db, 'studentClaims', sha256HexSync(`email:${prevEmail}`)));
+    }
+    if (nextEmail && nextEmail.includes('@')) {
+      const emailClaimId = sha256HexSync(`email:${nextEmail}`);
+      batch.set(doc(db, 'studentClaims', emailClaimId), {
+        id: emailClaimId,
+        studentId,
+        schoolId: CANONICAL_SCHOOL_ID,
+        claimType: 'email',
+        expectedEmail: nextEmail,
+        status: 'pending',
+        claimedByUid: '',
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const prevUid = String(cur.linkedUid || '');
+    if (prevUid) {
+      batch.delete(doc(db, 'users', prevUid));
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${studentId}`);
+  }
+}
+
+export async function deleteStudentFirestore(studentId: string): Promise<void> {
+  try {
+    const stSnap = await getDoc(doc(db, 'students', studentId));
+    const stData = stSnap.exists() ? stSnap.data() : null;
+    const linkedUid = stData ? String(stData.linkedUid || '') : '';
+    const claimId = stData ? String(stData.claimId || '') : '';
+    const linkedEmail = stData ? normalizeEmail(String(stData.linkedEmail || '')) : '';
+    const [gradesSnap, schedSnap, examsSnap, noticesSnap] = await Promise.all([
+      getDocs(query(collection(db, 'grades'), where('studentId', '==', studentId), limit(300))),
+      getDocs(query(collection(db, 'studentSchedules'), where('studentId', '==', studentId), limit(150))),
+      getDocs(query(collection(db, 'exams'), where('studentId', '==', studentId), limit(150))),
+      getDocs(query(collection(db, 'notices'), where('studentId', '==', studentId), limit(200))),
+    ]);
+
+    const refs = [
+      doc(db, 'students', studentId),
+      ...gradesSnap.docs.map((d) => d.ref),
+      ...schedSnap.docs.map((d) => d.ref),
+      ...examsSnap.docs.map((d) => d.ref),
+      ...noticesSnap.docs.map((d) => d.ref),
+    ];
+    if (linkedUid) {
+      refs.push(doc(db, 'users', linkedUid));
+    }
+    if (claimId) {
+      refs.push(doc(db, 'studentClaims', claimId));
+    }
+    if (linkedEmail && linkedEmail.includes('@')) {
+      refs.push(doc(db, 'studentClaims', sha256HexSync(`email:${linkedEmail}`)));
+    }
+
+    for (let i = 0; i < refs.length; i += 350) {
+      const batch = writeBatch(db);
+      for (const r of refs.slice(i, i + 350)) batch.delete(r);
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `students/${studentId}`);
+  }
+}
+
+// ---------- Grades CRUD ----------
+export async function addGradeFirestore(input: {
+  student: StudentProfile;
+  subject: string;
+  score: number;
+  maxScore: number;
+  term: string;
+  teacherNote: string;
+  adminId: string;
+  adminName: string;
+  adminRole: AdminRoleLevel;
+}): Promise<void> {
+  const gradeId = createSafeId('grd');
+  try {
+    await setDoc(doc(db, 'grades', gradeId), {
+      id: gradeId,
+      schoolId: input.student.schoolId || CANONICAL_SCHOOL_ID,
+      studentId: input.student.id,
+      studentFullName: input.student.fullName.slice(0, 80),
+      gradeLevel: input.student.gradeLevel.slice(0, 60),
+      section: (input.student.section || 'شعبة أ').slice(0, 30),
+      subject: input.subject.trim().slice(0, 80),
+      score: input.score,
+      maxScore: input.maxScore,
+      term: input.term.trim().slice(0, 60),
+      teacherNote: input.teacherNote.trim().slice(0, 400),
+      createdByAdminId: input.adminId,
+      createdByAdminName: input.adminName.slice(0, 80),
+      createdByAdminRole: input.adminRole,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `grades/${gradeId}`);
+  }
+}
+
+export async function updateGradeFirestore(
+  gradeId: string,
+  updates: { subject: string; score: number; maxScore: number; term: string; teacherNote: string }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'grades', gradeId), {
+      subject: updates.subject.trim().slice(0, 80),
+      score: updates.score,
+      maxScore: updates.maxScore,
+      term: updates.term.trim().slice(0, 60),
+      teacherNote: updates.teacherNote.trim().slice(0, 400),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `grades/${gradeId}`);
+  }
+}
+
+export async function deleteGradeFirestore(gradeId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'grades', gradeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `grades/${gradeId}`);
+  }
+}
+
+// ---------- Section & Student Schedules CRUD ----------
+export async function addSectionScheduleFirestore(input: {
+  gradeLevel: string;
+  section: string;
+  generalizeToAllSections: boolean;
+  knownSections: string[];
+  dayOfWeek: DayOfWeek;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  room: string;
+}): Promise<number> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const targetSections = input.generalizeToAllSections
+    ? Array.from(new Set(input.knownSections.map((s) => s.trim()).filter(Boolean)))
+    : [input.section.trim() || 'شعبة أ'];
+  if (targetSections.length === 0) targetSections.push('شعبة أ');
+
+  const batch = writeBatch(db);
+  for (const sec of targetSections) {
+    const id = createSafeId('sec');
+    batch.set(doc(db, 'sectionSchedules', id), {
+      id,
+      schoolId: CANONICAL_SCHOOL_ID,
+      gradeLevel: input.gradeLevel.trim().slice(0, 60),
+      section: sec.slice(0, 30),
+      dayOfWeek: input.dayOfWeek,
+      periodOrder: Math.max(1, Math.min(20, input.periodOrder)),
+      startTime: input.startTime.trim().slice(0, 16),
+      endTime: input.endTime.trim().slice(0, 16),
+      subject: input.subject.trim().slice(0, 80),
+      teacherName: input.teacherName.trim().slice(0, 80),
+      room: input.room.trim().slice(0, 40),
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'sectionSchedules');
+  }
+  return targetSections.length;
+}
+
+export async function deleteSectionScheduleFirestore(
+  item: SectionScheduleItem,
+  allSectionSchedules: SectionScheduleItem[],
+  deleteAllSectionsInGrade: boolean
+): Promise<void> {
+  try {
+    if (!deleteAllSectionsInGrade) {
+      await deleteDoc(doc(db, 'sectionSchedules', item.id));
+      return;
+    }
+    const matching = allSectionSchedules.filter(
+      (s) =>
+        s.gradeLevel === item.gradeLevel &&
+        s.dayOfWeek === item.dayOfWeek &&
+        s.periodOrder === item.periodOrder &&
+        s.subject === item.subject
+    );
+    const batch = writeBatch(db);
+    for (const m of matching) {
+      batch.delete(doc(db, 'sectionSchedules', m.id));
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `sectionSchedules/${item.id}`);
+  }
+}
+
+export async function addStudentScheduleFirestore(input: {
+  student: StudentProfile;
+  scope: 'student' | 'section' | 'grade';
+  knownSectionsInGrade: string[];
+  dayOfWeek: DayOfWeek;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  room: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  if (input.scope === 'student') {
+    const id = createSafeId('stsch');
+    try {
+      await setDoc(doc(db, 'studentSchedules', id), {
+        id,
+        schoolId: CANONICAL_SCHOOL_ID,
+        studentId: input.student.id,
+        dayOfWeek: input.dayOfWeek,
+        periodOrder: Math.max(1, Math.min(20, input.periodOrder)),
+        startTime: input.startTime.trim().slice(0, 16),
+        endTime: input.endTime.trim().slice(0, 16),
+        subject: input.subject.trim().slice(0, 80),
+        teacherName: input.teacherName.trim().slice(0, 80),
+        room: input.room.trim().slice(0, 40),
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `studentSchedules/${id}`);
+    }
+    return;
+  }
+
+  await addSectionScheduleFirestore({
+    gradeLevel: input.student.gradeLevel,
+    section: input.student.section || 'شعبة أ',
+    generalizeToAllSections: input.scope === 'grade',
+    knownSections: input.knownSectionsInGrade,
+    dayOfWeek: input.dayOfWeek,
+    periodOrder: input.periodOrder,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    subject: input.subject,
+    teacherName: input.teacherName,
+    room: input.room,
+  });
+}
+
+export async function deleteIndividualOrSectionScheduleFirestore(itemId: string): Promise<void> {
+  try {
+    const stRef = doc(db, 'studentSchedules', itemId);
+    const stSnap = await getDoc(stRef);
+    if (stSnap.exists()) {
+      await deleteDoc(stRef);
+      return;
+    }
+    await deleteDoc(doc(db, 'sectionSchedules', itemId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `studentSchedules/${itemId}`);
+  }
+}
+
+// ---------- Exams CRUD ----------
+export async function addExamFirestore(input: {
+  studentId: string;
+  subject: string;
+  examDate: string;
+  examTime: string;
+  hall: string;
+  syllabus: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const id = createSafeId('exm');
+  try {
+    await setDoc(doc(db, 'exams', id), {
+      id,
+      schoolId: CANONICAL_SCHOOL_ID,
+      studentId: input.studentId,
+      subject: input.subject.trim().slice(0, 80),
+      examDate: input.examDate.trim().slice(0, 20),
+      examTime: input.examTime.trim().slice(0, 20),
+      hall: input.hall.trim().slice(0, 60),
+      syllabus: input.syllabus.trim().slice(0, 600),
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `exams/${id}`);
+  }
+}
+
+export async function deleteExamFirestore(examId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'exams', examId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `exams/${examId}`);
+  }
+}
+
+// ---------- Notices CRUD & Broadcast ----------
+export async function addNoticeFirestore(input: {
+  studentId: string;
+  title: string;
+  body: string;
+  priority: NoticePriority;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const id = createSafeId('ntc');
+  try {
+    await setDoc(doc(db, 'notices', id), {
+      id,
+      schoolId: CANONICAL_SCHOOL_ID,
+      studentId: input.studentId,
+      title: input.title.trim().slice(0, 140),
+      body: input.body.trim().slice(0, 2000),
+      priority: input.priority,
+      isRead: false,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `notices/${id}`);
+  }
+}
+
+export async function broadcastNoticeFirestore(input: {
+  targetStudentIds: string[];
+  title: string;
+  body: string;
+  priority: NoticePriority;
+}): Promise<number> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const ids = Array.from(new Set(input.targetStudentIds.filter(Boolean)));
+  for (let i = 0; i < ids.length; i += 350) {
+    const batch = writeBatch(db);
+    for (const studentId of ids.slice(i, i + 350)) {
+      const id = createSafeId('ntc');
+      batch.set(doc(db, 'notices', id), {
+        id,
+        schoolId: CANONICAL_SCHOOL_ID,
+        studentId,
+        title: input.title.trim().slice(0, 140),
+        body: input.body.trim().slice(0, 2000),
+        priority: input.priority,
+        isRead: false,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'notices');
+    }
+  }
+  return ids.length;
+}
+
+export async function markNoticeReadFirestore(noticeId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notices', noticeId), {
+      isRead: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `notices/${noticeId}`);
+  }
+}
+
+export async function deleteNoticeFirestore(noticeId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'notices', noticeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `notices/${noticeId}`);
+  }
+}
+
+// ---------- School Files & Schedule Images CRUD ----------
+export async function uploadSchoolFileFirestore(input: {
+  targetScope: FileTargetScope;
+  targetGrade: string;
+  targetSection: string;
+  targetStudentId: string | null;
+  title: string;
+  description: string;
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  dataBase64: string;
+}): Promise<void> {
+  const docId = createSafeId('fil');
+  await uploadChunkedPayload({
+    parentCollection: 'schoolFiles',
+    docId,
+    dataBase64: input.dataBase64,
+    metadata: {
+      schoolId: CANONICAL_SCHOOL_ID,
+      targetScope: input.targetScope,
+      targetGrade: input.targetGrade.trim().slice(0, 60),
+      targetSection: input.targetSection.trim().slice(0, 30),
+      targetStudentId: (input.targetStudentId ?? '').slice(0, 128),
+      title: input.title.trim().slice(0, 160),
+      description: input.description.trim().slice(0, 600),
+      originalName: input.originalName.trim().slice(0, 200),
+      mimeType: input.mimeType.trim().slice(0, 120),
+      fileSize: input.fileSize,
+    },
+  });
+}
+
+export async function deleteSchoolFileFirestore(fileId: string): Promise<void> {
+  try {
+    const chunksSnap = await getDocs(query(collection(db, 'schoolFiles', fileId, 'chunks'), limit(40)));
+    const batch = writeBatch(db);
+    for (const c of chunksSnap.docs) batch.delete(c.ref);
+    batch.delete(doc(db, 'schoolFiles', fileId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `schoolFiles/${fileId}`);
+  }
+}
+
+export async function uploadScheduleImageFirestore(input: {
+  targetScope: FileTargetScope;
+  targetGrade: string;
+  targetSection: string;
+  targetStudentId: string | null;
+  title: string;
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  dataBase64: string;
+}): Promise<void> {
+  const docId = createSafeId('schimg');
+  await uploadChunkedPayload({
+    parentCollection: 'scheduleImages',
+    docId,
+    dataBase64: input.dataBase64,
+    metadata: {
+      schoolId: CANONICAL_SCHOOL_ID,
+      targetScope: input.targetScope,
+      targetGrade: input.targetGrade.trim().slice(0, 60),
+      targetSection: input.targetSection.trim().slice(0, 30),
+      targetStudentId: (input.targetStudentId ?? '').slice(0, 128),
+      title: input.title.trim().slice(0, 160),
+      originalName: input.originalName.trim().slice(0, 200),
+      mimeType: input.mimeType.trim().slice(0, 60),
+      fileSize: input.fileSize,
+    },
+  });
+}
+
+export async function deleteScheduleImageFirestore(imageId: string): Promise<void> {
+  try {
+    const chunksSnap = await getDocs(
+      query(collection(db, 'scheduleImages', imageId, 'chunks'), limit(40))
+    );
+    const batch = writeBatch(db);
+    for (const c of chunksSnap.docs) batch.delete(c.ref);
+    batch.delete(doc(db, 'scheduleImages', imageId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `scheduleImages/${imageId}`);
+  }
+}
+
+// ---------- Direct Messaging ----------
+export async function sendStudentDirectMessageFirestore(input: {
+  student: StudentProfile;
+  recipient: SchoolContactAdmin;
+  subject: string;
+  body: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const id = createSafeId('msg');
+  try {
+    await setDoc(doc(db, 'directMessages', id), {
+      id,
+      schoolId: CANONICAL_SCHOOL_ID,
+      studentId: input.student.id,
+      studentFullName: input.student.fullName.slice(0, 80),
+      studentGradeLevel: input.student.gradeLevel.slice(0, 60),
+      studentSection: (input.student.section || 'شعبة أ').slice(0, 30),
+      recipientAdminId: input.recipient.id,
+      recipientAdminName: input.recipient.displayName.slice(0, 80),
+      recipientAdminRole: input.recipient.roleLevel,
+      senderRole: 'student',
+      senderAdminId: '',
+      senderDisplayName: input.student.fullName.slice(0, 80),
+      subject: input.subject.trim().slice(0, 80),
+      body: input.body.trim().slice(0, 2000),
+      isReadByAdmin: false,
+      isReadByStudent: true,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `directMessages/${id}`);
+  }
+}
+
+export async function replyAdminDirectMessageFirestore(input: {
+  adminId: string;
+  adminDisplayName: string;
+  adminRoleLevel: AdminRoleLevel;
+  student: Pick<StudentProfile, 'id' | 'fullName' | 'gradeLevel' | 'section'>;
+  subject: string;
+  body: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const id = createSafeId('msg');
+  try {
+    await setDoc(doc(db, 'directMessages', id), {
+      id,
+      schoolId: CANONICAL_SCHOOL_ID,
+      studentId: input.student.id,
+      studentFullName: input.student.fullName.slice(0, 80),
+      studentGradeLevel: input.student.gradeLevel.slice(0, 60),
+      studentSection: (input.student.section || 'شعبة أ').slice(0, 30),
+      recipientAdminId: input.adminId,
+      recipientAdminName: input.adminDisplayName.slice(0, 80),
+      recipientAdminRole: input.adminRoleLevel,
+      senderRole: 'admin',
+      senderAdminId: uid,
+      senderDisplayName: input.adminDisplayName.slice(0, 80),
+      subject: input.subject.trim().slice(0, 80),
+      body: input.body.trim().slice(0, 2000),
+      isReadByAdmin: true,
+      isReadByStudent: false,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `directMessages/${id}`);
+  }
+}
+
+export async function markStudentMessagesReadFirestore(messages: DirectMessageItem[]): Promise<void> {
+  const unread = messages.filter((m) => !m.isReadByStudent);
+  if (unread.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const m of unread.slice(0, 200)) {
+      batch.update(doc(db, 'directMessages', m.id), {
+        isReadByStudent: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'directMessages');
+  }
+}
+
+export async function markAdminMessagesReadFirestore(
+  messages: DirectMessageItem[],
+  studentId?: string
+): Promise<void> {
+  const unread = messages.filter(
+    (m) => !m.isReadByAdmin && (!studentId || m.studentId === studentId)
+  );
+  if (unread.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const m of unread.slice(0, 200)) {
+      batch.update(doc(db, 'directMessages', m.id), {
+        isReadByAdmin: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'directMessages');
+  }
+}
+
+// ---------- Admin / Supervisor / School Management ----------
+export async function updateOwnAdminDisplayNameFirestore(
+  adminId: string,
+  displayName: string
+): Promise<void> {
+  const cleanName = displayName.trim().slice(0, 80);
+  if (cleanName.length < 2) throw new Error('يرجى إدخال اسم المشرف (حرفان على الأقل).');
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'admins', adminId), {
+      displayName: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'schoolContacts', adminId), {
+      displayName: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `admins/${adminId}`);
+  }
+}
+
+export async function inviteSchoolAdminFirestore(input: {
+  email?: string;
+  username?: string;
+  accessCode?: string;
+  displayName: string;
+  roleLevel: 'director' | 'supervisor';
+  subjects?: string[];
+}): Promise<{ adminId: string; username?: string; accessCode?: string; email?: string }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const email = normalizeEmail(input.email);
+  const cleanUser = (input.username ?? '').trim();
+  const cleanCode = (input.accessCode ?? '').trim();
+
+  if (email && !email.includes('@')) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح أو ترك الحقل فارغاً.');
+  }
+  if ((cleanUser && !cleanCode) || (!cleanUser && cleanCode)) {
+    throw new Error('للدخول باسم المستخدم وكلمة المرور يجب ملء الحقلين معاً.');
+  }
+  if (cleanUser) {
+    if (cleanUser.length < 3 || cleanUser.length > 32 || !/^[a-zA-Z0-9._-]+$/.test(cleanUser)) {
+      throw new Error('اسم المستخدم الإداري يجب أن يكون بالإنكليزية (3 أحرف فأكثر: أحرف/أرقام/._-).');
+    }
+    if (cleanCode.length < 4 || cleanCode.length > 64) {
+      throw new Error('كلمة المرور الإدارية يجب أن تكون 4 أحرف على الأقل.');
+    }
+  }
+  if (!email && !cleanUser) {
+    throw new Error('يرجى إدخال اسم المستخدم وكلمة المرور أو البريد الإلكتروني (أو كليهما).');
+  }
+
+  const displayName = input.displayName.trim().slice(0, 80);
+  if (displayName.length < 2) {
+    throw new Error('يرجى إدخال اسم المشرف أو المدير.');
+  }
+
+  if (cleanUser) {
+    const credentialIndex = await fetchSchoolCredentialIndexFirestore();
+    const userConflict = findUsernameConflicts(cleanUser, credentialIndex);
+    if (userConflict.exactMatch) {
+      const alert = buildUsernameConflictAlert(userConflict);
+      throw new Error(alert?.text || 'اسم المستخدم الإداري مستخدم مسبقاً.');
+    }
+  }
+
+  const subjects = (input.subjects ?? []).map((s) => s.trim().slice(0, 80)).filter(Boolean).slice(0, 20);
+  const adminId = createSafeId('adm');
+  const codeInviteId = cleanUser && cleanCode ? sha256HexSync(`admincode:${cleanUser.toLowerCase()}:${cleanCode}`) : '';
+  const emailInviteId = email ? sha256HexSync(`admin:${email}`) : '';
+  const primaryInviteRefId = emailInviteId || codeInviteId || 'direct';
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'admins', adminId), {
+    id: adminId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    schoolName: CANONICAL_SCHOOL_NAME,
+    email,
+    username: cleanUser.slice(0, 32),
+    accessCode: cleanCode.slice(0, 64),
+    claimId: codeInviteId,
+    displayName,
+    roleLevel: input.roleLevel,
+    isPrimary: false,
+    subjects,
+    active: true,
+    inviteId: primaryInviteRefId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'schoolContacts', adminId), {
+    id: adminId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    displayName,
+    roleLevel: input.roleLevel,
+    isPrimary: false,
+    subjects,
+    active: true,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (codeInviteId) {
+    batch.set(doc(db, 'adminInvites', codeInviteId), {
+      id: codeInviteId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      email: '',
+      displayName,
+      roleLevel: input.roleLevel,
+      subjects,
+      inviteType: 'code',
+      targetAdminId: adminId,
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (emailInviteId) {
+    batch.set(doc(db, 'adminInvites', emailInviteId), {
+      id: emailInviteId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      email,
+      displayName,
+      roleLevel: input.roleLevel,
+      subjects,
+      inviteType: 'email',
+      targetAdminId: adminId,
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `admins/${adminId}`);
+  }
+
+  return {
+    adminId,
+    username: cleanUser || undefined,
+    accessCode: cleanCode || undefined,
+    email: email || undefined,
+  };
+}
+
+export async function updateAdminCredentialsFirestore(input: {
+  targetAdminId: string;
+  displayName?: string;
+  email?: string;
+  username?: string;
+  accessCode?: string;
+  roleLevel?: 'director' | 'supervisor';
+  subjects?: string[];
+  active?: boolean;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+
+  let snapData: DocumentData | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'admins', input.targetAdminId));
+    if (snap.exists()) snapData = snap.data();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `admins/${input.targetAdminId}`);
+  }
+  if (!snapData) throw new Error('تعذر العثور على الحساب الإداري.');
+
+  const isPrimaryTarget = Boolean(snapData.isPrimary) && snapData.roleLevel === 'primary';
+  const nextDisplayName = (input.displayName ?? String(snapData.displayName || '')).trim().slice(0, 80);
+  if (nextDisplayName.length < 2) {
+    throw new Error('يرجى إدخال الاسم الإداري (حرفان على الأقل).');
+  }
+
+  const nextSubjects =
+    input.subjects !== undefined
+      ? input.subjects.map((s) => s.trim().slice(0, 80)).filter(Boolean).slice(0, 20)
+      : Array.isArray(snapData.subjects)
+      ? snapData.subjects.map(String)
+      : [];
+
+  const nextRoleLevel: AdminRoleLevel = isPrimaryTarget
+    ? 'primary'
+    : input.roleLevel ?? (snapData.roleLevel === 'director' ? 'director' : 'supervisor');
+  const nextActive = isPrimaryTarget ? true : input.active ?? (snapData.active !== false);
+
+  const oldEmail = normalizeEmail(String(snapData.email || ''));
+  const nextEmail =
+    input.email !== undefined && !isPrimaryTarget ? normalizeEmail(input.email) : oldEmail;
+  if (nextEmail && !nextEmail.includes('@')) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح أو ترك الحقل فارغاً.');
+  }
+
+  const oldClaimId = String(snapData.claimId || '');
+  const nextUsername =
+    input.username !== undefined ? input.username.trim() : String(snapData.username || '').trim();
+  const nextAccessCode =
+    input.accessCode !== undefined ? input.accessCode.trim() : String(snapData.accessCode || '').trim();
+
+  if ((nextUsername && !nextAccessCode) || (!nextUsername && nextAccessCode)) {
+    throw new Error('يجب إدخال اسم المستخدم وكلمة المرور معاً.');
+  }
+  if (nextUsername) {
+    if (nextUsername.length < 3 || nextUsername.length > 32 || !/^[a-zA-Z0-9._-]+$/.test(nextUsername)) {
+      throw new Error('اسم المستخدم يجب أن يكون بالإنكليزية (3 أحرف فأكثر: أحرف/أرقام/._-).');
+    }
+    if (nextAccessCode.length < 4 || nextAccessCode.length > 64) {
+      throw new Error('كلمة المرور يجب أن تكون 4 أحرف على الأقل.');
+    }
+  }
+  if (!isPrimaryTarget && !nextEmail && !nextUsername) {
+    throw new Error('يجب توفير وسيلة دخول واحدة على الأقل (اسم مستخدم وكلمة مرور أو البريد الإلكتروني).');
+  }
+
+  if (nextUsername) {
+    const credentialIndex = await fetchSchoolCredentialIndexFirestore();
+    const userConflict = findUsernameConflicts(nextUsername, credentialIndex, input.targetAdminId);
+    if (userConflict.exactMatch) {
+      const alert = buildUsernameConflictAlert(userConflict);
+      throw new Error(alert?.text || 'اسم المستخدم الإداري مستخدم مسبقاً.');
+    }
+  }
+
+  const nextClaimId =
+    nextUsername && nextAccessCode
+      ? sha256HexSync(`admincode:${nextUsername.toLowerCase()}:${nextAccessCode}`)
+      : '';
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'admins', input.targetAdminId), {
+    displayName: nextDisplayName,
+    email: nextEmail,
+    username: nextUsername.slice(0, 32),
+    accessCode: nextAccessCode.slice(0, 64),
+    claimId: nextClaimId,
+    roleLevel: nextRoleLevel,
+    subjects: nextSubjects,
+    active: nextActive,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'schoolContacts', input.targetAdminId), {
+    displayName: nextDisplayName,
+    roleLevel: nextRoleLevel,
+    subjects: nextSubjects,
+    active: nextActive,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (oldClaimId && oldClaimId !== nextClaimId) {
+    batch.delete(doc(db, 'adminInvites', oldClaimId));
+  }
+  if (nextClaimId) {
+    batch.set(doc(db, 'adminInvites', nextClaimId), {
+      id: nextClaimId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      email: '',
+      displayName: nextDisplayName,
+      roleLevel: nextRoleLevel,
+      subjects: nextSubjects,
+      inviteType: 'code',
+      targetAdminId: input.targetAdminId,
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (!isPrimaryTarget && oldEmail !== nextEmail) {
+    if (oldEmail) {
+      batch.delete(doc(db, 'adminInvites', sha256HexSync(`admin:${oldEmail}`)));
+    }
+    if (nextEmail) {
+      const emailInviteId = sha256HexSync(`admin:${nextEmail}`);
+      batch.set(doc(db, 'adminInvites', emailInviteId), {
+        id: emailInviteId,
+        schoolId: CANONICAL_SCHOOL_ID,
+        schoolName: CANONICAL_SCHOOL_NAME,
+        email: nextEmail,
+        displayName: nextDisplayName,
+        roleLevel: nextRoleLevel,
+        subjects: nextSubjects,
+        inviteType: 'email',
+        targetAdminId: input.targetAdminId,
+        status: 'pending',
+        claimedByUid: '',
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `admins/${input.targetAdminId}`);
+  }
+}
+
+export async function transferPrimaryAdminEmailFirestore(input: {
+  newEmail: string;
+  currentAdminId: string;
+  revokePreviousAccess: boolean;
+}): Promise<{ newEmail: string }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+
+  const cleanNewEmail = normalizeEmail(input.newEmail);
+  if (!cleanNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanNewEmail)) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح (Google أو Apple) للتحويل إليه.');
+  }
+
+  const schoolRef = doc(db, 'schools', CANONICAL_SCHOOL_ID);
+  let currentConfiguredEmail = PRIMARY_ADMIN_EMAIL;
+  let schoolExists = false;
+  try {
+    const snap = await getDoc(schoolRef);
+    if (snap.exists()) {
+      schoolExists = true;
+      const cfg = normalizeEmail(String(snap.data().primaryAdminEmail || ''));
+      if (cfg) currentConfiguredEmail = cfg;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `schools/${CANONICAL_SCHOOL_ID}`);
+  }
+
+  if (cleanNewEmail === currentConfiguredEmail) {
+    throw new Error('البريد المدخل هو نفسه البريد الرئيسي المرتبط حالياً.');
+  }
+
+  let currentAdminData: DocumentData | null = null;
+  try {
+    const admSnap = await getDoc(doc(db, 'admins', input.currentAdminId));
+    if (admSnap.exists()) currentAdminData = admSnap.data();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `admins/${input.currentAdminId}`);
+  }
+
+  const batch = writeBatch(db);
+  if (schoolExists) {
+    batch.update(schoolRef, {
+      primaryAdminEmail: cleanNewEmail,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(schoolRef, {
+      id: CANONICAL_SCHOOL_ID,
+      name: CANONICAL_SCHOOL_NAME,
+      primaryAdminEmail: cleanNewEmail,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (currentAdminData) {
+    const oldClaimId = String(currentAdminData.claimId || '');
+    if (input.revokePreviousAccess) {
+      batch.update(doc(db, 'admins', input.currentAdminId), {
+        isPrimary: false,
+        roleLevel: 'director',
+        active: false,
+        claimId: '',
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'schoolContacts', input.currentAdminId), {
+        isPrimary: false,
+        roleLevel: 'director',
+        active: false,
+        updatedAt: serverTimestamp(),
+      });
+      if (oldClaimId) {
+        batch.delete(doc(db, 'adminInvites', oldClaimId));
+      }
+    } else {
+      batch.update(doc(db, 'admins', input.currentAdminId), {
+        isPrimary: false,
+        roleLevel: 'director',
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'schoolContacts', input.currentAdminId), {
+        isPrimary: false,
+        roleLevel: 'director',
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `schools/${CANONICAL_SCHOOL_ID}`);
+  }
+
+  return { newEmail: cleanNewEmail };
+}
+
+export async function deleteAdminInviteFirestore(inviteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'adminInvites', inviteId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `adminInvites/${inviteId}`);
+  }
+}
+
+export async function deleteAdminAccountFirestore(adminId: string): Promise<void> {
+  let snapData: DocumentData | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'admins', adminId));
+    if (snap.exists()) snapData = snap.data();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `admins/${adminId}`);
+  }
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'admins', adminId));
+  batch.delete(doc(db, 'schoolContacts', adminId));
+  batch.delete(doc(db, 'users', adminId));
+  if (snapData) {
+    const claimId = String(snapData.claimId || '');
+    const email = normalizeEmail(String(snapData.email || ''));
+    if (claimId) batch.delete(doc(db, 'adminInvites', claimId));
+    if (email) batch.delete(doc(db, 'adminInvites', sha256HexSync(`admin:${email}`)));
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `admins/${adminId}`);
+  }
+}

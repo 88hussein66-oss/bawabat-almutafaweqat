@@ -1,0 +1,1717 @@
+export type UserRole = 'admin' | 'student';
+export type AdminRoleLevel = 'primary' | 'director' | 'supervisor';
+
+export type DayOfWeek =
+  | 'الأحد'
+  | 'الإثنين'
+  | 'الثلاثاء'
+  | 'الأربعاء'
+  | 'الخميس'
+  | 'السبت';
+
+export const DAYS_ORDER: DayOfWeek[] = [
+  'الأحد',
+  'الإثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'السبت',
+];
+
+export type NoticePriority = 'normal' | 'important' | 'urgent';
+export type ScheduleScope = 'student' | 'section' | 'grade';
+export type FileTargetScope = 'school' | 'grade' | 'section' | 'student';
+
+export const CANONICAL_PACKAGE_NAME = 'abu_edwad_baneen';
+export const CANONICAL_PACKAGE_ID = 'iq.edu.abu_edwad_baneen';
+export const CANONICAL_BRAND_NAME = 'بوابة المتفوقات';
+export const CANONICAL_SCHOOL_NAME = 'ثانوية المتفوقات الثانية في تربية ميسان';
+export const APP_SUPERVISOR_EN = 'Supervised by: Ms. Shahrazad';
+export const APP_PREPARED_BY_STUDENT_EN =
+  'Prepared by: Um Al-Baneen Hussein · 2nd Intermediate Grade (A)';
+export const APP_PREPARED_BY_EN = `${APP_SUPERVISOR_EN} · ${APP_PREPARED_BY_STUDENT_EN}`;
+export const CANONICAL_PACKAGE_SHA256 =
+  '9c838b3a9325744b0a7a476cf7d00d6e736d36066ce3f12438c8ba3a721b6fcf';
+
+export interface AppReleaseConfig {
+  versionCode: number;
+  versionLabel: string;
+  releaseTitle: string;
+  releaseNotes: string;
+  supervisorCredit: string;
+  preparerCredit: string;
+  updatedAt: string;
+}
+
+export type PerformanceLevelKey =
+  | 'excellent'
+  | 'very_good'
+  | 'good'
+  | 'medium'
+  | 'acceptable'
+  | 'weak'
+  | 'ungraded';
+
+export type GradeTermCategory = 'term' | 'final';
+
+export const GRADE_TERM_PRESETS = [
+  'الفصل الأول',
+  'نصف السنة',
+  'الفصل الثاني',
+  'السعي السنوي',
+  'الامتحان النهائي',
+] as const;
+
+export interface SchoolGradebookItem {
+  id: string;
+  studentId: string;
+  studentFullName: string;
+  gradeLevel: string;
+  section: string;
+  subject: string;
+  score: number;
+  maxScore: number;
+  term: string;
+  teacherNote: string;
+  updatedAt: string;
+  createdByAdminId?: string | null;
+  createdByAdminName?: string;
+  createdByAdminRole?: AdminRoleLevel;
+}
+
+export interface SchoolInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  adminsCount?: number;
+  studentsCount?: number;
+}
+
+export interface AdminAccount {
+  id: string;
+  schoolId: string;
+  displayName: string;
+  schoolName: string;
+  roleLevel: AdminRoleLevel;
+  isPrimary: boolean;
+  email?: string;
+  username?: string;
+  accessCode?: string;
+  subjects?: string[];
+  active?: boolean;
+  createdAt: string;
+}
+
+export interface AdminSummary extends AdminAccount {
+  studentsCount: number;
+}
+
+export interface StudentProfile {
+  id: string;
+  adminId: string | null;
+  schoolId: string | null;
+  schoolName: string;
+  fullName: string;
+  gradeLevel: string;
+  section: string;
+  parentPhone: string;
+  notes: string;
+  avatarUrl?: string | null;
+  messagingBlocked?: boolean;
+  messagingBlockedReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentSummary extends StudentProfile {
+  gradesCount: number;
+  scheduleCount: number;
+  examsCount: number;
+  unreadNoticesCount: number;
+  averagePercentage: number | null;
+}
+
+export interface GradeRecord {
+  id: string;
+  studentId: string;
+  subject: string;
+  score: number;
+  maxScore: number;
+  term: string;
+  teacherNote: string;
+  updatedAt: string;
+  createdByAdminId?: string | null;
+  createdByAdminName?: string;
+  createdByAdminRole?: AdminRoleLevel;
+}
+
+export interface WeeklyScheduleItem {
+  id: string;
+  studentId: string;
+  dayOfWeek: DayOfWeek;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  room: string;
+}
+
+export interface SectionScheduleItem {
+  id: string;
+  schoolId: string;
+  gradeLevel: string;
+  section: string;
+  dayOfWeek: DayOfWeek;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  room: string;
+}
+
+export interface ExamScheduleItem {
+  id: string;
+  studentId: string;
+  subject: string;
+  examDate: string;
+  examTime: string;
+  hall: string;
+  syllabus: string;
+}
+
+export interface NoticeItem {
+  id: string;
+  studentId: string;
+  title: string;
+  body: string;
+  priority: NoticePriority;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface SchoolFileItem {
+  id: string;
+  schoolId: string;
+  targetScope: FileTargetScope;
+  targetGrade: string;
+  targetSection: string;
+  targetStudentId: string | null;
+  title: string;
+  description: string;
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+export interface ScheduleImageItem {
+  id: string;
+  schoolId: string;
+  targetScope: FileTargetScope;
+  targetGrade: string;
+  targetSection: string;
+  targetStudentId: string | null;
+  title: string;
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+export interface SchoolContactAdmin {
+  id: string;
+  displayName: string;
+  roleLevel: AdminRoleLevel;
+  isPrimary: boolean;
+  subjects: string[];
+}
+
+export type DirectMessageSenderRole = 'student' | 'admin';
+
+export interface DirectMessageItem {
+  id: string;
+  schoolId: string;
+  studentId: string;
+  studentFullName?: string;
+  studentGradeLevel?: string;
+  studentSection?: string;
+  recipientAdminId: string;
+  recipientAdminName: string;
+  recipientAdminRole: AdminRoleLevel;
+  senderRole: DirectMessageSenderRole;
+  senderAdminId: string | null;
+  senderDisplayName: string;
+  subject: string;
+  body: string;
+  isReadByAdmin: boolean;
+  isReadByStudent: boolean;
+  createdAt: string;
+}
+
+export interface StudentPortalData {
+  student: StudentProfile;
+  grades: GradeRecord[];
+  weeklySchedule: WeeklyScheduleItem[];
+  scheduleImages?: ScheduleImageItem[];
+  examSchedule: ExamScheduleItem[];
+  notices: NoticeItem[];
+  files: SchoolFileItem[];
+  adminContacts?: SchoolContactAdmin[];
+  directMessages?: DirectMessageItem[];
+  unreadDirectMessagesCount?: number;
+}
+
+export interface StudentCredentialDirectoryItem {
+  studentId: string;
+  fullName: string;
+  gradeLevel: string;
+  section: string;
+  username: string | null;
+  password: string | null;
+  vaultStatus: 'available' | 'needs_reset';
+  messagingBlocked: boolean;
+  avatarUrl?: string | null;
+  updatedAt: string;
+}
+
+export interface BulkStudentImportRow {
+  fullName: string;
+  gradeLevel: string;
+  section: string;
+}
+
+export interface GradeSummary {
+  count: number;
+  averagePercentage: number;
+  label: string;
+  passedCount: number;
+  highestSubject: GradeRecord | null;
+  lowestSubject: GradeRecord | null;
+}
+
+export function getGradeEvaluationLabel(percentage: number): string {
+  if (percentage >= 90) return 'امتياز';
+  if (percentage >= 80) return 'جيد جداً';
+  if (percentage >= 70) return 'جيد';
+  if (percentage >= 60) return 'متوسط';
+  if (percentage >= 50) return 'مقبول';
+  return 'ضعيف';
+}
+
+export function calculateGradeSummary(grades: GradeRecord[]): GradeSummary {
+  if (grades.length === 0) {
+    return {
+      count: 0,
+      averagePercentage: 0,
+      label: 'لا توجد درجات',
+      passedCount: 0,
+      highestSubject: null,
+      lowestSubject: null,
+    };
+  }
+
+  let totalPct = 0;
+  let passedCount = 0;
+  let highestSubject = grades[0];
+  let lowestSubject = grades[0];
+  let highestPct = grades[0].maxScore > 0 ? (grades[0].score / grades[0].maxScore) * 100 : 0;
+  let lowestPct = highestPct;
+
+  for (const g of grades) {
+    const pct = g.maxScore > 0 ? (g.score / g.maxScore) * 100 : 0;
+    totalPct += pct;
+    if (pct >= 50) {
+      passedCount += 1;
+    }
+    if (pct > highestPct) {
+      highestPct = pct;
+      highestSubject = g;
+    }
+    if (pct < lowestPct) {
+      lowestPct = pct;
+      lowestSubject = g;
+    }
+  }
+
+  const averagePercentage = Math.round((totalPct / grades.length) * 10) / 10;
+
+  return {
+    count: grades.length,
+    averagePercentage,
+    label: getGradeEvaluationLabel(averagePercentage),
+    passedCount,
+    highestSubject,
+    lowestSubject,
+  };
+}
+
+export function sortWeeklySchedule<
+  T extends { dayOfWeek: DayOfWeek; periodOrder: number; startTime: string },
+>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const dayDiff = DAYS_ORDER.indexOf(a.dayOfWeek) - DAYS_ORDER.indexOf(b.dayOfWeek);
+    if (dayDiff !== 0) return dayDiff;
+    if (a.periodOrder !== b.periodOrder) return a.periodOrder - b.periodOrder;
+    return a.startTime.localeCompare(b.startTime);
+  });
+}
+
+export function getDaysUntilExam(examDate: string, referenceDate: Date = new Date()): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(examDate)) return null;
+  const [y, m, d] = examDate.split('-').map(Number);
+  const examUtc = Date.UTC(y, m - 1, d);
+  const refUtc = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  return Math.round((examUtc - refUtc) / (1000 * 60 * 60 * 24));
+}
+
+export function sortExams(exams: ExamScheduleItem[]): ExamScheduleItem[] {
+  return [...exams].sort((a, b) => {
+    const dateDiff = a.examDate.localeCompare(b.examDate);
+    if (dateDiff !== 0) return dateDiff;
+    return a.examTime.localeCompare(b.examTime);
+  });
+}
+
+export function countUnreadNotices(notices: NoticeItem[]): number {
+  return notices.filter((n) => !n.isRead).length;
+}
+
+export function sortNotices(notices: NoticeItem[]): NoticeItem[] {
+  const priorityWeight: Record<NoticePriority, number> = {
+    urgent: 3,
+    important: 2,
+    normal: 1,
+  };
+  return [...notices].sort((a, b) => {
+    if (a.isRead !== b.isRead) return a.isRead ? 1 : -1;
+    const pDiff = priorityWeight[b.priority] - priorityWeight[a.priority];
+    if (pDiff !== 0) return pDiff;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+}
+
+const ARABIC_TO_LATIN_MAP: Record<string, string> = {
+  ا: 'a',
+  أ: 'a',
+  إ: 'e',
+  آ: 'a',
+  ب: 'b',
+  ت: 't',
+  ث: 'th',
+  ج: 'j',
+  ح: 'h',
+  خ: 'kh',
+  د: 'd',
+  ذ: 'th',
+  ر: 'r',
+  ز: 'z',
+  س: 's',
+  ش: 'sh',
+  ص: 's',
+  ض: 'd',
+  ط: 't',
+  ظ: 'z',
+  ع: 'a',
+  غ: 'gh',
+  ف: 'f',
+  ق: 'q',
+  ك: 'k',
+  ل: 'l',
+  م: 'm',
+  ن: 'n',
+  ه: 'h',
+  ة: 'a',
+  و: 'w',
+  ي: 'y',
+  ى: 'a',
+  ئ: 'y',
+  ؤ: 'w',
+  ء: '',
+};
+
+export function transliterateToUsernameBase(input: string): string {
+  const trimmed = input.trim().toLowerCase();
+  if (!trimmed) return 'user';
+
+  let out = '';
+  for (const ch of trimmed) {
+    if (/[a-z0-9._-]/.test(ch)) {
+      out += ch;
+    } else if (ch === ' ') {
+      out += '_';
+    } else if (ARABIC_TO_LATIN_MAP[ch] !== undefined) {
+      out += ARABIC_TO_LATIN_MAP[ch];
+    }
+  }
+
+  out = out.replace(/_+/g, '_').replace(/^[._-]+|[._-]+$/g, '');
+  if (out.length < 3) {
+    out = out ? `${out}_2026` : 'student_2026';
+  }
+  return out.slice(0, 22);
+}
+
+export function generateUsernameSuggestions(
+  preferredUsername: string,
+  fullName: string,
+  takenUsernames: Iterable<string>,
+  count = 4
+): string[] {
+  const taken = new Set(Array.from(takenUsernames, (u) => u.trim().toLowerCase()));
+  const rawBase = preferredUsername.trim()
+    ? transliterateToUsernameBase(preferredUsername)
+    : transliterateToUsernameBase(fullName);
+  const base = rawBase.replace(/_\d+$/, '').slice(0, 20) || 'student';
+
+  const candidates: string[] = [];
+  if (!taken.has(base) && /^[a-zA-Z0-9._-]{3,32}$/.test(base)) {
+    candidates.push(base);
+  }
+
+  const suffixes = ['_2026', '_1', '_2', '_3', '_01', '_02', '_iq', '_ed', '_10', '_22'];
+  for (const suffix of suffixes) {
+    if (candidates.length >= count) break;
+    const candidate = `${base.slice(0, 32 - suffix.length)}${suffix}`;
+    if (!taken.has(candidate) && !candidates.includes(candidate)) {
+      candidates.push(candidate);
+    }
+  }
+
+  let counter = 4;
+  while (candidates.length < count && counter < 200) {
+    const candidate = `${base.slice(0, 26)}_${counter}`;
+    if (!taken.has(candidate) && !candidates.includes(candidate)) {
+      candidates.push(candidate);
+    }
+    counter += 1;
+  }
+
+  return candidates.slice(0, count);
+}
+
+export function validateStudentInput(input: {
+  username: string;
+  password?: string;
+  fullName: string;
+  gradeLevel: string;
+  requirePassword?: boolean;
+}): string | null {
+  const username = input.username.trim();
+  const fullName = input.fullName.trim();
+  const gradeLevel = input.gradeLevel.trim();
+
+  if (fullName.length < 2 || fullName.length > 80) {
+    return 'يرجى إدخال اسم الطالب الكامل (حرفان على الأقل).';
+  }
+  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
+    return 'اسم المستخدم يجب أن يتكون من 3 إلى 32 حرفاً بالإنكليزية أو أرقام أو (._-) بدون مسافات.';
+  }
+  if (input.requirePassword !== false) {
+    const pw = input.password ?? '';
+    if (pw.length < 4 || pw.length > 64) {
+      return 'كلمة المرور يجب أن تكون 4 أحرف على الأقل.';
+    }
+  }
+  if (gradeLevel.length < 2 || gradeLevel.length > 60) {
+    return 'يرجى تحديد الصف الدراسي.';
+  }
+  return null;
+}
+
+export function validateAdminInput(input: {
+  username: string;
+  password?: string;
+  displayName: string;
+  schoolName: string;
+  requirePassword?: boolean;
+}): string | null {
+  const username = input.username.trim();
+  const displayName = input.displayName.trim();
+  const schoolName = input.schoolName.trim();
+
+  if (schoolName.length < 2 || schoolName.length > 100) {
+    return 'يرجى إدخال اسم المدرسة (حرفان على الأقل).';
+  }
+  if (displayName.length < 2 || displayName.length > 80) {
+    return 'يرجى إدخال اسم المشرف أو المدير.';
+  }
+  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
+    return 'اسم مستخدم الإدارة يجب أن يتكون من 3 إلى 32 حرفاً بالإنكليزية أو أرقام أو (._-) بدون مسافات.';
+  }
+  if (input.requirePassword !== false) {
+    const pw = input.password ?? '';
+    if (pw.length < 6 || pw.length > 64) {
+      return 'كلمة مرور الإدارة يجب أن تكون 6 أحرف على الأقل.';
+    }
+  }
+  return null;
+}
+
+export function parseGradeNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return Number.NaN;
+  const normalized = value
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٫,]/g, '.');
+  if (!normalized) return Number.NaN;
+  return Number(normalized);
+}
+
+export function validateGradeInput(input: {
+  subject: string;
+  score: number;
+  maxScore: number;
+  term: string;
+}): string | null {
+  if (input.subject.trim().length < 2) {
+    return 'يرجى إدخال اسم المادة الدراسية.';
+  }
+  if (!Number.isFinite(input.maxScore) || input.maxScore <= 0 || input.maxScore > 1000) {
+    return 'الدرجة العظمى يجب أن تكون رقماً موجباً.';
+  }
+  if (!Number.isFinite(input.score) || input.score < 0 || input.score > input.maxScore) {
+    return 'الدرجة المكتسبة يجب أن تكون بين 0 والدرجة العظمى.';
+  }
+  if (input.term.trim().length < 2) {
+    return 'يرجى تحديد الفصل أو نوع الامتحان.';
+  }
+  return null;
+}
+
+export const MAX_UPLOAD_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export const ALLOWED_UPLOAD_MIME_TYPES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
+export const ALLOWED_UPLOAD_EXTENSIONS = new Set<string>([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.pdf',
+  '.txt',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.ppt',
+  '.pptx',
+]);
+
+export function getFileExtensionLower(fileName: string): string {
+  const clean = fileName.trim();
+  const lastDot = clean.lastIndexOf('.');
+  if (lastDot <= 0) return '';
+  return clean.slice(lastDot).toLowerCase();
+}
+
+export function isImageMimeType(mimeType: string): boolean {
+  return (
+    mimeType === 'image/jpeg' || mimeType === 'image/png' || mimeType === 'image/webp'
+  );
+}
+
+export function isAllowedUploadFile(
+  fileName: string,
+  mimeType: string,
+  sizeBytes: number
+): { valid: boolean; reason?: string } {
+  const ext = getFileExtensionLower(fileName);
+  if (!ext || !ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+    return {
+      valid: false,
+      reason: 'صيغة الملف غير مدعومة. الصيغ المسموحة: الصور (JPG/PNG/WEBP) وPDF وWord وExcel وPowerPoint وTXT.',
+    };
+  }
+  if (!ALLOWED_UPLOAD_MIME_TYPES.has(mimeType.toLowerCase())) {
+    return {
+      valid: false,
+      reason: 'نوع الملف غير مسموح به أمنياً.',
+    };
+  }
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return { valid: false, reason: 'الملف فارغ أو غير صالح.' };
+  }
+  if (sizeBytes > MAX_UPLOAD_FILE_BYTES) {
+    return { valid: false, reason: 'حجم الملف يتجاوز الحد الأقصى المسموح به (10 ميجابايت).' };
+  }
+  return { valid: true };
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} KB`;
+  return `${Math.round(bytes / (1024 * 102.4)) / 10} MB`;
+}
+
+export function isAllowedScheduleImageFile(
+  fileName: string,
+  mimeType: string,
+  sizeBytes: number
+): { valid: boolean; reason?: string } {
+  const ext = getFileExtensionLower(fileName);
+  if (!ext || !new Set(['.jpg', '.jpeg', '.png', '.webp']).has(ext)) {
+    return {
+      valid: false,
+      reason: 'صيغة صورة الجدول غير مدعومة. الصيغ المسموحة للصور: JPG وPNG وWEBP.',
+    };
+  }
+  if (!isImageMimeType(mimeType.toLowerCase())) {
+    return {
+      valid: false,
+      reason: 'يرجى اختيار ملف صورة صالح للجدول (JPG / PNG / WEBP).',
+    };
+  }
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return { valid: false, reason: 'ملف الصورة فارغ أو غير صالح.' };
+  }
+  if (sizeBytes > MAX_UPLOAD_FILE_BYTES) {
+    return { valid: false, reason: 'حجم صورة الجدول يتجاوز الحد الأقصى المسموح به (10 ميجابايت).' };
+  }
+  return { valid: true };
+}
+
+export function doesFileApplyToStudent(
+  file: Pick<
+    SchoolFileItem,
+    'schoolId' | 'targetScope' | 'targetGrade' | 'targetSection' | 'targetStudentId'
+  >,
+  student: Pick<StudentProfile, 'id' | 'schoolId' | 'gradeLevel' | 'section'>
+): boolean {
+  if (!student.schoolId || file.schoolId !== student.schoolId) {
+    return false;
+  }
+  switch (file.targetScope) {
+    case 'school':
+      return true;
+    case 'grade':
+      return file.targetGrade.trim() === student.gradeLevel.trim();
+    case 'section':
+      return (
+        file.targetGrade.trim() === student.gradeLevel.trim() &&
+        file.targetSection.trim() === student.section.trim()
+      );
+    case 'student':
+      return file.targetStudentId === student.id;
+    default:
+      return false;
+  }
+}
+
+export const doesScheduleImageApplyToStudent = doesFileApplyToStudent;
+
+export function getPerformanceLevelKey(averagePercentage: number | null): PerformanceLevelKey {
+  if (averagePercentage === null || !Number.isFinite(averagePercentage)) return 'ungraded';
+  if (averagePercentage >= 90) return 'excellent';
+  if (averagePercentage >= 80) return 'very_good';
+  if (averagePercentage >= 70) return 'good';
+  if (averagePercentage >= 60) return 'medium';
+  if (averagePercentage >= 50) return 'acceptable';
+  return 'weak';
+}
+
+export function getPerformanceLevelLabel(level: PerformanceLevelKey): string {
+  switch (level) {
+    case 'excellent':
+      return 'امتياز';
+    case 'very_good':
+      return 'جيد جداً';
+    case 'good':
+      return 'جيد';
+    case 'medium':
+      return 'متوسط';
+    case 'acceptable':
+      return 'مقبول';
+    case 'weak':
+      return 'ضعيف';
+    case 'ungraded':
+      return 'بدون درجات';
+  }
+}
+
+export function summarizeStudentLevels(
+  students: Array<Pick<StudentSummary, 'averagePercentage'>>
+): Record<PerformanceLevelKey, number> {
+  const counts: Record<PerformanceLevelKey, number> = {
+    excellent: 0,
+    very_good: 0,
+    good: 0,
+    medium: 0,
+    acceptable: 0,
+    weak: 0,
+    ungraded: 0,
+  };
+  for (const s of students) {
+    counts[getPerformanceLevelKey(s.averagePercentage)] += 1;
+  }
+  return counts;
+}
+
+export function classifyGradeTermCategory(term: string): GradeTermCategory {
+  const t = term.trim().toLowerCase();
+  if (
+    t.includes('نهائي') ||
+    t.includes('نهائية') ||
+    t.includes('نصف السنة') ||
+    t.includes('نصف السنه') ||
+    t.includes('الدور') ||
+    t.includes('وزاري') ||
+    t.includes('final')
+  ) {
+    return 'final';
+  }
+  return 'term';
+}
+
+export function getGradeTermCategoryLabel(term: string): string {
+  return classifyGradeTermCategory(term) === 'final' ? 'نهائي' : 'فصلي';
+}
+
+export function validateCredentialChangeInput(input: {
+  currentPassword: string;
+  newUsername?: string;
+  newPassword?: string;
+  minPasswordLength?: number;
+  allowUsernameChange?: boolean;
+}): string | null {
+  if (!input.currentPassword) {
+    return 'يرجى إدخال كلمة المرور الحالية للتأكيد.';
+  }
+  const nextUsername = (input.newUsername ?? '').trim();
+  const nextPassword = input.newPassword ?? '';
+  const minLen = input.minPasswordLength ?? 6;
+
+  if (input.allowUsernameChange) {
+    if (!nextUsername && !nextPassword) {
+      return 'يرجى إدخال اسم مستخدم جديد أو كلمة مرور جديدة.';
+    }
+    if (nextUsername && !/^[a-zA-Z0-9._-]{3,32}$/.test(nextUsername)) {
+      return 'اسم المستخدم الجديد يجب أن يكون بالإنكليزية (3-32 حرفاً: أحرف أو أرقام أو . _ -).';
+    }
+  } else if (!nextPassword) {
+    return 'يرجى إدخال كلمة المرور الجديدة.';
+  }
+
+  if (nextPassword && nextPassword.length < minLen) {
+    return `كلمة المرور الجديدة يجب أن تكون ${minLen} أحرف على الأقل.`;
+  }
+  return null;
+}
+
+export function validateDirectMessageInput(input: {
+  recipientAdminId: string;
+  subject?: string;
+  body: string;
+}): string | null {
+  if (!input.recipientAdminId.trim()) {
+    return 'يرجى اختيار المستلم (مشرف المادة أو المدير).';
+  }
+  const subject = (input.subject ?? '').trim();
+  if (subject.length > 80) {
+    return 'اسم المادة أو الموضوع يجب ألا يتجاوز 80 حرفاً.';
+  }
+  const body = input.body.trim();
+  if (body.length < 2 || body.length > 2000) {
+    return 'يرجى كتابة نص الرسالة (من حرفين إلى 2000 حرف).';
+  }
+  return null;
+}
+
+export function canViewerSeeDirectMessage(
+  msg: Pick<DirectMessageItem, 'schoolId' | 'studentId' | 'recipientAdminId'>,
+  viewer: {
+    role: 'student' | 'admin';
+    schoolId: string;
+    studentId?: string;
+    adminId?: string;
+  }
+): boolean {
+  if (!viewer.schoolId || msg.schoolId !== viewer.schoolId) {
+    return false;
+  }
+  if (viewer.role === 'student') {
+    return Boolean(viewer.studentId && msg.studentId === viewer.studentId);
+  }
+  return Boolean(viewer.adminId && msg.recipientAdminId === viewer.adminId);
+}
+
+export const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+
+export function isAllowedAvatarImageFile(
+  fileName: string,
+  mimeType: string,
+  sizeBytes: number
+): { valid: boolean; reason?: string } {
+  const ext = getFileExtensionLower(fileName);
+  if (!ext || !new Set(['.jpg', '.jpeg', '.png', '.webp']).has(ext)) {
+    return {
+      valid: false,
+      reason: 'صيغة الصورة الشخصية غير مدعومة. الصيغ المسموحة: JPG وPNG وWEBP.',
+    };
+  }
+  if (!isImageMimeType(mimeType.toLowerCase())) {
+    return {
+      valid: false,
+      reason: 'يرجى اختيار ملف صورة صالح للحساب الشخصي (JPG / PNG / WEBP).',
+    };
+  }
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return { valid: false, reason: 'ملف الصورة فارغ أو غير صالح.' };
+  }
+  if (sizeBytes > MAX_AVATAR_FILE_BYTES) {
+    return { valid: false, reason: 'حجم الصورة الشخصية يجب ألا يتجاوز 2 ميجابايت.' };
+  }
+  return { valid: true };
+}
+
+const READABLE_PASS_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+
+export function generateReadableStudentPassword(
+  length = 8,
+  randomByteFn?: (maxExclusive: number) => number
+): string {
+  const safeLen = Math.max(6, Math.min(24, Math.floor(length)));
+  let result = '';
+  for (let i = 0; i < safeLen; i += 1) {
+    const idx = randomByteFn
+      ? randomByteFn(READABLE_PASS_CHARS.length)
+      : Math.floor(Math.random() * READABLE_PASS_CHARS.length);
+    result += READABLE_PASS_CHARS[idx % READABLE_PASS_CHARS.length];
+  }
+  return result;
+}
+
+const HEADER_KEYWORDS = new Set([
+  'الاسم',
+  'الاسم الكامل',
+  'اسم الطالب',
+  'اسم الطالبة',
+  'اسم الطالب الكامل',
+  'الطالب',
+  'الطالبة',
+  'name',
+  'full name',
+  'fullname',
+  'student',
+  'student name',
+]);
+
+export function parseStudentImportRowsFromText(
+  rawText: string,
+  defaultGradeLevel: string,
+  defaultSection: string
+): BulkStudentImportRow[] {
+  const fallbackGrade = defaultGradeLevel.trim() || 'الثاني المتوسط';
+  const fallbackSection = defaultSection.trim() || 'شعبة أ';
+  const lines = rawText
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const rows: BulkStudentImportRow[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
+    // Support comma, Arabic comma (،), semicolon, tab, or pipe separated lines
+    const parts = rawLine
+      .split(/[\t,،;|]/)
+      .map((cell) => cell.replace(/^["']|["']$/g, '').trim())
+      .filter((cell, idx) => idx < 3);
+
+    const fullName = (parts[0] ?? '').trim();
+    if (!fullName || fullName.length < 2) continue;
+    if (i === 0 && HEADER_KEYWORDS.has(fullName.toLowerCase())) continue;
+
+    const gradeLevel = (parts[1] ?? '').trim() || fallbackGrade;
+    const section = (parts[2] ?? '').trim() || fallbackSection;
+    rows.push({
+      fullName: fullName.slice(0, 80),
+      gradeLevel: gradeLevel.slice(0, 60),
+      section: section.slice(0, 30),
+    });
+  }
+
+  return rows;
+}
+
+export function normalizeArabicSortText(text: string): string {
+  return text
+    .trim()
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export function getGradeSortRank(gradeLevel: string): number {
+  const norm = normalizeArabicSortText(gradeLevel).toLowerCase();
+  if (!norm) return 9999;
+
+  let stageOffset = 3000;
+  if (norm.includes('ابتدائي')) {
+    stageOffset = 0;
+  } else if (norm.includes('متوسط')) {
+    stageOffset = 1000;
+  } else if (
+    norm.includes('اعدادي') ||
+    norm.includes('ثانوي') ||
+    norm.includes('علمي') ||
+    norm.includes('ادبي')
+  ) {
+    stageOffset = 2000;
+  }
+
+  let gradeNum = 90;
+  if (/(^|\s)(الاول|اول)(\s|$)/.test(norm) || /\b1\b|[١]/.test(norm)) {
+    gradeNum = 1;
+  } else if (/(^|\s)(الثاني|ثاني)(\s|$)/.test(norm) || /\b2\b|[٢]/.test(norm)) {
+    gradeNum = 2;
+  } else if (/(^|\s)(الثالث|ثالث)(\s|$)/.test(norm) || /\b3\b|[٣]/.test(norm)) {
+    gradeNum = 3;
+  } else if (/(^|\s)(الرابع|رابع)(\s|$)/.test(norm) || /\b4\b|[٤]/.test(norm)) {
+    gradeNum = 4;
+  } else if (/(^|\s)(الخامس|خامس)(\s|$)/.test(norm) || /\b5\b|[٥]/.test(norm)) {
+    gradeNum = 5;
+  } else if (/(^|\s)(السادس|سادس)(\s|$)/.test(norm) || /\b6\b|[٦]/.test(norm)) {
+    gradeNum = 6;
+  }
+
+  let branchOffset = 0;
+  if (norm.includes('علمي')) {
+    branchOffset = 1;
+  } else if (norm.includes('ادبي')) {
+    branchOffset = 2;
+  }
+
+  return stageOffset + gradeNum * 10 + branchOffset;
+}
+
+export function compareArabicText(a: string, b: string): number {
+  const na = normalizeArabicSortText(a);
+  const nb = normalizeArabicSortText(b);
+  const cmp = na.localeCompare(nb, 'ar', { numeric: true, sensitivity: 'base' });
+  if (cmp !== 0) return cmp;
+  return a.trim().localeCompare(b.trim(), 'ar', { numeric: true });
+}
+
+export function compareGrades(a: string, b: string): number {
+  const rankDiff = getGradeSortRank(a) - getGradeSortRank(b);
+  if (rankDiff !== 0) return rankDiff;
+  return compareArabicText(a, b);
+}
+
+export function compareStudentsByGradeSectionName(
+  a: { gradeLevel: string; section: string; fullName: string },
+  b: { gradeLevel: string; section: string; fullName: string }
+): number {
+  const gradeCmp = compareGrades(a.gradeLevel, b.gradeLevel);
+  if (gradeCmp !== 0) return gradeCmp;
+  const secCmp = compareArabicText(a.section || 'شعبة أ', b.section || 'شعبة أ');
+  if (secCmp !== 0) return secCmp;
+  return compareArabicText(a.fullName, b.fullName);
+}
+
+export function sortStudentsByGradeSectionName<
+  T extends { gradeLevel: string; section: string; fullName: string },
+>(items: T[]): T[] {
+  return [...items].sort(compareStudentsByGradeSectionName);
+}
+
+export function groupStudentsByGradeAndSection<
+  T extends { gradeLevel: string; section: string; fullName: string },
+>(items: T[]): Array<{ gradeLevel: string; section: string; items: T[] }> {
+  const map = new Map<string, { gradeLevel: string; section: string; items: T[] }>();
+  for (const item of items) {
+    const grade = item.gradeLevel.trim() || 'غير محدد';
+    const sec = item.section.trim() || 'شعبة أ';
+    const key = `${grade}::${sec}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      map.set(key, { gradeLevel: grade, section: sec, items: [item] });
+    }
+  }
+  return Array.from(map.values())
+    .map((group) => ({
+      ...group,
+      items: [...group.items].sort((a, b) => compareArabicText(a.fullName, b.fullName)),
+    }))
+    .sort((a, b) => {
+      const gradeCmp = compareGrades(a.gradeLevel, b.gradeLevel);
+      if (gradeCmp !== 0) return gradeCmp;
+      return compareArabicText(a.section, b.section);
+    });
+}
+
+export const APP_SEEN_BUILD_STORAGE_KEY = 'abu_edwad_baneen_seen_build_id';
+export const APP_SEEN_ASSETS_STORAGE_KEY = 'abu_edwad_baneen_seen_assets_id';
+export const APP_SEEN_ICON_STORAGE_KEY = 'abu_edwad_baneen_seen_icon_hash';
+
+export interface ImmutableCredits {
+  supervisorCredit: string;
+  preparerCredit: string;
+}
+
+export function enforceImmutableCredits(): ImmutableCredits {
+  return {
+    supervisorCredit: APP_SUPERVISOR_EN,
+    preparerCredit: APP_PREPARED_BY_STUDENT_EN,
+  };
+}
+
+export function buildVersionedAssetUrl(assetPath: string, versionTag?: string | null): string {
+  const cleanPath = assetPath.trim();
+  const cleanTag = (versionTag ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanTag) return cleanPath;
+  const base = cleanPath.split('?')[0];
+  return `${base}?v=${cleanTag}`;
+}
+
+export interface WebAppManifestPayload {
+  id: string;
+  name: string;
+  short_name: string;
+  description: string;
+  lang: string;
+  dir: 'rtl' | 'ltr';
+  theme_color: string;
+  background_color: string;
+  display: 'standalone';
+  display_override: string[];
+  launch_handler: { client_mode: string[] };
+  orientation: string;
+  start_url: string;
+  scope: string;
+  categories: string[];
+  prefer_related_applications: boolean;
+  icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
+  shortcuts: Array<{
+    name: string;
+    short_name: string;
+    description: string;
+    url: string;
+    icons: Array<{ src: string; sizes: string; type: string }>;
+  }>;
+}
+
+export function buildWebAppManifestPayload(iconVersion?: string | null): WebAppManifestPayload {
+  const icon192 = buildVersionedAssetUrl('/pwa-192x192.png', iconVersion);
+  const icon512 = buildVersionedAssetUrl('/pwa-512x512.png', iconVersion);
+  const iconMaskable = buildVersionedAssetUrl('/pwa-maskable-512x512.png', iconVersion);
+
+  return {
+    id: '/',
+    name: `${CANONICAL_BRAND_NAME} — ${CANONICAL_SCHOOL_NAME}`,
+    short_name: 'المتفوقات',
+    description:
+      'البوابة الإلكترونية الرسمية لثانوية المتفوقات الثانية في تربية ميسان لإدارة الطلبة وسجل الدرجات الفصلية والنهائية والجداول والتبليغات.',
+    lang: 'ar',
+    dir: 'rtl',
+    theme_color: '#0F4C81',
+    background_color: '#F8FAFC',
+    display: 'standalone',
+    display_override: ['standalone'],
+    launch_handler: {
+      client_mode: ['focus-existing', 'auto'],
+    },
+    orientation: 'any',
+    start_url: '/',
+    scope: '/',
+    categories: ['education', 'productivity'],
+    prefer_related_applications: false,
+    icons: [
+      {
+        src: icon192,
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: icon512,
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: iconMaskable,
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+    ],
+    shortcuts: [
+      {
+        name: CANONICAL_BRAND_NAME,
+        short_name: 'البوابة',
+        description: 'فتح بوابة المتفوقات مباشرة',
+        url: '/',
+        icons: [{ src: icon192, sizes: '192x192', type: 'image/png' }],
+      },
+    ],
+  };
+}
+
+export interface OnlineReleaseReconciliation {
+  shouldNotifyUpdate: boolean;
+  nextSeenBuildIdToPersist: string | null;
+}
+
+export function reconcileOnlineReleaseState(input: {
+  seenBuildId: string | null | undefined;
+  serverBuildId: string | null | undefined;
+}): OnlineReleaseReconciliation {
+  const server = (input.serverBuildId ?? '').trim();
+  const seen = (input.seenBuildId ?? '').trim();
+  if (!server) {
+    return { shouldNotifyUpdate: false, nextSeenBuildIdToPersist: null };
+  }
+  if (!seen) {
+    // Establish initial baseline silently on first run; future server updates will notify immediately.
+    return { shouldNotifyUpdate: false, nextSeenBuildIdToPersist: server };
+  }
+  if (seen !== server) {
+    return { shouldNotifyUpdate: true, nextSeenBuildIdToPersist: null };
+  }
+  return { shouldNotifyUpdate: false, nextSeenBuildIdToPersist: null };
+}
+
+export interface AutoSyncDecision {
+  shouldReloadForAssets: boolean;
+  shouldRefreshIcons: boolean;
+  shouldSyncRelease: boolean;
+  nextAssetsBuildIdToPersist: string | null;
+  nextIconHashToPersist: string | null;
+  nextReleaseBuildIdToPersist: string | null;
+}
+
+export function evaluateInstantAutoSync(input: {
+  seenAssetsBuildId: string | null | undefined;
+  serverAssetsBuildId: string | null | undefined;
+  seenIconHash: string | null | undefined;
+  serverIconHash: string | null | undefined;
+  seenReleaseBuildId: string | null | undefined;
+  serverReleaseBuildId: string | null | undefined;
+}): AutoSyncDecision {
+  const seenAssets = (input.seenAssetsBuildId ?? '').trim();
+  const serverAssets = (input.serverAssetsBuildId ?? '').trim();
+  const seenIcon = (input.seenIconHash ?? '').trim();
+  const serverIcon = (input.serverIconHash ?? '').trim();
+  const seenRel = (input.seenReleaseBuildId ?? '').trim();
+  const serverRel = (input.serverReleaseBuildId ?? '').trim();
+
+  const shouldReloadForAssets = Boolean(serverAssets && seenAssets && seenAssets !== serverAssets);
+  const shouldRefreshIcons = Boolean(serverIcon && seenIcon !== serverIcon);
+  const shouldSyncRelease = Boolean(serverRel && seenRel && seenRel !== serverRel);
+
+  return {
+    shouldReloadForAssets,
+    shouldRefreshIcons,
+    shouldSyncRelease,
+    nextAssetsBuildIdToPersist: serverAssets && seenAssets !== serverAssets ? serverAssets : null,
+    nextIconHashToPersist: serverIcon && seenIcon !== serverIcon ? serverIcon : null,
+    nextReleaseBuildIdToPersist: serverRel && seenRel !== serverRel ? serverRel : null,
+  };
+}
+
+export type AdminSyncCategory =
+  | 'students'
+  | 'grades'
+  | 'credentials'
+  | 'schedules'
+  | 'files'
+  | 'notices'
+  | 'messages'
+  | 'admins'
+  | 'school';
+
+export type RealtimeAudienceType = 'personal' | 'group' | 'general';
+
+export interface RealtimeSyncPlan {
+  audience: RealtimeAudienceType;
+  notifyStudents: boolean;
+  targetStudentIds: string[];
+  adminScope: 'none' | 'single_admin' | 'school_admins';
+  targetAdminId: string | null;
+}
+
+export function resolveRealtimeSyncPlan(input: {
+  scope: 'student' | 'section' | 'grade' | 'school' | 'private_admin' | 'school_admins';
+  affectedStudentIds?: string[];
+  targetAdminId?: string | null;
+}): RealtimeSyncPlan {
+  const uniqueStudents = Array.from(
+    new Set((input.affectedStudentIds ?? []).map((id) => id.trim()).filter(Boolean))
+  );
+
+  if (input.scope === 'private_admin') {
+    const adminId = (input.targetAdminId ?? '').trim() || null;
+    return {
+      audience: 'personal',
+      notifyStudents: false,
+      targetStudentIds: [],
+      adminScope: adminId ? 'single_admin' : 'none',
+      targetAdminId: adminId,
+    };
+  }
+
+  if (input.scope === 'student') {
+    return {
+      audience: 'personal',
+      notifyStudents: uniqueStudents.length > 0,
+      targetStudentIds: uniqueStudents,
+      adminScope: 'school_admins',
+      targetAdminId: null,
+    };
+  }
+
+  if (input.scope === 'section' || input.scope === 'grade') {
+    return {
+      audience: 'group',
+      notifyStudents: uniqueStudents.length > 0,
+      targetStudentIds: uniqueStudents,
+      adminScope: 'school_admins',
+      targetAdminId: null,
+    };
+  }
+
+  if (input.scope === 'school_admins') {
+    return {
+      audience: 'general',
+      notifyStudents: uniqueStudents.length > 0,
+      targetStudentIds: uniqueStudents,
+      adminScope: 'school_admins',
+      targetAdminId: null,
+    };
+  }
+
+  return {
+    audience: 'general',
+    notifyStudents: uniqueStudents.length > 0,
+    targetStudentIds: uniqueStudents,
+    adminScope: 'school_admins',
+    targetAdminId: null,
+  };
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+export function sha256BytesSync(data: Uint8Array): Uint8Array {
+  const bitLen = data.length * 8;
+  const withOneLen = data.length + 1;
+  const padZeroLen = (64 - ((withOneLen + 8) % 64)) % 64;
+  const totalLen = withOneLen + padZeroLen + 8;
+  const padded = new Uint8Array(totalLen);
+  padded.set(data, 0);
+  padded[data.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  const highBits = Math.floor(bitLen / 0x100000000);
+  const lowBits = bitLen >>> 0;
+  view.setUint32(totalLen - 8, highBits, false);
+  view.setUint32(totalLen - 4, lowBits, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < totalLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 =
+        ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^
+        ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^
+        (w[i - 15] >>> 3);
+      const s1 =
+        ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^
+        ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^
+        (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  outView.setUint32(20, h5, false);
+  outView.setUint32(24, h6, false);
+  outView.setUint32(28, h7, false);
+  return out;
+}
+
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export function sha256HexSync(input: string): string {
+  return bytesToHex(sha256BytesSync(utf8Encoder.encode(input)));
+}
+
+function randomNonceHex(byteCount = 8): string {
+  const bytes = new Uint8Array(byteCount);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < byteCount; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return bytesToHex(bytes);
+}
+
+function constantTimeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+const CANONICAL_SEAL_DOMAIN = `${CANONICAL_PACKAGE_NAME}::${CANONICAL_PACKAGE_ID}::${CANONICAL_PACKAGE_SHA256}`;
+
+export function sealTransportEnvelope(
+  plaintext: string,
+  secretKey: string,
+  nonceHex?: string
+): string {
+  const nonce = (nonceHex ?? randomNonceHex(8)).toLowerCase();
+  const plainBytes = utf8Encoder.encode(plaintext);
+  const cipher = new Uint8Array(plainBytes.length);
+  for (let blockIdx = 0; blockIdx * 32 < plainBytes.length; blockIdx += 1) {
+    const keyBlock = sha256BytesSync(
+      utf8Encoder.encode(`${secretKey}::ks::${nonce}::${blockIdx}`)
+    );
+    const start = blockIdx * 32;
+    const end = Math.min(start + 32, plainBytes.length);
+    for (let i = start; i < end; i += 1) {
+      cipher[i] = plainBytes[i] ^ keyBlock[i - start];
+    }
+  }
+  const cipherHex = bytesToHex(cipher);
+  const macHex = sha256HexSync(`${secretKey}::mac::${nonce}::${cipherHex}`).slice(0, 32);
+  return `mtf1.${nonce}.${cipherHex}.${macHex}`;
+}
+
+export function unsealTransportEnvelope(
+  sealedToken: string,
+  secretKey: string
+): string | null {
+  if (!sealedToken || typeof sealedToken !== 'string') return null;
+  const parts = sealedToken.trim().split('.');
+  if (parts.length !== 4 || parts[0] !== 'mtf1') return null;
+  const [, nonceRaw, cipherHexRaw, macHexRaw] = parts;
+  const nonce = nonceRaw.toLowerCase();
+  const cipherHex = cipherHexRaw.toLowerCase();
+  const macHex = macHexRaw.toLowerCase();
+  if (!/^[0-9a-f]{16,32}$/.test(nonce) || !/^[0-9a-f]{32}$/.test(macHex)) {
+    return null;
+  }
+  const expectedMac = sha256HexSync(`${secretKey}::mac::${nonce}::${cipherHex}`).slice(0, 32);
+  if (!constantTimeEqualStr(macHex, expectedMac)) {
+    return null;
+  }
+  const cipherBytes = hexToBytes(cipherHex);
+  if (!cipherBytes) return null;
+  const plain = new Uint8Array(cipherBytes.length);
+  for (let blockIdx = 0; blockIdx * 32 < cipherBytes.length; blockIdx += 1) {
+    const keyBlock = sha256BytesSync(
+      utf8Encoder.encode(`${secretKey}::ks::${nonce}::${blockIdx}`)
+    );
+    const start = blockIdx * 32;
+    const end = Math.min(start + 32, cipherBytes.length);
+    for (let i = start; i < end; i += 1) {
+      plain[i] = cipherBytes[i] ^ keyBlock[i - start];
+    }
+  }
+  try {
+    return utf8Decoder.decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeEndpointOriginUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function sealEndpointUrl(rawUrl: string, nonceHex?: string): string {
+  const normalized = normalizeEndpointOriginUrl(rawUrl);
+  if (!normalized) {
+    throw new Error('يرجى إدخال رابط استضافة صحيح يبدأ بـ https://');
+  }
+  return sealTransportEnvelope(normalized, CANONICAL_SEAL_DOMAIN, nonceHex);
+}
+
+export function unsealEndpointUrl(sealedToken: string): string | null {
+  const raw = unsealTransportEnvelope(sealedToken, CANONICAL_SEAL_DOMAIN);
+  if (!raw) return null;
+  return normalizeEndpointOriginUrl(raw);
+}
+
+// ---------- Cross-Role Username Uniqueness & Similarity Helpers + Portal Tab Role Isolation ----------
+export type AccountCredentialRole = 'student' | 'primary' | 'director' | 'supervisor';
+export type LoginPortalTab = 'student' | 'admin';
+
+export interface AccountCredentialIndexEntry {
+  id: string;
+  role: AccountCredentialRole;
+  displayName: string;
+  usernameLower: string;
+  rawUsername: string;
+}
+
+export interface UsernameConflictResult {
+  exactMatch: AccountCredentialIndexEntry | null;
+  similarMatches: AccountCredentialIndexEntry[];
+}
+
+export function formatCredentialOwnerRoleLabel(role: AccountCredentialRole): string {
+  switch (role) {
+    case 'primary':
+      return 'الأدمن الرئيسي';
+    case 'director':
+      return 'مدير / مديرة مدرسة';
+    case 'supervisor':
+      return 'مشرف / مشرفة مدرسة';
+    case 'student':
+    default:
+      return 'طالبة';
+  }
+}
+
+export function checkLoginRoleTabAccess(
+  resolvedRole: 'student' | 'admin',
+  selectedTab: LoginPortalTab
+): { allowed: boolean; message?: string } {
+  if (resolvedRole === 'admin' && selectedTab === 'student') {
+    return {
+      allowed: false,
+      message:
+        'هذا الحساب خاص بإدارة المدرسة أو المشرفين. يرجى تسجيل الدخول من خانة «دخول الإدارة» فقط.',
+    };
+  }
+  if (resolvedRole === 'student' && selectedTab === 'admin') {
+    return {
+      allowed: false,
+      message:
+        'هذا الحساب خاص بالطالبات فقط. يرجى تسجيل الدخول من خانة «دخول الطالب» فقط.',
+    };
+  }
+  return { allowed: true };
+}
+
+function stripUsernameSeparators(value: string): string {
+  return value.trim().toLowerCase().replace(/[._-]+/g, '');
+}
+
+function stripUsernameStem(value: string): string {
+  return stripUsernameSeparators(value).replace(/\d+$/, '');
+}
+
+function levenshteinWithinOne(a: string, b: string): boolean {
+  if (a === b) return false;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let diffs = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i += 1;
+      j += 1;
+    } else {
+      diffs += 1;
+      if (diffs > 1) return false;
+      if (a.length > b.length) {
+        i += 1;
+      } else if (b.length > a.length) {
+        j += 1;
+      } else {
+        i += 1;
+        j += 1;
+      }
+    }
+  }
+  if (i < a.length || j < b.length) diffs += 1;
+  return diffs === 1;
+}
+
+export function findUsernameConflicts(
+  username: string,
+  entries: Iterable<AccountCredentialIndexEntry>,
+  excludeId?: string
+): UsernameConflictResult {
+  const cleanLower = username.trim().toLowerCase();
+  if (!cleanLower) {
+    return { exactMatch: null, similarMatches: [] };
+  }
+
+  const inputStripped = stripUsernameSeparators(cleanLower);
+  const inputStem = stripUsernameStem(cleanLower);
+
+  let exactMatch: AccountCredentialIndexEntry | null = null;
+  const similarMatches: AccountCredentialIndexEntry[] = [];
+
+  for (const entry of entries) {
+    if (excludeId && entry.id === excludeId) continue;
+    if (!entry.usernameLower) continue;
+
+    if (entry.usernameLower === cleanLower) {
+      if (!exactMatch) exactMatch = entry;
+      continue;
+    }
+
+    if (similarMatches.length >= 3) continue;
+    const entryStripped = stripUsernameSeparators(entry.usernameLower);
+    const entryStem = stripUsernameStem(entry.usernameLower);
+
+    const isPunctuationTwin = inputStripped.length >= 3 && entryStripped === inputStripped;
+    const isStemTwin = inputStem.length >= 3 && entryStem === inputStem;
+    const isTypoClose =
+      inputStripped.length >= 4 &&
+      entryStripped.length >= 4 &&
+      levenshteinWithinOne(inputStripped, entryStripped);
+
+    if (isPunctuationTwin || isStemTwin || isTypoClose) {
+      similarMatches.push(entry);
+    }
+  }
+
+  return { exactMatch, similarMatches };
+}
+
+export function buildUsernameConflictAlert(
+  conflict: UsernameConflictResult
+): { type: 'exact' | 'similar'; text: string } | null {
+  if (conflict.exactMatch) {
+    const owner = conflict.exactMatch;
+    const roleLabel = formatCredentialOwnerRoleLabel(owner.role);
+    const nameHint = owner.displayName ? ` (${owner.displayName})` : '';
+    if (owner.role === 'student') {
+      return {
+        type: 'exact',
+        text: `تنبيه: اسم المستخدم «${owner.rawUsername || owner.usernameLower}» مستخدم مسبقاً لحساب طالبة${nameHint}، يجب أن تختلف يوزرات الطالبات والإدارة والمشرفين ولا تتكرر.`,
+      };
+    }
+    return {
+      type: 'exact',
+      text: `تنبيه: اسم المستخدم «${owner.rawUsername || owner.usernameLower}» مستخدم مسبقاً لحساب إداري (${roleLabel}${nameHint})، يجب أن تختلف يوزرات الإدارة والمشرفين عن الطالبات وعن بعضها.`,
+    };
+  }
+
+  if (conflict.similarMatches.length > 0) {
+    const summary = conflict.similarMatches
+      .map((m) => `«${m.rawUsername || m.usernameLower}» (${formatCredentialOwnerRoleLabel(m.role)})`)
+      .join('، ');
+    return {
+      type: 'similar',
+      text: `تنبيه تشابه: يوجد يوزر مشابه مستخدم مسبقاً: ${summary}. يُرجى اختيار اسم مستخدم مختلف لتجنب التشابه.`,
+    };
+  }
+
+  return null;
+}
+
+
+

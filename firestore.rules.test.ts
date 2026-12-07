@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+const blueprint = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'firebase-blueprint.json'), 'utf8')
+) as {
+  entities: Record<string, { required?: string[]; properties: Record<string, unknown> }>;
+  firestore: Record<string, { schema: { $ref?: string } }>;
+};
+
+test('Blueprint completeness: every Firestore path in firebase-blueprint.json has a matching rules block', () => {
+  const expectedMatchers = [
+    'match /schools/{schoolId}',
+    'match /users/{userId}',
+    'match /admins/{adminId}',
+    'match /schoolContacts/{contactId}',
+    'match /adminInvites/{inviteId}',
+    'match /students/{studentId}',
+    'match /studentClaims/{claimId}',
+    'match /studentAvatars/{studentId}',
+    'match /grades/{gradeId}',
+    'match /sectionSchedules/{scheduleId}',
+    'match /studentSchedules/{scheduleId}',
+    'match /exams/{examId}',
+    'match /notices/{noticeId}',
+    'match /schoolFiles/{fileId}',
+    'match /scheduleImages/{imageId}',
+    'match /chunks/{chunkId}',
+    'match /directMessages/{messageId}',
+  ];
+  for (const matcher of expectedMatchers) {
+    assert.ok(rulesText.includes(matcher), `Missing match block: ${matcher}`);
+  }
+  assert.equal(Object.keys(blueprint.firestore).length, 18);
+});
+
+test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () => {
+  // 1. Default deny catch-all at top
+  assert.match(rulesText, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
+
+  // 2. Email verification required for all authenticated access (prevents email spoofing)
+  assert.ok(rulesText.includes('request.auth.token.email_verified == true'));
+  assert.ok(rulesText.includes("request.auth.token.email == '88hussein66@gmail.com'"));
+
+  // 3. No blanket reads (`allow read: if isSignedIn()` or `if true`)
+  assert.equal(/allow\s+(read|get|list|write)\s*:\s*if\s+(true|isSignedIn\(\))\s*;/.test(rulesText), false);
+
+  // 4. PII isolation: admins & studentClaims & adminInvites list strictly restricted to isAdmin()
+  assert.match(rulesText, /match \/admins\/\{adminId\}[\s\S]*?allow list: if isAdmin\(\);/);
+  assert.match(rulesText, /match \/adminInvites\/\{inviteId\}[\s\S]*?allow list: if isAdmin\(\);/);
+  assert.match(rulesText, /match \/studentClaims\/\{claimId\}[\s\S]*?allow list: if isAdmin\(\);/);
+
+  // 5. Dirty Dozen #1 & #9: Non-primary admin creation requires atomic pending invite claim
+  assert.match(rulesText, /get\(\/databases\/\$\(database\)\/documents\/adminInvites\/\$\(incoming\(\)\.inviteId\)\)\.data\.status == 'pending'/);
+  assert.match(rulesText, /getAfter\(\/databases\/\$\(database\)\/documents\/adminInvites\/\$\(incoming\(\)\.inviteId\)\)\.data\.status == 'claimed'/);
+
+  // 6. Dirty Dozen #3: Every update block starts with isValid[Entity](incoming()) and enforces affectedKeys().hasOnly()
+  const updateBlocks = rulesText.match(/allow update:[\s\S]*?allow delete:/g) ?? [];
+  assert.ok(updateBlocks.length >= 14);
+  for (const block of updateBlocks) {
+    if (block.includes('allow update: if false;')) continue;
+    assert.match(block, /isValid\w+\(incoming\(\)\)/);
+    assert.match(block, /affectedKeys\(\)\.hasOnly\(/);
+    assert.match(block, /updatedAt == request\.time/);
+  }
+
+  // 7. Dirty Dozen #8: Claiming student account requires linkedUid == '' and atomic claim status transition
+  assert.match(rulesText, /existing\(\)\.linkedUid == ''/);
+  assert.match(rulesText, /getAfter\(\/databases\/\$\(database\)\/documents\/studentClaims\/\$\(incoming\(\)\.claimId\)\)\.data\.status == 'claimed'/);
+
+  // 8. Dirty Dozen #10: Direct messages isolate read/list strictly to studentId or recipientAdminId
+  assert.match(rulesText, /resource\.data\.recipientAdminId == request\.auth\.uid/);
+  assert.match(rulesText, /myStudentData\(\)\.messagingBlocked == false/);
+
+  // 9. Dirty Dozen #11: Path ID validation regex enforced
+  assert.match(rulesText, /id\.matches\('\^\[a-zA-Z0-9_\\\\-\]\+\$'\)/);
+});

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">بوابة المتفوقات</string>
+    <string name="title_activity_main">بوابة المتفوقات</string>
+    <string name="package_name">iq.edu.abu_edwad_baneen</string>
+    <string name="custom_url_scheme">iq.edu.abu_edwad_baneen</string>
+</resources>

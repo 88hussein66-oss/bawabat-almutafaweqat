@@ -1,0 +1,909 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {
+  APP_PREPARED_BY_EN,
+  APP_PREPARED_BY_STUDENT_EN,
+  APP_SUPERVISOR_EN,
+  buildUsernameConflictAlert,
+  buildVersionedAssetUrl,
+  buildWebAppManifestPayload,
+  calculateGradeSummary,
+  canViewerSeeDirectMessage,
+  checkLoginRoleTabAccess,
+  classifyGradeTermCategory,
+  countUnreadNotices,
+  doesFileApplyToStudent,
+  enforceImmutableCredits,
+  evaluateInstantAutoSync,
+  findUsernameConflicts,
+  formatFileSize,
+  generateReadableStudentPassword,
+  generateUsernameSuggestions,
+  getDaysUntilExam,
+  getGradeTermCategoryLabel,
+  getPerformanceLevelKey,
+  getPerformanceLevelLabel,
+  groupStudentsByGradeAndSection,
+  isAllowedAvatarImageFile,
+  isAllowedUploadFile,
+  isImageMimeType,
+  parseGradeNumber,
+  parseStudentImportRowsFromText,
+  reconcileOnlineReleaseState,
+  resolveRealtimeSyncPlan,
+  sealEndpointUrl,
+  sealTransportEnvelope,
+  sha256HexSync,
+  sortExams,
+  sortNotices,
+  sortStudentsByGradeSectionName,
+  sortWeeklySchedule,
+  summarizeStudentLevels,
+  unsealEndpointUrl,
+  unsealTransportEnvelope,
+  validateAdminInput,
+  validateCredentialChangeInput,
+  validateDirectMessageInput,
+  validateGradeInput,
+  validateStudentInput,
+  type AccountCredentialIndexEntry,
+  type ExamScheduleItem,
+  type GradeRecord,
+  type NoticeItem,
+  type WeeklyScheduleItem,
+} from './schoolLogic';
+import { verifyPackageIntegrityFromValues } from '../../server/integrity';
+import { hashUsername } from '../../server/auth';
+
+test('calculateGradeSummary computes average, passed count, highest and lowest', () => {
+  const grades: GradeRecord[] = [
+    { id: '1', studentId: 's1', subject: 'الرياضيات', score: 95, maxScore: 100, term: 'الفصل الأول', teacherNote: '', updatedAt: '2026-11-01' },
+    { id: '2', studentId: 's1', subject: 'الفيزياء', score: 45, maxScore: 100, term: 'الفصل الأول', teacherNote: '', updatedAt: '2026-11-01' },
+    { id: '3', studentId: 's1', subject: 'الكيمياء', score: 40, maxScore: 50, term: 'الفصل الأول', teacherNote: '', updatedAt: '2026-11-01' },
+  ];
+
+  const summary = calculateGradeSummary(grades);
+  assert.equal(summary.count, 3);
+  assert.equal(summary.passedCount, 2);
+  assert.equal(summary.averagePercentage, 73.3);
+  assert.equal(summary.label, 'جيد');
+  assert.equal(summary.highestSubject?.subject, 'الرياضيات');
+  assert.equal(summary.lowestSubject?.subject, 'الفيزياء');
+});
+
+test('calculateGradeSummary handles empty list', () => {
+  const summary = calculateGradeSummary([]);
+  assert.equal(summary.count, 0);
+  assert.equal(summary.averagePercentage, 0);
+  assert.equal(summary.highestSubject, null);
+});
+
+test('sortWeeklySchedule orders by Arabic school week and period', () => {
+  const items: WeeklyScheduleItem[] = [
+    { id: '1', studentId: 's1', dayOfWeek: 'الثلاثاء', periodOrder: 1, startTime: '08:00', endTime: '08:45', subject: 'أحياء', teacherName: '', room: '' },
+    { id: '2', studentId: 's1', dayOfWeek: 'الأحد', periodOrder: 2, startTime: '09:00', endTime: '09:45', subject: 'كيمياء', teacherName: '', room: '' },
+    { id: '3', studentId: 's1', dayOfWeek: 'الأحد', periodOrder: 1, startTime: '08:00', endTime: '08:45', subject: 'رياضيات', teacherName: '', room: '' },
+  ];
+  const sorted = sortWeeklySchedule(items);
+  assert.deepEqual(sorted.map((i) => i.id), ['3', '2', '1']);
+});
+
+test('sortExams and getDaysUntilExam compute chronological order and countdown', () => {
+  const exams: ExamScheduleItem[] = [
+    { id: 'e2', studentId: 's1', subject: 'فيزياء', examDate: '2026-12-10', examTime: '09:00', hall: 'قاعة 2', syllabus: '' },
+    { id: 'e1', studentId: 's1', subject: 'رياضيات', examDate: '2026-12-03', examTime: '08:30', hall: 'قاعة 1', syllabus: '' },
+  ];
+  const sorted = sortExams(exams);
+  assert.deepEqual(sorted.map((e) => e.id), ['e1', 'e2']);
+
+  const ref = new Date(2026, 10, 30);
+  assert.equal(getDaysUntilExam('2026-12-03', ref), 3);
+  assert.equal(getDaysUntilExam('2026-11-30', ref), 0);
+});
+
+test('sortNotices and countUnreadNotices prioritize unread and urgent notices', () => {
+  const notices: NoticeItem[] = [
+    { id: 'n1', studentId: 's1', title: 'مقروء عاجل', body: '', priority: 'urgent', isRead: true, createdAt: '2026-11-30T10:00:00Z' },
+    { id: 'n2', studentId: 's1', title: 'عادي غير مقروء', body: '', priority: 'normal', isRead: false, createdAt: '2026-11-30T11:00:00Z' },
+    { id: 'n3', studentId: 's1', title: 'عاجل غير مقروء', body: '', priority: 'urgent', isRead: false, createdAt: '2026-11-29T09:00:00Z' },
+  ];
+  assert.equal(countUnreadNotices(notices), 2);
+  const sorted = sortNotices(notices);
+  assert.deepEqual(sorted.map((n) => n.id), ['n3', 'n2', 'n1']);
+});
+
+test('validateStudentInput, validateAdminInput, and validateGradeInput enforce strict constraints', () => {
+  assert.notEqual(validateStudentInput({ username: 'bad user', password: '123', fullName: 'علي', gradeLevel: 'السادس' }), null);
+  assert.equal(validateStudentInput({ username: 'ali_2026', password: 'secret', fullName: 'علي حسن', gradeLevel: 'السادس العلمي' }), null);
+
+  assert.notEqual(validateAdminInput({ username: 'ad', password: '123', displayName: 'س', schoolName: 'م' }), null);
+  assert.equal(
+    validateAdminInput({
+      username: 'school_admin1',
+      password: 'password123',
+      displayName: 'إدارة ثانوية المتفوقات',
+      schoolName: 'ثانوية المتفوقات الثانية',
+    }),
+    null
+  );
+
+  assert.notEqual(validateGradeInput({ subject: 'رياضيات', score: 105, maxScore: 100, term: 'نهائي' }), null);
+  assert.equal(validateGradeInput({ subject: 'رياضيات', score: 92, maxScore: 100, term: 'نصف السنة' }), null);
+});
+
+test('generateUsernameSuggestions avoids collisions and transliterates Arabic names', () => {
+  const taken = ['sara_2026', 'sara_1', 'sara_2', 'zynb_2026'];
+  const fromCollision = generateUsernameSuggestions('sara_2026', 'سارة علي', taken, 4);
+  assert.equal(fromCollision.length, 4);
+  for (const s of fromCollision) {
+    assert.equal(taken.includes(s), false);
+    assert.match(s, /^[a-zA-Z0-9._-]{3,32}$/);
+  }
+
+  const fromArabic = generateUsernameSuggestions('', 'فاطمة حسن', taken, 3);
+  assert.equal(fromArabic.length, 3);
+  for (const s of fromArabic) {
+    assert.match(s, /^[a-zA-Z0-9._-]{3,32}$/);
+  }
+});
+
+test('verifyPackageIntegrityFromValues locks app when package name abu_edwad_baneen changes', () => {
+  const authentic = verifyPackageIntegrityFromValues('abu_edwad_baneen', 'iq.edu.abu_edwad_baneen');
+  assert.equal(authentic.valid, true);
+
+  const tamperedPkg = verifyPackageIntegrityFromValues('cloned-app-name');
+  assert.equal(tamperedPkg.valid, false);
+
+  const tamperedId = verifyPackageIntegrityFromValues('abu_edwad_baneen', 'com.other.app');
+  assert.equal(tamperedId.valid, false);
+});
+
+test('isAllowedUploadFile validates extension, mime type, and file size', () => {
+  assert.equal(isAllowedUploadFile('photo.png', 'image/png', 1024).valid, true);
+  assert.equal(isAllowedUploadFile('summary.pdf', 'application/pdf', 2048).valid, true);
+  assert.equal(isAllowedUploadFile('payload.exe', 'application/x-msdownload', 1024).valid, false);
+  assert.equal(isAllowedUploadFile('script.html', 'text/html', 1024).valid, false);
+  assert.equal(isAllowedUploadFile('huge.pdf', 'application/pdf', 15 * 1024 * 1024).valid, false);
+  assert.equal(isAllowedUploadFile('empty.pdf', 'application/pdf', 0).valid, false);
+  assert.equal(isImageMimeType('image/jpeg'), true);
+  assert.equal(isImageMimeType('application/pdf'), false);
+  assert.equal(formatFileSize(1536), '1.5 KB');
+});
+
+test('doesFileApplyToStudent enforces strict school isolation and target scopes', () => {
+  const studentA = {
+    id: 'st-1',
+    schoolId: 'sch-1',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+  };
+  const studentOtherSchool = {
+    id: 'st-2',
+    schoolId: 'sch-2',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+  };
+
+  const schoolFile = {
+    schoolId: 'sch-1',
+    targetScope: 'school' as const,
+    targetGrade: '',
+    targetSection: '',
+    targetStudentId: null,
+  };
+  assert.equal(doesFileApplyToStudent(schoolFile, studentA), true);
+  assert.equal(doesFileApplyToStudent(schoolFile, studentOtherSchool), false);
+
+  const sectionFile = {
+    schoolId: 'sch-1',
+    targetScope: 'section' as const,
+    targetGrade: 'الثاني المتوسط',
+    targetSection: 'شعبة ب',
+    targetStudentId: null,
+  };
+  assert.equal(doesFileApplyToStudent(sectionFile, studentA), false);
+
+  const studentFile = {
+    schoolId: 'sch-1',
+    targetScope: 'student' as const,
+    targetGrade: '',
+    targetSection: '',
+    targetStudentId: 'st-1',
+  };
+  assert.equal(doesFileApplyToStudent(studentFile, studentA), true);
+  assert.equal(doesFileApplyToStudent(studentFile, studentOtherSchool), false);
+});
+
+test('hashUsername produces deterministic irreversible 64-char hex digest normalized by case', () => {
+  const h1 = hashUsername('Test_User1');
+  const h2 = hashUsername('  test_user1  ');
+  assert.equal(h1, h2);
+  assert.equal(h1.length, 64);
+  assert.equal(h1.includes('test_user1'), false);
+});
+
+test('getPerformanceLevelKey, getPerformanceLevelLabel, and summarizeStudentLevels classify all tiers', () => {
+  assert.equal(getPerformanceLevelKey(null), 'ungraded');
+  assert.equal(getPerformanceLevelKey(94), 'excellent');
+  assert.equal(getPerformanceLevelKey(85), 'very_good');
+  assert.equal(getPerformanceLevelKey(73), 'good');
+  assert.equal(getPerformanceLevelKey(64), 'medium');
+  assert.equal(getPerformanceLevelKey(52), 'acceptable');
+  assert.equal(getPerformanceLevelKey(41), 'weak');
+
+  assert.equal(getPerformanceLevelLabel('excellent'), 'امتياز');
+  assert.equal(getPerformanceLevelLabel('very_good'), 'جيد جداً');
+  assert.equal(getPerformanceLevelLabel('ungraded'), 'بدون درجات');
+
+  const counts = summarizeStudentLevels([
+    { averagePercentage: 95 },
+    { averagePercentage: 91 },
+    { averagePercentage: 82 },
+    { averagePercentage: 45 },
+    { averagePercentage: null },
+  ]);
+  assert.equal(counts.excellent, 2);
+  assert.equal(counts.very_good, 1);
+  assert.equal(counts.weak, 1);
+  assert.equal(counts.ungraded, 1);
+  assert.equal(counts.good, 0);
+});
+
+test('classifyGradeTermCategory and getGradeTermCategoryLabel distinguish term vs final grades', () => {
+  assert.equal(classifyGradeTermCategory('الفصل الأول'), 'term');
+  assert.equal(classifyGradeTermCategory('الفصل الثاني'), 'term');
+  assert.equal(classifyGradeTermCategory('السعي السنوي'), 'term');
+  assert.equal(classifyGradeTermCategory('الامتحان النهائي'), 'final');
+  assert.equal(classifyGradeTermCategory('نصف السنة'), 'final');
+  assert.equal(classifyGradeTermCategory('الدور الثاني'), 'final');
+
+  assert.equal(getGradeTermCategoryLabel('الفصل الأول'), 'فصلي');
+  assert.equal(getGradeTermCategoryLabel('الامتحان النهائي'), 'نهائي');
+});
+
+test('validateCredentialChangeInput enforces current password, username syntax, and min length', () => {
+  assert.ok(
+    validateCredentialChangeInput({
+      currentPassword: '',
+      newPassword: 'newpass123',
+      allowUsernameChange: true,
+    })
+  );
+  assert.ok(
+    validateCredentialChangeInput({
+      currentPassword: 'old',
+      newUsername: '',
+      newPassword: '',
+      allowUsernameChange: true,
+    })
+  );
+  assert.ok(
+    validateCredentialChangeInput({
+      currentPassword: 'old',
+      newUsername: 'bad user!',
+      allowUsernameChange: true,
+    })
+  );
+  assert.equal(
+    validateCredentialChangeInput({
+      currentPassword: 'old',
+      newUsername: 'Um_Al_Baneen',
+      allowUsernameChange: true,
+    }),
+    null
+  );
+  assert.ok(
+    validateCredentialChangeInput({
+      currentPassword: 'old',
+      newPassword: '123',
+      minPasswordLength: 4,
+      allowUsernameChange: false,
+    })
+  );
+  assert.equal(
+    validateCredentialChangeInput({
+      currentPassword: 'old',
+      newPassword: '1234',
+      minPasswordLength: 4,
+      allowUsernameChange: false,
+    }),
+    null
+  );
+});
+
+import {
+  doesScheduleImageApplyToStudent,
+  isAllowedScheduleImageFile,
+} from './schoolLogic';
+
+test('isAllowedScheduleImageFile accepts valid images and rejects documents/empty/oversized files', () => {
+  assert.equal(isAllowedScheduleImageFile('schedule.png', 'image/png', 2048).valid, true);
+  assert.equal(isAllowedScheduleImageFile('schedule.jpg', 'image/jpeg', 4096).valid, true);
+  assert.equal(isAllowedScheduleImageFile('schedule.webp', 'image/webp', 1024).valid, true);
+  assert.equal(isAllowedScheduleImageFile('schedule.pdf', 'application/pdf', 2048).valid, false);
+  assert.equal(isAllowedScheduleImageFile('empty.png', 'image/png', 0).valid, false);
+  assert.equal(isAllowedScheduleImageFile('huge.png', 'image/png', 12 * 1024 * 1024).valid, false);
+});
+
+test('doesScheduleImageApplyToStudent isolates by school, grade, section, and student', () => {
+  const st = { id: 's1', schoolId: 'sch-1', gradeLevel: 'الثاني المتوسط', section: 'شعبة أ' };
+  assert.equal(
+    doesScheduleImageApplyToStudent(
+      { schoolId: 'sch-1', targetScope: 'section', targetGrade: 'الثاني المتوسط', targetSection: 'شعبة أ', targetStudentId: null },
+      st
+    ),
+    true
+  );
+  assert.equal(
+    doesScheduleImageApplyToStudent(
+      { schoolId: 'sch-1', targetScope: 'section', targetGrade: 'الثاني المتوسط', targetSection: 'شعبة ب', targetStudentId: null },
+      st
+    ),
+    false
+  );
+  assert.equal(
+    doesScheduleImageApplyToStudent(
+      { schoolId: 'sch-2', targetScope: 'school', targetGrade: '', targetSection: '', targetStudentId: null },
+      st
+    ),
+    false
+  );
+});
+
+test('editing a grade recalculates summary average and performance level tier accurately', () => {
+  const initial: GradeRecord[] = [
+    {
+      id: 'g1',
+      studentId: 'st1',
+      subject: 'الرياضيات',
+      score: 75,
+      maxScore: 100,
+      term: 'الفصل الأول',
+      teacherNote: '',
+      updatedAt: '2026-12-01',
+    },
+  ];
+  const before = calculateGradeSummary(initial);
+  assert.equal(before.averagePercentage, 75);
+  assert.equal(getPerformanceLevelKey(before.averagePercentage), 'good');
+
+  const edited: GradeRecord[] = [
+    {
+      ...initial[0],
+      score: 96,
+      teacherNote: 'تحسن ممتاز',
+      updatedAt: '2026-12-03',
+    },
+  ];
+  assert.equal(
+    validateGradeInput({
+      subject: edited[0].subject,
+      score: edited[0].score,
+      maxScore: edited[0].maxScore,
+      term: edited[0].term,
+    }),
+    null
+  );
+  const after = calculateGradeSummary(edited);
+  assert.equal(after.averagePercentage, 96);
+  assert.equal(after.label, 'امتياز');
+  assert.equal(getPerformanceLevelKey(after.averagePercentage), 'excellent');
+});
+
+test('parseGradeNumber parses English, Eastern Arabic, Persian digits, commas, and rejects invalid inputs', () => {
+  assert.equal(parseGradeNumber(95), 95);
+  assert.equal(parseGradeNumber('95.5'), 95.5);
+  assert.equal(parseGradeNumber(' 88,5 '), 88.5);
+  assert.equal(parseGradeNumber('٩٥'), 95);
+  assert.equal(parseGradeNumber('٩٥٫٥'), 95.5);
+  assert.equal(parseGradeNumber('۹۲'), 92);
+  assert.equal(parseGradeNumber('۹۲٫۷۵'), 92.75);
+  assert.equal(Number.isNaN(parseGradeNumber('')), true);
+  assert.equal(Number.isNaN(parseGradeNumber('   ')), true);
+  assert.equal(Number.isNaN(parseGradeNumber('abc')), true);
+  assert.equal(Number.isNaN(parseGradeNumber(null)), true);
+});
+
+test('validateDirectMessageInput validates recipient, subject length, and body length', () => {
+  assert.ok(validateDirectMessageInput({ recipientAdminId: '', subject: 'التربية الإسلامية', body: 'استفسار' }));
+  assert.ok(validateDirectMessageInput({ recipientAdminId: 'adm-1', subject: 'التربية الإسلامية', body: 'أ' }));
+  assert.ok(validateDirectMessageInput({ recipientAdminId: 'adm-1', subject: 'س'.repeat(81), body: 'مرحباً' }));
+  assert.equal(
+    validateDirectMessageInput({
+      recipientAdminId: 'adm-1',
+      subject: 'التربية الإسلامية',
+      body: 'السلام عليكم، لدي استفسار عن درجة الشهر الأول.',
+    }),
+    null
+  );
+});
+
+test('canViewerSeeDirectMessage enforces strict student and exact recipient admin privacy isolation', () => {
+  const msgToIslamicSupervisor = {
+    schoolId: 'sch-1',
+    studentId: 'st-1',
+    recipientAdminId: 'sup-islamic',
+  };
+
+  // Student owner & exact recipient supervisor can see it
+  assert.equal(
+    canViewerSeeDirectMessage(msgToIslamicSupervisor, {
+      role: 'student',
+      schoolId: 'sch-1',
+      studentId: 'st-1',
+    }),
+    true
+  );
+  assert.equal(
+    canViewerSeeDirectMessage(msgToIslamicSupervisor, {
+      role: 'admin',
+      schoolId: 'sch-1',
+      adminId: 'sup-islamic',
+    }),
+    true
+  );
+
+  // Other students MUST NOT see it
+  assert.equal(
+    canViewerSeeDirectMessage(msgToIslamicSupervisor, {
+      role: 'student',
+      schoolId: 'sch-1',
+      studentId: 'st-2',
+    }),
+    false
+  );
+
+  // Other supervisors, directors, or admins who are NOT the recipient MUST NOT see it
+  assert.equal(
+    canViewerSeeDirectMessage(msgToIslamicSupervisor, {
+      role: 'admin',
+      schoolId: 'sch-1',
+      adminId: 'sup-math',
+    }),
+    false
+  );
+  assert.equal(
+    canViewerSeeDirectMessage(msgToIslamicSupervisor, {
+      role: 'admin',
+      schoolId: 'sch-1',
+      adminId: 'dir-1',
+    }),
+    false
+  );
+
+  // Cross-school viewer MUST NOT see it
+  assert.equal(
+    canViewerSeeDirectMessage(msgToIslamicSupervisor, {
+      role: 'admin',
+      schoolId: 'sch-2',
+      adminId: 'sup-islamic',
+    }),
+    false
+  );
+});
+
+test('isAllowedAvatarImageFile validates image extensions, mime types, and 2MB cap', () => {
+  assert.equal(isAllowedAvatarImageFile('profile.jpg', 'image/jpeg', 500_000).valid, true);
+  assert.equal(isAllowedAvatarImageFile('avatar.png', 'image/png', 1_500_000).valid, true);
+  assert.equal(isAllowedAvatarImageFile('avatar.webp', 'image/webp', 250_000).valid, true);
+  assert.equal(isAllowedAvatarImageFile('doc.pdf', 'application/pdf', 100_000).valid, false);
+  assert.equal(isAllowedAvatarImageFile('huge.jpg', 'image/jpeg', 3 * 1024 * 1024).valid, false);
+  assert.equal(isAllowedAvatarImageFile('empty.png', 'image/png', 0).valid, false);
+});
+
+test('parseStudentImportRowsFromText parses single-column and multi-column lines and skips header', () => {
+  const raw = [
+    'الاسم الكامل,الصف,الشعبة',
+    'زهراء علي حسين',
+    'مريم حسن كريم,الثالث المتوسط,شعبة ب',
+    'نور الهدى عادل\tالأول المتوسط\tشعبة ج',
+    'زينب عباس كريم، الثاني المتوسط، شعبة أ',
+    '   ',
+  ].join('\n');
+  const rows = parseStudentImportRowsFromText(raw, 'الثاني المتوسط', 'شعبة أ');
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows[0], {
+    fullName: 'زهراء علي حسين',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+  });
+  assert.deepEqual(rows[1], {
+    fullName: 'مريم حسن كريم',
+    gradeLevel: 'الثالث المتوسط',
+    section: 'شعبة ب',
+  });
+  assert.deepEqual(rows[2], {
+    fullName: 'نور الهدى عادل',
+    gradeLevel: 'الأول المتوسط',
+    section: 'شعبة ج',
+  });
+  assert.deepEqual(rows[3], {
+    fullName: 'زينب عباس كريم',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+  });
+});
+
+test('generateReadableStudentPassword produces alphanumeric strings of expected length', () => {
+  const pw = generateReadableStudentPassword(8, (max) => 3 % max);
+  assert.equal(pw.length, 8);
+  assert.match(pw, /^[A-Za-z0-9]{8}$/);
+});
+
+test('groupStudentsByGradeAndSection groups and sorts students cleanly by grade and section', () => {
+  const grouped = groupStudentsByGradeAndSection([
+    { fullName: 'بنين', gradeLevel: 'الثاني المتوسط', section: 'شعبة ب' },
+    { fullName: 'أمل', gradeLevel: 'الأول المتوسط', section: 'شعبة أ' },
+    { fullName: 'زينب', gradeLevel: 'الثاني المتوسط', section: 'شعبة ب' },
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].gradeLevel, 'الأول المتوسط');
+  assert.equal(grouped[1].gradeLevel, 'الثاني المتوسط');
+  assert.equal(grouped[1].items.length, 2);
+});
+
+import { createZipArchiveBuffer, collectDirectoryZipEntries } from '../../server/zipBuilder';
+import {
+  A4_CANVAS_HEIGHT,
+  buildPdfFromJpegPages,
+  getStickerLayoutSpec,
+  STICKER_FOOTER_H,
+  STICKER_HEADER_H,
+  STICKER_MARGIN_TOP,
+} from './credentialsPdf';
+
+test('credit constants place Ms. Shahrazad supervisor above Um Al-Baneen Hussein', () => {
+  assert.match(APP_SUPERVISOR_EN, /Ms\. Shahrazad/);
+  assert.match(APP_PREPARED_BY_STUDENT_EN, /Um Al-Baneen Hussein/);
+  assert.equal(
+    APP_PREPARED_BY_EN.indexOf('Ms. Shahrazad') <
+      APP_PREPARED_BY_EN.indexOf('Um Al-Baneen Hussein'),
+    true
+  );
+});
+
+test('createZipArchiveBuffer generates valid PKZIP archive with FlutterFlow entries', () => {
+  const buf = createZipArchiveBuffer([
+    { archivePath: 'sample/hello.txt', data: Buffer.from('بوابة المتفوقات - FlutterFlow', 'utf8') },
+    { archivePath: 'sample/empty.txt', data: Buffer.alloc(0) },
+  ]);
+  // Local file header PK\x03\x04
+  assert.equal(buf.readUInt32LE(0), 0x04034b50);
+  // End of central directory signature PK\x05\x06 at the end (no comment)
+  assert.equal(buf.readUInt32LE(buf.length - 22), 0x06054b50);
+  assert.equal(buf.readUInt16LE(buf.length - 14), 2);
+
+  const ffEntries = collectDirectoryZipEntries('flutterflow', 'mutafawiqat_flutterflow');
+  assert.equal(ffEntries.some((e) => e.archivePath === 'mutafawiqat_flutterflow/pubspec.yaml'), true);
+  assert.equal(ffEntries.some((e) => e.archivePath === 'mutafawiqat_flutterflow/lib/pages/auth_page.dart'), true);
+  assert.equal(ffEntries.some((e) => e.archivePath === 'mutafawiqat_flutterflow/lib/flutterflow/ff_custom_actions.dart'), true);
+});
+
+test('buildPdfFromJpegPages generates valid multi-page PDF 1.4 structure with xref and EOF', () => {
+  const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const pdf = buildPdfFromJpegPages([
+    { jpegBytes: fakeJpeg, widthPx: 1240, heightPx: 1754 },
+    { jpegBytes: fakeJpeg, widthPx: 1240, heightPx: 1754 },
+  ]);
+  const text = new TextDecoder('latin1').decode(pdf);
+  assert.equal(text.startsWith('%PDF-1.4\n'), true);
+  assert.match(text, /\/Type \/Pages \/Kids \[3 0 R 6 0 R\] \/Count 2/);
+  assert.match(text, /\/Subtype \/Image \/Width 1240 \/Height 1754/);
+  assert.match(text, /xref\n0 9\n/);
+  assert.equal(text.trimEnd().endsWith('%%EOF'), true);
+});
+
+test('reconcileOnlineReleaseState handles initial baseline, matching build, and pending online update', () => {
+  assert.deepEqual(
+    reconcileOnlineReleaseState({ seenBuildId: null, serverBuildId: 'build_v1' }),
+    { shouldNotifyUpdate: false, nextSeenBuildIdToPersist: 'build_v1' }
+  );
+
+  assert.deepEqual(
+    reconcileOnlineReleaseState({ seenBuildId: 'build_v1', serverBuildId: 'build_v1' }),
+    { shouldNotifyUpdate: false, nextSeenBuildIdToPersist: null }
+  );
+
+  assert.deepEqual(
+    reconcileOnlineReleaseState({ seenBuildId: 'build_v1', serverBuildId: 'build_v2' }),
+    { shouldNotifyUpdate: true, nextSeenBuildIdToPersist: null }
+  );
+});
+
+test('sortStudentsByGradeSectionName orders strictly by grade progression, section, and Arabic alphabetical name', () => {
+  const input = [
+    { gradeLevel: 'الثالث المتوسط', section: 'شعبة ب', fullName: 'نور الهدى' },
+    { gradeLevel: 'الثاني المتوسط', section: 'شعبة ب', fullName: 'زينب عباس' },
+    { gradeLevel: 'الثاني المتوسط', section: 'شعبة أ', fullName: 'مريم جاسم' },
+    { gradeLevel: 'الثاني المتوسط', section: 'شعبة أ', fullName: 'أمل علي' },
+    { gradeLevel: 'الأول المتوسط', section: 'شعبة أ', fullName: 'بنين صباح' },
+    { gradeLevel: 'الرابع العلمي', section: 'شعبة أ', fullName: 'إيمان كريم' },
+    { gradeLevel: 'الخامس العلمي', section: 'شعبة أ', fullName: 'حوراء محمد' },
+  ];
+
+  const sorted = sortStudentsByGradeSectionName(input);
+  assert.deepEqual(
+    sorted.map((s) => `${s.gradeLevel}|${s.section}|${s.fullName}`),
+    [
+      'الأول المتوسط|شعبة أ|بنين صباح',
+      'الثاني المتوسط|شعبة أ|أمل علي',
+      'الثاني المتوسط|شعبة أ|مريم جاسم',
+      'الثاني المتوسط|شعبة ب|زينب عباس',
+      'الثالث المتوسط|شعبة ب|نور الهدى',
+      'الرابع العلمي|شعبة أ|إيمان كريم',
+      'الخامس العلمي|شعبة أ|حوراء محمد',
+    ]
+  );
+
+  const grouped = groupStudentsByGradeAndSection(input);
+  assert.equal(grouped[0].gradeLevel, 'الأول المتوسط');
+  assert.equal(grouped[1].gradeLevel, 'الثاني المتوسط');
+  assert.equal(grouped[1].section, 'شعبة أ');
+  assert.equal(grouped[1].items[0].fullName, 'أمل علي');
+  assert.equal(grouped[1].items[1].fullName, 'مريم جاسم');
+  assert.equal(grouped[2].section, 'شعبة ب');
+  assert.equal(grouped[3].gradeLevel, 'الثالث المتوسط');
+});
+
+test('multi-sticker A4 layouts fit 12, 18, and 24 stickers per single A4 page within bounds', () => {
+  for (const density of ['standard_12', 'compact_18', 'micro_24'] as const) {
+    const spec = getStickerLayoutSpec(density);
+    assert.equal(spec.columns * spec.rowsPerPage, spec.stickersPerPage);
+    assert.ok(spec.stickersPerPage >= 12);
+    const totalHeight =
+      STICKER_MARGIN_TOP +
+      STICKER_HEADER_H +
+      spec.rowsPerPage * spec.cardHeightPx +
+      (spec.rowsPerPage - 1) * spec.rowGapPx +
+      STICKER_FOOTER_H;
+    assert.ok(
+      totalHeight <= A4_CANVAS_HEIGHT,
+      `${density} totalHeight (${totalHeight}) must fit inside A4_CANVAS_HEIGHT (${A4_CANVAS_HEIGHT})`
+    );
+  }
+});
+
+test('enforceImmutableCredits locks supervisor and student preparer lines exactly', () => {
+  const credits = enforceImmutableCredits();
+  assert.equal(credits.supervisorCredit, 'Supervised by: Ms. Shahrazad');
+  assert.equal(
+    credits.preparerCredit,
+    'Prepared by: Um Al-Baneen Hussein · 2nd Intermediate Grade (A)'
+  );
+});
+
+test('buildVersionedAssetUrl and buildWebAppManifestPayload configure standalone WebAPK & dynamic versioned icons', () => {
+  assert.equal(buildVersionedAssetUrl('/pwa-192x192.png', 'abc_123'), '/pwa-192x192.png?v=abc_123');
+  assert.equal(buildVersionedAssetUrl('/pwa-192x192.png?v=old', 'new99'), '/pwa-192x192.png?v=new99');
+
+  const manifest = buildWebAppManifestPayload('icon_v7');
+  assert.equal(manifest.display, 'standalone');
+  assert.deepEqual(manifest.display_override, ['standalone']);
+  assert.equal(manifest.prefer_related_applications, false);
+  assert.equal(manifest.icons[0].src, '/pwa-192x192.png?v=icon_v7');
+  assert.equal(manifest.icons[0].purpose, 'any');
+  assert.equal(manifest.icons[1].src, '/pwa-512x512.png?v=icon_v7');
+  assert.equal(manifest.icons[2].src, '/pwa-maskable-512x512.png?v=icon_v7');
+  assert.equal(manifest.icons[2].purpose, 'maskable');
+});
+
+test('evaluateInstantAutoSync distinguishes baseline setup vs live asset/icon/release auto-updates', () => {
+  // Initial baseline silently persists versions without reload loop
+  const initial = evaluateInstantAutoSync({
+    seenAssetsBuildId: null,
+    serverAssetsBuildId: 'assets_1',
+    seenIconHash: null,
+    serverIconHash: 'icon_1',
+    seenReleaseBuildId: null,
+    serverReleaseBuildId: 'rel_1',
+  });
+  assert.equal(initial.shouldReloadForAssets, false);
+  assert.equal(initial.shouldRefreshIcons, true);
+  assert.equal(initial.shouldSyncRelease, false);
+  assert.equal(initial.nextAssetsBuildIdToPersist, 'assets_1');
+  assert.equal(initial.nextIconHashToPersist, 'icon_1');
+  assert.equal(initial.nextReleaseBuildIdToPersist, 'rel_1');
+
+  // When code, UI, or icon changes later on server, installed clients auto-reload and refresh icons
+  const changed = evaluateInstantAutoSync({
+    seenAssetsBuildId: 'assets_1',
+    serverAssetsBuildId: 'assets_2',
+    seenIconHash: 'icon_1',
+    serverIconHash: 'icon_2',
+    seenReleaseBuildId: 'rel_1',
+    serverReleaseBuildId: 'rel_2',
+  });
+  assert.equal(changed.shouldReloadForAssets, true);
+  assert.equal(changed.shouldRefreshIcons, true);
+  assert.equal(changed.shouldSyncRelease, true);
+  assert.equal(changed.nextAssetsBuildIdToPersist, 'assets_2');
+  assert.equal(changed.nextIconHashToPersist, 'icon_2');
+  assert.equal(changed.nextReleaseBuildIdToPersist, 'rel_2');
+});
+
+test('primary admin username Um_Al_Baneen hashes deterministically to expected scrypt digest', () => {
+  assert.equal(
+    hashUsername('Um_Al_Baneen'),
+    '626e9c6d6d185b4e00f11ba68f31419df7db8d8db309fd05badc3becf2d04bcf'
+  );
+  assert.equal(hashUsername('um_al_baneen'), hashUsername('Um_Al_Baneen'));
+});
+
+test('resolveRealtimeSyncPlan routes personal, group, general, and private admin updates accurately', () => {
+  const personalStudent = resolveRealtimeSyncPlan({
+    scope: 'student',
+    affectedStudentIds: ['st-1', 'st-1'],
+  });
+  assert.deepEqual(personalStudent, {
+    audience: 'personal',
+    notifyStudents: true,
+    targetStudentIds: ['st-1'],
+    adminScope: 'school_admins',
+    targetAdminId: null,
+  });
+
+  const groupSection = resolveRealtimeSyncPlan({
+    scope: 'section',
+    affectedStudentIds: ['st-2', 'st-3'],
+  });
+  assert.deepEqual(groupSection, {
+    audience: 'group',
+    notifyStudents: true,
+    targetStudentIds: ['st-2', 'st-3'],
+    adminScope: 'school_admins',
+    targetAdminId: null,
+  });
+
+  const generalSchool = resolveRealtimeSyncPlan({
+    scope: 'school',
+    affectedStudentIds: ['st-1', 'st-2', 'st-3'],
+  });
+  assert.deepEqual(generalSchool, {
+    audience: 'general',
+    notifyStudents: true,
+    targetStudentIds: ['st-1', 'st-2', 'st-3'],
+    adminScope: 'school_admins',
+    targetAdminId: null,
+  });
+
+  const privateAdminMsg = resolveRealtimeSyncPlan({
+    scope: 'private_admin',
+    targetAdminId: 'sup-islamic',
+    affectedStudentIds: ['st-1'],
+  });
+  assert.deepEqual(privateAdminMsg, {
+    audience: 'personal',
+    notifyStudents: false,
+    targetStudentIds: [],
+    adminScope: 'single_admin',
+    targetAdminId: 'sup-islamic',
+  });
+});
+
+test('sha256HexSync matches Node crypto sha256 digest across ASCII and UTF-8 Arabic text', () => {
+  const samples = ['', 'abc', 'بوابة المتفوقات — ثانوية المتفوقات الثانية في تربية ميسان', 'iq.edu.abu_edwad_baneen'];
+  for (const s of samples) {
+    const expected = crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+    assert.equal(sha256HexSync(s), expected);
+  }
+});
+
+test('sealEndpointUrl and unsealEndpointUrl hide hosting URLs completely and reject tampering', () => {
+  const sampleHost = 'https://service-19861.ai.studio';
+  const sealed = sealEndpointUrl(`${sampleHost}/some/path?x=1`, '0123456789abcdef');
+  assert.equal(sealed.startsWith('mtf1.0123456789abcdef.'), true);
+  assert.equal(sealed.includes('service-19861'), false);
+  assert.equal(sealed.includes('ai.studio'), false);
+  assert.equal(sealed.includes('https'), false);
+  assert.equal(unsealEndpointUrl(sealed), sampleHost);
+
+  // Tampering with cipher or mac must fail cleanly
+  const parts = sealed.split('.');
+  const badMac = `${parts[0]}.${parts[1]}.${parts[2]}.ffffffffffffffffffffffffffffffff`;
+  assert.equal(unsealEndpointUrl(badMac), null);
+  assert.equal(unsealEndpointUrl(sampleHost), null);
+  assert.throws(() => sealEndpointUrl('javascript:alert(1)'));
+});
+
+test('sealTransportEnvelope and unsealTransportEnvelope protect opaque API payloads', () => {
+  const key = 'ab'.repeat(32);
+  const payload = JSON.stringify({ method: 'POST', path: '/api/auth/login', body: { role: 'student' } });
+  const sealed = sealTransportEnvelope(payload, key, 'fedcba9876543210');
+  assert.equal(sealed.includes('/api/auth/login'), false);
+  assert.equal(sealed.includes('student'), false);
+  assert.equal(unsealTransportEnvelope(sealed, key), payload);
+  assert.equal(unsealTransportEnvelope(sealed, 'cd'.repeat(32)), null);
+});
+
+test('collectDirectoryZipEntries packages full Android Studio project with zero plaintext hosting URLs', () => {
+  const entries = collectDirectoryZipEntries('android-studio', 'mutafawiqat_android_studio');
+  assert.equal(entries.some((e) => e.archivePath === 'mutafawiqat_android_studio/settings.gradle.kts'), true);
+  assert.equal(entries.some((e) => e.archivePath === 'mutafawiqat_android_studio/app/build.gradle.kts'), true);
+  assert.equal(entries.some((e) => e.archivePath === 'mutafawiqat_android_studio/gradle/wrapper/gradle-wrapper.properties'), true);
+  assert.equal(entries.some((e) => e.archivePath === 'mutafawiqat_android_studio/app/src/main/AndroidManifest.xml'), true);
+  assert.equal(
+    entries.some((e) => e.archivePath === 'mutafawiqat_android_studio/app/src/main/java/iq/edu/abu_edwad_baneen/MainActivity.kt'),
+    true
+  );
+  assert.equal(
+    entries.some((e) => e.archivePath === 'mutafawiqat_android_studio/app/src/main/java/iq/edu/abu_edwad_baneen/EndpointVault.kt'),
+    true
+  );
+
+  for (const entry of entries) {
+    if (!/\.(kt|kts|xml|pro|properties|md)$/i.test(entry.archivePath)) continue;
+    const content = entry.data.toString('utf8');
+    assert.equal(content.includes('service-19861.ai.studio'), false);
+    assert.equal(content.includes('europe-west2.run.app'), false);
+  }
+});
+
+test('cross-role username uniqueness blocks student/admin overlap and warns on similar usernames with role labels', () => {
+  const index: AccountCredentialIndexEntry[] = [
+    {
+      id: 'st_1',
+      role: 'student',
+      displayName: 'فاطمة علي',
+      usernameLower: 'fatima.ali',
+      rawUsername: 'fatima.ali',
+    },
+    {
+      id: 'adm_1',
+      role: 'supervisor',
+      displayName: 'الأستاذة شهرزاد',
+      usernameLower: 'shahrazad_sup',
+      rawUsername: 'shahrazad_sup',
+    },
+    {
+      id: 'adm_0',
+      role: 'primary',
+      displayName: 'أم البنين',
+      usernameLower: 'um_al_baneen',
+      rawUsername: 'Um_Al_Baneen',
+    },
+  ];
+
+  // Exact match against student blocks & identifies student
+  const studentExact = findUsernameConflicts('FATIMA.ALI', index);
+  assert.equal(studentExact.exactMatch?.id, 'st_1');
+  const studentAlert = buildUsernameConflictAlert(studentExact);
+  assert.equal(studentAlert?.type, 'exact');
+  assert.match(studentAlert?.text ?? '', /طالبة/);
+
+  // Exact match against supervisor blocks & identifies admin/supervisor
+  const adminExact = findUsernameConflicts('Shahrazad_Sup', index);
+  assert.equal(adminExact.exactMatch?.id, 'adm_1');
+  const adminAlert = buildUsernameConflictAlert(adminExact);
+  assert.equal(adminAlert?.type, 'exact');
+  assert.match(adminAlert?.text ?? '', /مشرف/);
+
+  // Similar username (separator swap or typo/suffix) triggers similarity warning with role label
+  const similarPunct = findUsernameConflicts('fatima_ali', index);
+  assert.equal(similarPunct.exactMatch, null);
+  assert.equal(similarPunct.similarMatches.length, 1);
+  assert.equal(similarPunct.similarMatches[0].id, 'st_1');
+  const simAlert = buildUsernameConflictAlert(similarPunct);
+  assert.equal(simAlert?.type, 'similar');
+  assert.match(simAlert?.text ?? '', /مشابه/);
+  assert.match(simAlert?.text ?? '', /طالبة/);
+
+  // Editing own record excludes self from collision
+  const selfEdit = findUsernameConflicts('shahrazad_sup', index, 'adm_1');
+  assert.equal(selfEdit.exactMatch, null);
+});
+
+test('login tab role isolation strictly separates student tab and admin tab', () => {
+  assert.equal(checkLoginRoleTabAccess('student', 'student').allowed, true);
+  assert.equal(checkLoginRoleTabAccess('admin', 'admin').allowed, true);
+
+  const adminInStudentTab = checkLoginRoleTabAccess('admin', 'student');
+  assert.equal(adminInStudentTab.allowed, false);
+  assert.match(adminInStudentTab.message ?? '', /دخول الإدارة/);
+
+  const studentInAdminTab = checkLoginRoleTabAccess('student', 'admin');
+  assert.equal(studentInAdminTab.allowed, false);
+  assert.match(studentInAdminTab.message ?? '', /دخول الطالب/);
+});
+
+

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_primary">#0F4C81</color>
+    <color name="splash_bg">#F8FAFC</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+
+    <style name="Theme.BawabatAlMutafaweqat" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/brand_primary</item>
+        <item name="android:statusBarColor">@color/brand_primary</item>
+    </style>
+
+    <style name="Theme.BawabatAlMutafaweqat.Splash" parent="Theme.BawabatAlMutafaweqat" />
+</resources>

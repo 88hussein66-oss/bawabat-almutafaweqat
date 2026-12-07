@@ -1,0 +1,118 @@
+{
+  "appName": "بوابة المتفوقات",
+  "packageId": "iq.edu.abu_edwad_baneen",
+  "sealedEndpointVariable": "FFAppState.sealedEndpoint",
+  "runtimeResolver": "EndpointVault.unseal(FFAppState.sealedEndpoint)",
+  "authHeader": "Authorization: Bearer {{FFAppState.authToken}}",
+  "apiCalls": [
+    {
+      "name": "CheckAppVersion",
+      "method": "GET",
+      "path": "/api/app/version",
+      "headers": { "Cache-Control": "no-store", "X-Requested-With": "AbuEdwadBaneen-Client" },
+      "responseJsonPaths": {
+        "version": "$.version",
+        "buildId": "$.buildId",
+        "releaseTitle": "$.releaseConfig.releaseTitle",
+        "releaseNotes": "$.releaseConfig.releaseNotes",
+        "supervisorCredit": "$.releaseConfig.supervisorCredit",
+        "preparerCredit": "$.releaseConfig.preparerCredit"
+      }
+    },
+    {
+      "name": "LoginOnline",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "body": {
+        "role": "<student|admin>",
+        "username": "<username>",
+        "password": "<password>",
+        "rememberMe": true
+      },
+      "responseJsonPaths": {
+        "token": "$.token",
+        "userRole": "$.user.role",
+        "fullName": "$.user.fullName"
+      }
+    },
+    {
+      "name": "GetStudentPortal",
+      "method": "GET",
+      "path": "/api/student/portal",
+      "headers": { "Authorization": "Bearer {{authToken}}" },
+      "responseJsonPaths": {
+        "student": "$.student",
+        "messagingBlocked": "$.student.messagingBlocked",
+        "avatarUrl": "$.student.avatarUrl",
+        "grades": "$.grades",
+        "directMessages": "$.directMessages"
+      }
+    },
+    {
+      "name": "UploadStudentAvatar",
+      "method": "POST",
+      "path": "/api/student/avatar",
+      "body": {
+        "fileName": "<fileName>",
+        "mimeType": "<image/jpeg|image/png|image/webp>",
+        "dataBase64": "<base64>"
+      }
+    },
+    {
+      "name": "DeleteStudentAvatar",
+      "method": "DELETE",
+      "path": "/api/student/avatar"
+    },
+    {
+      "name": "SendDirectMessage",
+      "method": "POST",
+      "path": "/api/student/messages",
+      "body": {
+        "recipientAdminId": "<adminId>",
+        "subject": "<subject>",
+        "body": "<messageBody>"
+      }
+    },
+    {
+      "name": "GetAdminCredentialsDirectory",
+      "method": "GET",
+      "path": "/api/admin/credentials",
+      "responseJsonPaths": { "credentials": "$.credentials" }
+    },
+    {
+      "name": "ImportExcelOrListCredentials",
+      "method": "POST",
+      "path": "/api/admin/credentials/import",
+      "body": {
+        "fileName": "<students.xlsx>",
+        "dataBase64": "<base64>",
+        "rawText": "<optional newline list>",
+        "defaultGrade": "الثاني المتوسط",
+        "defaultSection": "شعبة أ"
+      }
+    },
+    {
+      "name": "RegenerateStudentPassword",
+      "method": "POST",
+      "path": "/api/admin/credentials/{{studentId}}/regenerate"
+    },
+    {
+      "name": "ToggleMessagingBlock",
+      "method": "PATCH",
+      "path": "/api/admin/students/{{studentId}}/messaging-block",
+      "body": { "blocked": true, "reason": "" }
+    },
+    {
+      "name": "PublishAppRelease",
+      "method": "POST",
+      "path": "/api/admin/app-release",
+      "body": {
+        "versionLabel": "1.0.1",
+        "releaseTitle": "<title>",
+        "releaseNotes": "<notes>",
+        "supervisorCredit": "Supervised by: Ms. Shahrazad",
+        "preparerCredit": "Prepared by: Um Al-Baneen Hussein · 2nd Intermediate Grade (A)"
+      }
+    }
+  ]
+}
