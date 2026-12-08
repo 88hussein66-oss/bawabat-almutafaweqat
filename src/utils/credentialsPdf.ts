@@ -1,3 +1,4 @@
+import { saveOrShareDownload } from './nativeDownload';
 import {
   sortStudentsByGradeSectionName,
   type StudentCredentialDirectoryItem,
@@ -462,15 +463,11 @@ export async function downloadCredentialsPdf(
   }
 ): Promise<void> {
   const blob = await renderCredentialsToPdfBlob(groups, options);
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `mutafawiqat_stickers_${new Date().toISOString().slice(0, 10)}.pdf`;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await saveOrShareDownload({
+    fileName: `mutafawiqat_stickers_${new Date().toISOString().slice(0, 10)}.pdf`,
+    mimeType: 'application/pdf',
+    data: blob,
+  });
 }
 
 function escapeHtml(text: string): string {
@@ -481,7 +478,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function downloadPrintableCredentialsHtml(
+export async function downloadPrintableCredentialsHtml(
   groups: CredentialGroupForPrint[],
   options: {
     schoolName: string;
@@ -490,7 +487,7 @@ export function downloadPrintableCredentialsHtml(
     showPasswords: boolean;
     stickerDensity?: StickerDensity;
   }
-): void {
+): Promise<void> {
   const layout = getStickerLayoutSpec(options.stickerDensity ?? 'compact_18');
   const orderedItems = sortStudentsByGradeSectionName(
     groups.flatMap((g) => g.items)
@@ -543,8 +540,8 @@ export function downloadPrintableCredentialsHtml(
   .btn-sec.active { background: #e0f2fe; border-color: #0f4c81; color: #0f4c81; }
   .zoom-badge { min-width: 52px; text-align: center; font-family: monospace; font-size: 12px; font-weight: bold; color: #0f4c81; }
   .viewport { overflow: auto; -webkit-overflow-scrolling: touch; padding-bottom: 24px; }
-  .sheets-wrap { transform-origin: top right; transition: zoom 0.12s ease; }
-  body.a4-mode .sheets-wrap { min-width: 780px; }
+  .sheets-wrap { transform-origin: top right; transition: transform 0.12s ease; }
+  body.a4-mode .sheets-wrap { width: 780px; }
   .sheet { page-break-after: always; margin: 0 auto 16px; max-width: 980px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; }
   .sheet:last-child { page-break-after: auto; }
   .hdr { background: #0f4c81; color: #fff; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
@@ -575,7 +572,7 @@ export function downloadPrintableCredentialsHtml(
     .toolbar { display: none !important; }
     body { margin: 0; padding: 0; background: #fff; }
     .viewport { overflow: visible; padding: 0; }
-    .sheets-wrap { zoom: 1 !important; min-width: 0 !important; }
+    .sheets-wrap { transform: none !important; width: auto !important; }
     .sheet { margin: 0; border: 0; padding: 0; max-width: none; border-radius: 0; }
     .cols-2 { grid-template-columns: repeat(2, 1fr) !important; }
     .cols-3 { grid-template-columns: repeat(3, 1fr) !important; }
@@ -607,7 +604,7 @@ export function downloadPrintableCredentialsHtml(
     var modeBtn = document.getElementById('modeBtn');
     function setZoom(next) {
       currentZoom = Math.min(2.2, Math.max(0.45, Math.round(next * 100) / 100));
-      wrap.style.zoom = String(currentZoom);
+      wrap.style.transform = currentZoom === 1 ? '' : 'scale(' + currentZoom + ')';
       label.textContent = Math.round(currentZoom * 100) + '%';
     }
     function toggleMode() {
@@ -648,14 +645,9 @@ export function downloadPrintableCredentialsHtml(
 </body>
 </html>`;
 
-  const blob = new Blob(['\uFEFF' + html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `mutafawiqat_stickers_${new Date().toISOString().slice(0, 10)}.html`;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await saveOrShareDownload({
+    fileName: `mutafawiqat_stickers_${new Date().toISOString().slice(0, 10)}.html`,
+    mimeType: 'text/html;charset=utf-8',
+    data: '\uFEFF' + html,
+  });
 }

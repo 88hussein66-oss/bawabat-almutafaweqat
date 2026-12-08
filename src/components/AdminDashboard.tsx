@@ -20,6 +20,7 @@ import {
   Megaphone,
   MessageSquare,
   MessageSquareOff,
+  Paperclip,
   Pencil,
   Plus,
   Search,
@@ -82,6 +83,7 @@ import {
 } from '../utils/schoolLogic';
 import {
   type AdminLiveSnapshotState,
+  type DirectMessageAttachmentPayload,
   addGradeFirestore,
   addSectionScheduleFirestore,
   broadcastNoticeFirestore,
@@ -92,8 +94,10 @@ import {
   deleteScheduleImageFirestore,
   deleteSchoolFileFirestore,
   deleteSectionScheduleFirestore,
+  downloadDirectMessageAttachment,
   inviteSchoolAdminFirestore,
   markAdminMessagesReadFirestore,
+  prepareDirectMessageAttachment,
   regenerateStudentCredentialsFirestore,
   replyAdminDirectMessageFirestore,
   subscribeAdminLiveDashboard,
@@ -343,8 +347,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activeMsgStudentId, setActiveMsgStudentId] = useState<string | null>(null);
   const [replySubject, setReplySubject] = useState('');
   const [replyBody, setReplyBody] = useState('');
+  const [replyAttachment, setReplyAttachment] = useState<DirectMessageAttachmentPayload | null>(null);
+  const [preparingReplyAttachment, setPreparingReplyAttachment] = useState(false);
+  const replyAttachmentInputRef = useRef<HTMLInputElement | null>(null);
   const [sendingReply, setSendingReply] = useState(false);
   const [msgStatus, setMsgStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const markingReadIdsRef = useRef<Set<string>>(new Set());
   const [streamConnected, setStreamConnected] = useState(false);
   const [liveAlert, setLiveAlert] = useState<string | null>(null);
 
@@ -673,12 +681,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   useEffect(() => {
-    if (section === 'messages' && activeAdminThread && activeAdminThread.unreadCount > 0) {
-      void markAdminMessagesReadFirestore(adminMessages, activeAdminThread.studentId).catch(
-        () => undefined
-      );
+    if (section !== 'messages' || !activeAdminThread || activeAdminThread.unreadCount === 0) {
+      return;
     }
-  }, [section, activeAdminThread, adminMessages]);
+    const pendingMessages = activeAdminThread.messages.filter(
+      (m) => !m.isReadByAdmin && !markingReadIdsRef.current.has(m.id)
+    );
+    if (pendingMessages.length === 0) return;
+    for (const m of pendingMessages) {
+      markingReadIdsRef.current.add(m.id);
+    }
+    void markAdminMessagesReadFirestore(pendingMessages, activeAdminThread.studentId).catch(
+      () => {
+        for (const m of pendingMessages) {
+          markingReadIdsRef.current.delete(m.id);
+        }
+      }
+    );
+  }, [section, activeAdminThread]);
 
   const checkStudentUsername = useCallback(
     (usernameToCheck: string, fullNameHint: string) => {
@@ -1505,6 +1525,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handlePickReplyAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (replyAttachmentInputRef.current) replyAttachmentInputRef.current.value = '';
+    if (!file) return;
+    setMsgStatus(null);
+    setPreparingReplyAttachment(true);
+    try {
+      const prepared = await prepareDirectMessageAttachment(file);
+      setReplyAttachment(prepared);
+    } catch (err) {
+      setMsgStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'تعذر تجهيز المرفق المختار.',
+      });
+    } finally {
+      setPreparingReplyAttachment(false);
+    }
+  };
+
   const handleSendAdminReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeMsgStudentId) return;
@@ -1513,6 +1552,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       recipientAdminId: adminId || 'admin',
       subject: replySubject,
       body: replyBody,
+      hasAttachment: Boolean(replyAttachment),
     });
     if (validationErr) {
       setMsgStatus({ type: 'err', text: validationErr });
@@ -1533,8 +1573,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         student: targetStudent,
         subject: replySubject.trim(),
         body: replyBody.trim(),
+        attachment: replyAttachment,
       });
       setReplyBody('');
+      setReplyAttachment(null);
+      if (replyAttachmentInputRef.current) replyAttachmentInputRef.current.value = '';
       setMsgStatus({
         type: 'ok',
         text: 'تم إرسال ردكِ الخاص إلى الطالبة مباشرة مع التزامن الفوري.',
@@ -1560,7 +1603,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     'w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none';
 
   return (
-    <div className="relative flex-1 bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-8">
+    <div className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-8">
       <CrestBackground />
       {/* Top Bar Contract */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 print:hidden">
@@ -2224,12 +2267,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         id="gb-new-term"
                         type="text"
-                        list="gb-term-presets"
                         value={gbNewTerm}
                         onChange={(e) => setGbNewTerm(e.target.value)}
                         placeholder="الفصل الأول / الامتحان النهائي"
                         className={inputClass}
                       />
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {GRADE_TERM_PRESETS.map((preset) => (
+                          <button
+                            key={`gb-new-term-chip-${preset}`}
+                            type="button"
+                            onClick={() => setGbNewTerm(preset)}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                              gbNewTerm.trim() === preset
+                                ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-3">
@@ -2424,7 +2482,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </label>
                               <input
                                 type="text"
-                                list="gb-term-presets"
                                 value={gbEditTerm}
                                 onChange={(e) => setGbEditTerm(e.target.value)}
                                 className={inputClass}
@@ -2440,6 +2497,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </button>
                             </div>
                             <div className="sm:col-span-12">
+                              <div className="flex flex-wrap gap-1 mb-2">
+                                {GRADE_TERM_PRESETS.map((preset) => (
+                                  <button
+                                    key={`gb-edit-term-chip-${item.id}-${preset}`}
+                                    type="button"
+                                    onClick={() => setGbEditTerm(preset)}
+                                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                      gbEditTerm.trim() === preset
+                                        ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {preset}
+                                  </button>
+                                ))}
+                              </div>
                               <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                 ملاحظة التدريسية
                               </label>
@@ -2458,12 +2531,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   })}
                 </div>
               )}
-
-              <datalist id="gb-term-presets">
-                {GRADE_TERM_PRESETS.map((preset) => (
-                  <option key={preset} value={preset} />
-                ))}
-              </datalist>
             </section>
           </div>
         )}
@@ -2579,6 +2646,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <p className="mt-1.5 text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
                                 {m.body}
                               </p>
+                              {m.attachmentDataBase64 && (
+                                <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                                  {isImageMimeType(m.attachmentMimeType || '') && (
+                                    <img
+                                      src={`data:${m.attachmentMimeType || 'image/jpeg'};base64,${m.attachmentDataBase64}`}
+                                      alt={m.attachmentName || 'صورة مرفقة'}
+                                      className="max-h-56 max-w-full rounded-lg border border-slate-200 dark:border-slate-700 object-contain bg-white"
+                                    />
+                                  )}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px]">
+                                    <span className="font-bold text-slate-700 dark:text-slate-200 truncate">
+                                      {m.attachmentName || 'ملف مرفق'}
+                                      {m.attachmentSize ? ` (${formatFileSize(m.attachmentSize)})` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void downloadDirectMessageAttachment(m)}
+                                      className="px-2.5 py-1 rounded-lg bg-[#0F4C81] text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>تنزيل</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -2607,9 +2699,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             rows={3}
                             value={replyBody}
                             onChange={(e) => setReplyBody(e.target.value)}
-                            placeholder="اكتبي ردكِ هنا وسيصل للطالبة المعنية فقط..."
+                            placeholder="اكتبي ردكِ كاملاً هنا ثم اضغطي إرسال..."
                             className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
                           />
+                        </div>
+
+                        <div className="space-y-2">
+                          <input
+                            ref={replyAttachmentInputRef}
+                            id="adm-reply-attachment"
+                            type="file"
+                            accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+                            onChange={(e) => void handlePickReplyAttachment(e)}
+                            className="hidden"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              disabled={preparingReplyAttachment || sendingReply}
+                              onClick={() => replyAttachmentInputRef.current?.click()}
+                              className="min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                              <Paperclip className="w-4 h-4 text-[#0F4C81] dark:text-sky-400" />
+                              <span>
+                                {preparingReplyAttachment
+                                  ? 'جاري تجهيز المرفق...'
+                                  : 'إرفاق صورة أو ملف (اختياري)'}
+                              </span>
+                            </button>
+
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              الإرفاق اختياري (صور، PDF، Word، Excel حتى 450KB)
+                            </span>
+                          </div>
+
+                          {replyAttachment && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/40 text-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {isImageMimeType(replyAttachment.mimeType) ? (
+                                  <img
+                                    src={`data:${replyAttachment.mimeType};base64,${replyAttachment.dataBase64}`}
+                                    alt={replyAttachment.name}
+                                    className="w-10 h-10 rounded-lg object-cover border border-sky-200 dark:border-sky-800 shrink-0"
+                                  />
+                                ) : (
+                                  <FileText className="w-5 h-5 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                    {replyAttachment.name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {formatFileSize(replyAttachment.size)}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplyAttachment(null);
+                                  if (replyAttachmentInputRef.current) {
+                                    replyAttachmentInputRef.current.value = '';
+                                  }
+                                }}
+                                aria-label="إزالة المرفق"
+                                className="min-h-[32px] px-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 text-red-600 dark:text-red-400 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>إزالة</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         {msgStatus && (
@@ -2628,7 +2788,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="flex justify-end">
                           <button
                             type="submit"
-                            disabled={sendingReply}
+                            disabled={sendingReply || preparingReplyAttachment}
                             className="min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-2 cursor-pointer"
                           >
                             <Send className="w-4 h-4" />
@@ -2708,17 +2868,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         id="us-grade"
                         type="text"
-                        list="school-grades-list"
                         value={usGrade}
                         onChange={(e) => setUsGrade(e.target.value)}
                         placeholder="الثاني المتوسط أو السادس العلمي"
                         className={inputClass}
                       />
-                      <datalist id="school-grades-list">
-                        {gradeLevels.map((g) => (
-                          <option key={g} value={g} />
-                        ))}
-                      </datalist>
+                      {gradeLevels.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {gradeLevels.map((g) => (
+                            <button
+                              key={`us-grade-chip-${g}`}
+                              type="button"
+                              onClick={() => setUsGrade(g)}
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                usGrade.trim() === g
+                                  ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {g}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <label htmlFor="us-section" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -2727,18 +2899,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         id="us-section"
                         type="text"
-                        list="school-sections-list"
                         disabled={usGeneralize}
                         value={usSection}
                         onChange={(e) => setUsSection(e.target.value)}
                         placeholder="شعبة أ"
                         className={`${inputClass} ${usGeneralize ? 'opacity-50' : ''}`}
                       />
-                      <datalist id="school-sections-list">
-                        {availableSections.map((sec) => (
-                          <option key={sec} value={sec} />
-                        ))}
-                      </datalist>
+                      {!usGeneralize && availableSections.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {availableSections.map((sec) => (
+                            <button
+                              key={`us-sec-chip-${sec}`}
+                              type="button"
+                              onClick={() => setUsSection(sec)}
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                usSection.trim() === sec
+                                  ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {sec}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2910,12 +3094,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           id="us-img-grade"
                           type="text"
-                          list="school-grades-list"
                           value={usImgGrade}
                           onChange={(e) => setUsImgGrade(e.target.value)}
                           placeholder="الثاني المتوسط"
                           className={inputClass}
                         />
+                        {gradeLevels.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {gradeLevels.map((g) => (
+                              <button
+                                key={`us-img-grade-chip-${g}`}
+                                type="button"
+                                onClick={() => setUsImgGrade(g)}
+                                className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                  usImgGrade.trim() === g
+                                    ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {g}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       {usImgScope === 'section' && (
                         <div>
@@ -2925,12 +3126,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <input
                             id="us-img-section"
                             type="text"
-                            list="school-sections-list"
                             value={usImgSection}
                             onChange={(e) => setUsImgSection(e.target.value)}
                             placeholder="شعبة أ"
                             className={inputClass}
                           />
+                          {availableSections.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {availableSections.map((sec) => (
+                                <button
+                                  key={`us-img-sec-chip-${sec}`}
+                                  type="button"
+                                  onClick={() => setUsImgSection(sec)}
+                                  className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                    usImgSection.trim() === sec
+                                      ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {sec}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -3258,12 +3476,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         id="f-grade"
                         type="text"
-                        list="school-grades-list"
                         value={fGrade}
                         onChange={(e) => setFGrade(e.target.value)}
                         placeholder="السادس العلمي"
                         className={inputClass}
                       />
+                      {gradeLevels.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {gradeLevels.map((g) => (
+                            <button
+                              key={`f-grade-chip-${g}`}
+                              type="button"
+                              onClick={() => setFGrade(g)}
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                fGrade.trim() === g
+                                  ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {g}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     {fScope === 'section' && (
                       <div>
@@ -3273,12 +3508,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           id="f-section"
                           type="text"
-                          list="school-sections-list"
                           value={fSection}
                           onChange={(e) => setFSection(e.target.value)}
                           placeholder="شعبة أ"
                           className={inputClass}
                         />
+                        {availableSections.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {availableSections.map((sec) => (
+                              <button
+                                key={`f-sec-chip-${sec}`}
+                                type="button"
+                                onClick={() => setFSection(sec)}
+                                className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                  fSection.trim() === sec
+                                    ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {sec}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

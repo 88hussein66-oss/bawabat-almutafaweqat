@@ -130,8 +130,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <div className="flex-1 min-w-0 flex flex-col">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col">
+      <div className="flex-1 min-w-0 w-full flex flex-col">
         {!session ? (
           <AuthScreen
             initialAuthError={authNotice}

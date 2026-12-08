@@ -78,7 +78,7 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "c7ec6e0041657d3ea1ba74deace18fc0"
+    "revision": "48545bc605bfbaf7447722c982f7dca0"
   }, {
     "url": "src/assets/images/school_campus_editorial_1796047577226.jpg",
     "revision": "9d3a37a01d0a94fa226803eaa7a0ef08"
@@ -86,10 +86,22 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Dxeuga9-.js",
     "revision": null
   }, {
-    "url": "assets/index-Dom3XcB9.css",
+    "url": "assets/web-Degp4nTi.js",
     "revision": null
   }, {
-    "url": "assets/index-22F0DOa3.js",
+    "url": "assets/web-Ck0uH6Mj.js",
+    "revision": null
+  }, {
+    "url": "assets/web-CNcJFp8E.js",
+    "revision": null
+  }, {
+    "url": "assets/index-cuHyPeE6.css",
+    "revision": null
+  }, {
+    "url": "assets/index-CCd_AE2O.js",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____com.android.chrome_311c324b.jpg",
     "revision": null
   }, {
     "url": "assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg",

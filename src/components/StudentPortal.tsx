@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  downloadDirectMessageAttachment,
   markNoticeReadFirestore,
   markStudentMessagesReadFirestore,
   removeStudentAvatarFirestore,
@@ -127,6 +128,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [avatarFeedback, setAvatarFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [avatarOverride, setAvatarOverride] = useState<string | null | undefined>(undefined);
   const [syncNonce, setSyncNonce] = useState(0);
 
   const loadPortal = useCallback(() => {
@@ -374,7 +376,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     setAvatarBusy(true);
     try {
-      await uploadStudentAvatarFirestore(studentId, file);
+      const nextAvatarRef = await uploadStudentAvatarFirestore(studentId, file);
+      setAvatarOverride(nextAvatarRef);
       setAvatarFeedback({ type: 'ok', text: 'تم تحديث صورتكِ الشخصية بنجاح.' });
     } catch (err) {
       setAvatarFeedback({
@@ -391,6 +394,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     setAvatarBusy(true);
     try {
       await removeStudentAvatarFirestore(studentId);
+      setAvatarOverride(null);
       setAvatarFeedback({ type: 'ok', text: 'تمت إزالة الصورة الشخصية.' });
     } catch (err) {
       setAvatarFeedback({
@@ -401,6 +405,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setAvatarBusy(false);
     }
   };
+
+  const effectiveAvatarUrl =
+    avatarOverride !== undefined ? avatarOverride : (portal?.student.avatarUrl ?? null);
 
   if (loading) {
     return (
@@ -432,7 +439,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }
 
   return (
-    <div className="relative flex-1 bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-10">
+    <div className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-10">
       <CrestBackground />
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
@@ -442,7 +449,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <SchoolCrest size="sm" />
             </span>
             <StudentAvatar
-              avatarUrl={portal.student.avatarUrl}
+              avatarUrl={effectiveAvatarUrl}
               fullName={portal.student.fullName}
               token={token}
               size="sm"
@@ -505,7 +512,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <div className="p-3 mb-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
             <div className="flex items-center gap-3">
               <StudentAvatar
-                avatarUrl={portal.student.avatarUrl}
+                avatarUrl={effectiveAvatarUrl}
                 fullName={portal.student.fullName}
                 token={token}
                 size="md"
@@ -527,9 +534,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-[#0F4C81] text-white text-[11px] font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>{avatarBusy ? 'جاري الرفع...' : portal.student.avatarUrl ? 'تغيير الصورة' : 'إضافة صورة'}</span>
+                <span>{avatarBusy ? 'جاري الرفع...' : effectiveAvatarUrl ? 'تغيير الصورة' : 'إضافة صورة'}</span>
               </button>
-              {portal.student.avatarUrl && (
+              {effectiveAvatarUrl && (
                 <button
                   type="button"
                   disabled={avatarBusy}
@@ -677,7 +684,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <div className="lg:hidden bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <StudentAvatar
-                avatarUrl={portal.student.avatarUrl}
+                avatarUrl={effectiveAvatarUrl}
                 fullName={portal.student.fullName}
                 token={token}
                 size="md"
@@ -687,7 +694,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   صورة حسابكِ الشخصي
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {portal.student.avatarUrl ? 'تظهر لإدارة المدرسة وحسابكِ فقط' : 'اختاري صورة PNG أو JPG (حتى 2 ميجا)'}
+                  {effectiveAvatarUrl ? 'تظهر لإدارة المدرسة وحسابكِ فقط' : 'اختاري صورة PNG أو JPG (حتى 5 ميجا)'}
                 </p>
               </div>
             </div>
@@ -699,9 +706,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 className="min-h-[36px] px-3 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>{avatarBusy ? 'جاري الرفع...' : portal.student.avatarUrl ? 'تغيير' : 'رفع صورة'}</span>
+                <span>{avatarBusy ? 'جاري الرفع...' : effectiveAvatarUrl ? 'تغيير' : 'رفع صورة'}</span>
               </button>
-              {portal.student.avatarUrl && (
+              {effectiveAvatarUrl && (
                 <button
                   type="button"
                   disabled={avatarBusy}
@@ -1551,6 +1558,31 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 <p className="mt-1.5 text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
                                   {m.body}
                                 </p>
+                                {m.attachmentDataBase64 && (
+                                  <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                                    {isImageMimeType(m.attachmentMimeType || '') && (
+                                      <img
+                                        src={`data:${m.attachmentMimeType || 'image/jpeg'};base64,${m.attachmentDataBase64}`}
+                                        alt={m.attachmentName || 'صورة مرفقة'}
+                                        className="max-h-56 max-w-full rounded-lg border border-slate-200 dark:border-slate-700 object-contain bg-white"
+                                      />
+                                    )}
+                                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px]">
+                                      <span className="font-bold text-slate-700 dark:text-slate-200 truncate">
+                                        {m.attachmentName || 'ملف مرفق'}
+                                        {m.attachmentSize ? ` (${formatFileSize(m.attachmentSize)})` : ''}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void downloadDirectMessageAttachment(m)}
+                                        className="px-2.5 py-1 rounded-lg bg-[#0F4C81] text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                      >
+                                        <Download className="w-3 h-3" />
+                                        <span>تنزيل المرفق</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             );
                           })}

@@ -28,6 +28,8 @@ import {
   isAllowedAvatarImageFile,
   isAllowedUploadFile,
   isImageMimeType,
+  normalizeImportedGradeLevel,
+  normalizeUploadMimeType,
   parseGradeNumber,
   parseStudentImportRowsFromText,
   reconcileOnlineReleaseState,
@@ -44,6 +46,7 @@ import {
   unsealTransportEnvelope,
   validateAdminInput,
   validateCredentialChangeInput,
+  validateDirectMessageAttachment,
   validateDirectMessageInput,
   validateGradeInput,
   validateStudentInput,
@@ -483,12 +486,12 @@ test('canViewerSeeDirectMessage enforces strict student and exact recipient admi
   );
 });
 
-test('isAllowedAvatarImageFile validates image extensions, mime types, and 2MB cap', () => {
+test('isAllowedAvatarImageFile validates image extensions, mime types, and 5MB cap', () => {
   assert.equal(isAllowedAvatarImageFile('profile.jpg', 'image/jpeg', 500_000).valid, true);
   assert.equal(isAllowedAvatarImageFile('avatar.png', 'image/png', 1_500_000).valid, true);
   assert.equal(isAllowedAvatarImageFile('avatar.webp', 'image/webp', 250_000).valid, true);
   assert.equal(isAllowedAvatarImageFile('doc.pdf', 'application/pdf', 100_000).valid, false);
-  assert.equal(isAllowedAvatarImageFile('huge.jpg', 'image/jpeg', 3 * 1024 * 1024).valid, false);
+  assert.equal(isAllowedAvatarImageFile('huge.jpg', 'image/jpeg', 6 * 1024 * 1024).valid, false);
   assert.equal(isAllowedAvatarImageFile('empty.png', 'image/png', 0).valid, false);
 });
 
@@ -906,4 +909,66 @@ test('login tab role isolation strictly separates student tab and admin tab', ()
   assert.match(studentInAdminTab.message ?? '', /دخول الطالب/);
 });
 
+test('normalizeImportedGradeLevel and parseStudentImportRowsFromText pad 1-char grades to satisfy >=2 char Firestore rule', () => {
+  assert.equal(normalizeImportedGradeLevel('1', 'الثاني المتوسط'), 'الصف 1');
+  assert.equal(normalizeImportedGradeLevel('', '2'), 'الصف 2');
+  assert.equal(normalizeImportedGradeLevel('الثالث المتوسط', 'الثاني المتوسط'), 'الثالث المتوسط');
 
+  const parsed = parseStudentImportRowsFromText(
+    'الاسم الكامل,الصف,الشعبة\nمريم علي حسن,1,أ\nزهراء كريم جاسم,,ب',
+    '1',
+    'أ'
+  );
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed[0], {
+    fullName: 'مريم علي حسن',
+    gradeLevel: 'الصف 1',
+    section: 'أ',
+  });
+  assert.deepEqual(parsed[1], {
+    fullName: 'زهراء كريم جاسم',
+    gradeLevel: 'الصف 1',
+    section: 'ب',
+  });
+});
+
+test('Android WebView empty or alias MIME types pass avatar and upload checks cleanly', () => {
+  assert.equal(normalizeUploadMimeType('photo.jpg', ''), 'image/jpeg');
+  assert.equal(normalizeUploadMimeType('avatar.JPG', 'image/jpg'), 'image/jpeg');
+  assert.equal(normalizeUploadMimeType('sheet.xlsx', ''), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+  assert.equal(isAllowedAvatarImageFile('avatar.jpg', '', 120_000).valid, true);
+  assert.equal(isAllowedAvatarImageFile('avatar.webp', 'image/webp', 4_500_000).valid, true);
+  assert.equal(isAllowedAvatarImageFile('avatar.png', 'image/png', 5_500_000).valid, false);
+  assert.equal(isAllowedUploadFile('notes.pdf', '', 250_000).valid, true);
+});
+
+test('validateDirectMessageAttachment and validateDirectMessageInput handle optional admin attachments', () => {
+  const validImg = validateDirectMessageAttachment('reply.jpg', '', 2_000_000);
+  assert.equal(validImg.valid, true);
+  assert.equal(validImg.isImage, true);
+  assert.equal(validImg.normalizedMime, 'image/jpeg');
+
+  const tooBigImg = validateDirectMessageAttachment('huge.jpg', 'image/jpeg', 6_000_000);
+  assert.equal(tooBigImg.valid, false);
+
+  const validPdf = validateDirectMessageAttachment('worksheet.pdf', 'application/pdf', 300_000);
+  assert.equal(validPdf.valid, true);
+  assert.equal(validPdf.isImage, false);
+
+  const tooBigPdf = validateDirectMessageAttachment('book.pdf', 'application/pdf', 600_000);
+  assert.equal(tooBigPdf.valid, false);
+
+  assert.equal(
+    validateDirectMessageInput({ recipientAdminId: 'adm-1', body: '', hasAttachment: true }),
+    null
+  );
+  assert.notEqual(
+    validateDirectMessageInput({ recipientAdminId: 'adm-1', body: 'م', hasAttachment: true }),
+    null
+  );
+  assert.notEqual(
+    validateDirectMessageInput({ recipientAdminId: 'adm-1', body: '', hasAttachment: false }),
+    null
+  );
+});

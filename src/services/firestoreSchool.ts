@@ -1,5 +1,8 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
   GoogleAuthProvider,
+  OAuthProvider,
   type User,
   signInAnonymously,
   signInWithCredential,
@@ -25,8 +28,16 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import ExcelJS from 'exceljs';
-import { OperationType, appleProvider, auth, db, handleFirestoreError } from '../firebase';
+import {
+  OperationType,
+  appleProvider,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+} from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { saveOrShareDownload } from '../utils/nativeDownload';
 import {
   type AccountCredentialIndexEntry,
   type AccountCredentialRole,
@@ -59,6 +70,9 @@ import {
   findUsernameConflicts,
   generateReadableStudentPassword,
   generateUsernameSuggestions,
+  isStudentImportHeaderName,
+  normalizeImportedGradeLevel,
+  normalizeImportedSection,
   parseStudentImportRowsFromText,
   sha256HexSync,
   sortExams,
@@ -66,6 +80,7 @@ import {
   sortStudentsByGradeSectionName,
   sortWeeklySchedule,
   transliterateToUsernameBase,
+  validateDirectMessageAttachment,
 } from '../utils/schoolLogic';
 
 export const PRIMARY_ADMIN_EMAIL = '88hussein66@gmail.com';
@@ -239,6 +254,11 @@ function loadGoogleIdentityServices(): Promise<void> {
 }
 
 function isNativeCapacitorRuntime(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore outside Capacitor webview
+  }
   return (
     typeof window !== 'undefined' &&
     Boolean(
@@ -251,7 +271,123 @@ function isNativeCapacitorRuntime(): boolean {
   );
 }
 
-export async function signInWithGoogleAccount(): Promise<User> {
+function getCapacitorPlatformName(): 'android' | 'ios' | 'web' {
+  try {
+    const platform = Capacitor.getPlatform();
+    if (platform === 'android' || platform === 'ios') return platform;
+  } catch {
+    // ignore
+  }
+  return 'web';
+}
+
+function generateRandomNonce(length = 32): string {
+  const charset = '0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-_';
+  let result = '';
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(length);
+    window.crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i += 1) {
+      result += charset[bytes[i] % charset.length];
+    }
+    return result;
+  }
+  for (let i = 0; i < length; i += 1) {
+    result += charset[Math.floor(Math.random() * charset.length)];
+  }
+  return result;
+}
+
+let nativeGoogleInitPromise: Promise<void> | null = null;
+let nativeAppleInitPromise: Promise<void> | null = null;
+
+async function ensureNativeGoogleInitialized(): Promise<void> {
+  if (nativeGoogleInitPromise) return nativeGoogleInitPromise;
+  const run = (async () => {
+    const platform = getCapacitorPlatformName();
+    const webClientId =
+      (firebaseConfig as { oAuthClientId?: string }).oAuthClientId?.trim() || '';
+    const iosClientId =
+      ((import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        ?.VITE_IOS_GOOGLE_CLIENT_ID ?? '').trim() ||
+      (firebaseConfig as { iOSClientId?: string }).iOSClientId?.trim() ||
+      '';
+
+    if (platform === 'android') {
+      if (!webClientId) {
+        throw new Error(
+          'تعذر تهيئة خدمة تسجيل الدخول عبر Google في التطبيق، يرجى استخدام اسم المستخدم وكلمة المرور.'
+        );
+      }
+      await SocialLogin.initialize({
+        google: {
+          webClientId,
+          mode: 'online',
+        },
+      });
+      return;
+    }
+
+    if (platform === 'ios') {
+      if (!iosClientId) {
+        throw new Error(
+          'يتطلب تسجيل الدخول عبر Google في أجهزة iOS إضافة معرف عميل iOS في إعدادات تطبيق Google، يمكنكِ الدخول عبر Apple أو باسم المستخدم وكلمة المرور.'
+        );
+      }
+      await SocialLogin.initialize({
+        google: {
+          iOSClientId: iosClientId,
+          ...(webClientId ? { iOSServerClientId: webClientId } : {}),
+          mode: 'online',
+        },
+      });
+    }
+  })().catch((err) => {
+    nativeGoogleInitPromise = null;
+    throw err;
+  });
+  nativeGoogleInitPromise = run;
+  return run;
+}
+
+async function ensureNativeAppleInitialized(): Promise<void> {
+  if (nativeAppleInitPromise) return nativeAppleInitPromise;
+  const run = (async () => {
+    const platform = getCapacitorPlatformName();
+    if (platform === 'ios') {
+      await SocialLogin.initialize({
+        apple: {
+          redirectUrl: '',
+        },
+      });
+      return;
+    }
+    const androidAppleClientId =
+      ((import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        ?.VITE_APPLE_ANDROID_CLIENT_ID ?? '').trim();
+    const androidAppleRedirect =
+      ((import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        ?.VITE_APPLE_ANDROID_REDIRECT_URL ?? '').trim();
+    if (!androidAppleClientId || !androidAppleRedirect) {
+      throw new Error(
+        'تسجيل الدخول عبر Apple مخصّص لأجهزة iPhone وiPad أو المتصفح؛ على أندرويد يمكنكِ الدخول عبر Google أو باسم المستخدم وكلمة المرور.'
+      );
+    }
+    await SocialLogin.initialize({
+      apple: {
+        clientId: androidAppleClientId,
+        redirectUrl: androidAppleRedirect,
+      },
+    });
+  })().catch((err) => {
+    nativeAppleInitPromise = null;
+    throw err;
+  });
+  nativeAppleInitPromise = run;
+  return run;
+}
+
+async function signInWithGoogleViaGisFallback(): Promise<User> {
   await loadGoogleIdentityServices();
   const oauth2 = window.google?.accounts?.oauth2;
   const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId?.trim() || '';
@@ -259,7 +395,6 @@ export async function signInWithGoogleAccount(): Promise<User> {
     throw new Error('تعذر تهيئة خدمة تسجيل الدخول عبر Google، يرجى استخدام اسم المستخدم وكلمة المرور.');
   }
 
-  const isNative = isNativeCapacitorRuntime();
   const accessToken = await new Promise<string>((resolve, reject) => {
     let settled = false;
     const tokenClient = oauth2.initTokenClient({
@@ -277,11 +412,7 @@ export async function signInWithGoogleAccount(): Promise<User> {
           return;
         }
         reject(
-          new Error(
-            isNative
-              ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
-              : 'تعذر إتمام تسجيل الدخول عبر Google، يرجى المحاولة مرة أخرى.'
-          )
+          new Error('تعذر إتمام تسجيل الدخول عبر Google على هذا المتصفح، يمكنكِ الدخول باسم المستخدم وكلمة المرور.')
         );
       },
       error_callback: (err) => {
@@ -294,18 +425,14 @@ export async function signInWithGoogleAccount(): Promise<User> {
         if (err?.type === 'popup_failed_to_open') {
           reject(
             new Error(
-              isNative
-                ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
-                : 'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها والمحاولة مرة أخرى.'
+              'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها أو استخدام اسم المستخدم وكلمة المرور.'
             )
           );
           return;
         }
         reject(
           new Error(
-            isNative
-              ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
-              : 'تعذر فتح نافذة تسجيل الدخول عبر Google، يمكنكِ الدخول باسم المستخدم وكلمة المرور.'
+            'تعذر فتح تسجيل الدخول عبر Google على هذا النطاق، يرجى الدخول باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
           )
         );
       },
@@ -322,8 +449,131 @@ export async function signInWithGoogleAccount(): Promise<User> {
   return cred.user;
 }
 
+export async function signInWithGoogleAccount(): Promise<User> {
+  const isNative = isNativeCapacitorRuntime();
+  if (isNative) {
+    await ensureNativeGoogleInitialized();
+    try {
+      const response = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          style: 'bottom',
+          filterByAuthorizedAccounts: false,
+        },
+      });
+      if (response.result.responseType !== 'online') {
+        throw new Error('تعذر استلام رمز الدخول من حساب Google على الجهاز.');
+      }
+      const idToken = response.result.idToken || null;
+      const accessToken = response.result.accessToken?.token || null;
+      if (!idToken && !accessToken) {
+        throw new Error('تعذر الحصول على رمز التحقق من حساب Google على الجهاز.');
+      }
+      const credential = GoogleAuthProvider.credential(idToken, accessToken);
+      const cred = await signInWithCredential(auth, credential);
+      if (!cred.user.email || !cred.user.emailVerified) {
+        await signOut(auth).catch(() => {});
+        throw new Error('يجب استخدام حساب Google موثّق بالبريد الإلكتروني.');
+      }
+      return cred.user;
+    } catch (err: unknown) {
+      const raw = err instanceof Error ? err.message : String(err ?? '');
+      if (/cancel|dismissed|16|USER_CANCELED/i.test(raw)) {
+        throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.');
+      }
+      if (/NoCredential|no credentials|developer|sha-?1|10:|not configured|reauth failed/i.test(raw)) {
+        throw new Error(
+          'تعذر استكمال دخول Google من داخل التطبيق مباشرة (تأكد من وجود حساب Google مفعّل على الهاتف وتسجيل بصمة التطبيق SHA-1 في Firebase/Google Cloud). يمكنكِ الدخول الآن باسم المستخدم وكلمة المرور.'
+        );
+      }
+      if (/يجب استخدام حساب Google|تعذر تهيئة|يتطلب تسجيل الدخول/.test(raw)) {
+        throw err instanceof Error ? err : new Error(raw);
+      }
+      throw new Error(
+        'تعذر تسجيل الدخول عبر Google داخل تطبيق الهاتف، يمكنكِ الدخول باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+      );
+    }
+  }
+
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    if (!cred.user.email || !cred.user.emailVerified) {
+      await signOut(auth).catch(() => {});
+      throw new Error('يجب استخدام حساب Google موثّق بالبريد الإلكتروني.');
+    }
+    return cred.user;
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها والمحاولة مرة أخرى.'
+      );
+    }
+    if (
+      code === 'auth/unauthorized-domain' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      return signInWithGoogleViaGisFallback();
+    }
+    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      return signInWithGoogleViaGisFallback();
+    }
+    const rawMsg = err instanceof Error ? err.message : '';
+    if (rawMsg && /firebaseapp\.com|total-research/i.test(rawMsg)) {
+      return signInWithGoogleViaGisFallback();
+    }
+    throw err;
+  }
+}
+
 export async function signInWithAppleAccount(): Promise<User> {
   const isNative = isNativeCapacitorRuntime();
+  if (isNative) {
+    await ensureNativeAppleInitialized();
+    try {
+      const rawNonce = generateRandomNonce(32);
+      const hashedNonce = sha256HexSync(rawNonce);
+      const response = await SocialLogin.login({
+        provider: 'apple',
+        options: {
+          scopes: ['email', 'name'],
+          nonce: hashedNonce,
+        },
+      });
+      const idToken = response.result.idToken;
+      if (!idToken) {
+        throw new Error('تعذر استلام رمز التحقق من Apple ID على الجهاز.');
+      }
+      const provider = new OAuthProvider('apple.com');
+      const credential = provider.credential({
+        idToken,
+        rawNonce,
+      });
+      const cred = await signInWithCredential(auth, credential);
+      const resolvedEmail = cred.user.email || response.result.profile?.email || '';
+      if (!resolvedEmail) {
+        await signOut(auth).catch(() => {});
+        throw new Error('يجب السماح بمشاركة البريد الإلكتروني عند تسجيل الدخول عبر Apple.');
+      }
+      return cred.user;
+    } catch (err: unknown) {
+      const raw = err instanceof Error ? err.message : String(err ?? '');
+      if (/cancel|1001|ASAuthorizationErrorCanceled/i.test(raw)) {
+        throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Apple قبل إتمامها.');
+      }
+      if (/تسجيل الدخول عبر Apple|يجب السماح|تعذر استلام/.test(raw)) {
+        throw err instanceof Error ? err : new Error(raw);
+      }
+      throw new Error(
+        'تعذر إتمام تسجيل الدخول عبر Apple داخل تطبيق الهاتف، يمكنكِ الدخول عبر Google أو اسم المستخدم وكلمة المرور.'
+      );
+    }
+  }
+
   try {
     const cred = await signInWithPopup(auth, appleProvider);
     if (!cred.user.email || !cred.user.emailVerified) {
@@ -348,20 +598,13 @@ export async function signInWithAppleAccount(): Promise<User> {
       throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Apple قبل إتمامها.');
     }
     if (code === 'auth/popup-blocked') {
-      throw new Error(
-        isNative
-          ? 'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
-          : 'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها والمحاولة مرة أخرى.'
-      );
+      throw new Error('تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح، يرجى السماح بها والمحاولة مرة أخرى.');
     }
     if (
       code === 'auth/unauthorized-domain' ||
-      code === 'auth/operation-not-supported-in-this-environment' ||
-      isNative
+      code === 'auth/operation-not-supported-in-this-environment'
     ) {
-      throw new Error(
-        'يرجى تسجيل الدخول داخل تطبيق الهاتف باستخدام اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
-      );
+      throw new Error('تعذر إتمام تسجيل الدخول عبر Apple على هذا النطاق، يمكنكِ الدخول باسم المستخدم وكلمة المرور.');
     }
     const rawMsg = err instanceof Error ? err.message : '';
     if (rawMsg && /firebaseapp\.com|total-research/i.test(rawMsg)) {
@@ -372,6 +615,9 @@ export async function signInWithAppleAccount(): Promise<User> {
 }
 
 export async function signOutAccount(): Promise<void> {
+  if (isNativeCapacitorRuntime()) {
+    await SocialLogin.logout({ provider: 'google' }).catch(() => {});
+  }
   await signOut(auth);
 }
 
@@ -1480,6 +1726,8 @@ function mapScheduleImageDoc(id: string, d: DocumentData): ScheduleImageItem {
 }
 
 function mapDirectMessageDoc(id: string, d: DocumentData): DirectMessageItem {
+  const hasAttName = typeof d.attachmentName === 'string' && d.attachmentName.trim().length > 0;
+  const hasAttB64 = typeof d.attachmentDataBase64 === 'string' && d.attachmentDataBase64.length > 0;
   return {
     id,
     schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
@@ -1498,6 +1746,14 @@ function mapDirectMessageDoc(id: string, d: DocumentData): DirectMessageItem {
     senderDisplayName: String(d.senderDisplayName || ''),
     subject: String(d.subject || ''),
     body: String(d.body || ''),
+    ...(hasAttName && hasAttB64
+      ? {
+          attachmentName: String(d.attachmentName),
+          attachmentMimeType: String(d.attachmentMimeType || 'application/octet-stream'),
+          attachmentSize: Number(d.attachmentSize ?? 0),
+          attachmentDataBase64: String(d.attachmentDataBase64),
+        }
+      : {}),
     isReadByAdmin: Boolean(d.isReadByAdmin),
     isReadByStudent: Boolean(d.isReadByStudent),
     createdAt: tsToIso(d.createdAt),
@@ -1527,6 +1783,36 @@ export async function fetchFirestoreAvatarUrl(studentId: string, cacheKey?: stri
   }
 }
 
+function compressLoadedImage(
+  img: HTMLImageElement,
+  attempts: Array<{ maxDim: number; quality: number }>,
+  maxBase64Length: number
+): string {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('تعذر معالجة الصورة المحددة.');
+  }
+  let lastB64 = '';
+  for (const attempt of attempts) {
+    const scale = Math.min(1, attempt.maxDim / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || 1) * scale));
+    const h = Math.max(1, Math.round((img.height || 1) * scale));
+    canvas.width = w;
+    canvas.height = h;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+    const commaIdx = dataUrl.indexOf(',');
+    lastB64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    if (lastB64.length > 0 && lastB64.length <= maxBase64Length) {
+      return lastB64;
+    }
+  }
+  return lastB64;
+}
+
 export async function compressAvatarFileToBase64(
   file: File
 ): Promise<{ mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; dataBase64: string }> {
@@ -1535,23 +1821,25 @@ export async function compressAvatarFileToBase64(
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 320;
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('تعذر معالجة الصورة الشخصية.'));
-          return;
+        try {
+          const dataBase64 = compressLoadedImage(
+            img,
+            [
+              { maxDim: 320, quality: 0.82 },
+              { maxDim: 260, quality: 0.72 },
+              { maxDim: 200, quality: 0.58 },
+              { maxDim: 150, quality: 0.45 },
+            ],
+            450000
+          );
+          if (!dataBase64 || dataBase64.length < 16) {
+            reject(new Error('تعذر ضغط الصورة الشخصية.'));
+            return;
+          }
+          resolve({ mimeType: 'image/jpeg', dataBase64 });
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error('تعذر معالجة الصورة الشخصية.'));
         }
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        const commaIdx = dataUrl.indexOf(',');
-        const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-        resolve({ mimeType: 'image/jpeg', dataBase64 });
       };
       img.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
       img.src = String(reader.result || '');
@@ -1561,7 +1849,16 @@ export async function compressAvatarFileToBase64(
   });
 }
 
-export async function uploadStudentAvatarFirestore(studentId: string, file: File): Promise<void> {
+function clearStudentAvatarCache(studentId: string): void {
+  const prefix = `${studentId}:`;
+  for (const key of Array.from(avatarObjectUrlCache.keys())) {
+    if (key.startsWith(prefix)) {
+      avatarObjectUrlCache.delete(key);
+    }
+  }
+}
+
+export async function uploadStudentAvatarFirestore(studentId: string, file: File): Promise<string> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
   const { mimeType, dataBase64 } = await compressAvatarFileToBase64(file);
@@ -1575,51 +1872,81 @@ export async function uploadStudentAvatarFirestore(studentId: string, file: File
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `studentAvatars/${studentId}`);
   }
-  const batch = writeBatch(db);
+
   if (exists) {
-    batch.update(avatarRef, {
-      mimeType,
-      dataBase64,
-      updatedByUid: uid,
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await updateDoc(avatarRef, {
+        mimeType,
+        dataBase64,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      try {
+        await deleteDoc(avatarRef).catch(() => undefined);
+        await setDoc(avatarRef, {
+          studentId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          mimeType,
+          dataBase64,
+          updatedByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `studentAvatars/${studentId}`);
+      }
+    }
   } else {
-    batch.set(avatarRef, {
-      studentId,
-      schoolId: CANONICAL_SCHOOL_ID,
-      mimeType,
-      dataBase64,
-      updatedByUid: uid,
-      createdAt: serverTimestamp(),
+    try {
+      await setDoc(avatarRef, {
+        studentId,
+        schoolId: CANONICAL_SCHOOL_ID,
+        mimeType,
+        dataBase64,
+        updatedByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `studentAvatars/${studentId}`);
+    }
+  }
+
+  clearStudentAvatarCache(studentId);
+  const revisionKey = `v_${Date.now()}`;
+  const dataUrl = `data:${mimeType};base64,${dataBase64}`;
+  avatarObjectUrlCache.set(`${studentId}:${revisionKey}`, dataUrl);
+  avatarObjectUrlCache.set(`${studentId}:v1`, dataUrl);
+
+  try {
+    await updateDoc(doc(db, 'students', studentId), {
+      hasAvatar: true,
       updatedAt: serverTimestamp(),
     });
+  } catch {
+    // Non-fatal: studentAvatars/{studentId} is saved and accessible independently
   }
-  batch.update(doc(db, 'students', studentId), {
-    hasAvatar: true,
-    updatedAt: serverTimestamp(),
-  });
-  try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `studentAvatars/${studentId}`);
-  }
+
+  return `firestore:${studentId}:${revisionKey}`;
 }
 
 export async function removeStudentAvatarFirestore(studentId: string): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  clearStudentAvatarCache(studentId);
   try {
     await deleteDoc(doc(db, 'studentAvatars', studentId));
-  } catch {
-    // ignore if absent
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `studentAvatars/${studentId}`);
   }
   try {
     await updateDoc(doc(db, 'students', studentId), {
       hasAvatar: false,
       updatedAt: serverTimestamp(),
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `students/${studentId}`);
+  } catch {
+    // Non-fatal: studentAvatars/{studentId} is removed
   }
 }
 
@@ -1684,18 +2011,107 @@ export async function downloadFirestoreBlobFile(
   mimeType: string
 ): Promise<void> {
   const blob = await fetchChunkedBinaryBlob(kind, docId, mimeType);
-  const url = URL.createObjectURL(blob);
-  try {
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = originalName || 'file';
-    anchor.rel = 'noopener';
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await saveOrShareDownload({
+    fileName: originalName || 'file',
+    mimeType,
+    data: blob,
+  });
+}
+
+export interface DirectMessageAttachmentPayload {
+  name: string;
+  mimeType: string;
+  size: number;
+  dataBase64: string;
+}
+
+export async function prepareDirectMessageAttachment(
+  file: File
+): Promise<DirectMessageAttachmentPayload> {
+  const check = validateDirectMessageAttachment(file.name, file.type, file.size);
+  if (!check.valid) {
+    throw new Error(check.reason ?? 'المرفق غير صالح.');
   }
+
+  if (check.isImage) {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const b64 = compressLoadedImage(
+              img,
+              [
+                { maxDim: 1200, quality: 0.82 },
+                { maxDim: 960, quality: 0.72 },
+                { maxDim: 720, quality: 0.6 },
+                { maxDim: 520, quality: 0.48 },
+              ],
+              580000
+            );
+            resolve(b64);
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error('تعذر ضغط الصورة المرفقة.'));
+          }
+        };
+        img.onerror = () => reject(new Error('تعذر قراءة الصورة المرفقة.'));
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => reject(new Error('فشلت قراءة الصورة المرفقة.'));
+      reader.readAsDataURL(file);
+    });
+    if (!dataBase64 || dataBase64.length > 740000) {
+      throw new Error('حجم الصورة المرفقة كبير جداً، يرجى اختيار صورة أصغر.');
+    }
+    const approxBytes = Math.min(524288, Math.max(1, Math.floor((dataBase64.length * 3) / 4)));
+    const safeName = file.name.trim().replace(/\.[^.]+$/, '') + '.jpg';
+    return {
+      name: safeName.slice(0, 200),
+      mimeType: 'image/jpeg',
+      size: approxBytes,
+      dataBase64,
+    };
+  }
+
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('تعذر قراءة الملف المرفق.'));
+        return;
+      }
+      const commaIdx = reader.result.indexOf(',');
+      resolve(commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result);
+    };
+    reader.onerror = () => reject(new Error('فشلت قراءة الملف المرفق.'));
+    reader.readAsDataURL(file);
+  });
+  if (!dataBase64 || dataBase64.length > 740000 || file.size > 524288) {
+    throw new Error('حجم الملف المرفق يتجاوز الحد المسموح به للرسائل (450 كيلوبايت).');
+  }
+  return {
+    name: file.name.trim().slice(0, 200) || 'attachment',
+    mimeType: check.normalizedMime || 'application/octet-stream',
+    size: file.size,
+    dataBase64,
+  };
+}
+
+export async function downloadDirectMessageAttachment(msg: DirectMessageItem): Promise<void> {
+  if (!msg.attachmentDataBase64) {
+    throw new Error('محتوى المرفق غير متوفر.');
+  }
+  const bytes = base64ToUint8Array(msg.attachmentDataBase64);
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  const mime = msg.attachmentMimeType || 'application/octet-stream';
+  const blob = new Blob([copy], { type: mime });
+  await saveOrShareDownload({
+    fileName: msg.attachmentName || 'attachment',
+    mimeType: mime,
+    data: blob,
+  });
 }
 
 const BASE64_CHUNK_SIZE = 600000;
@@ -2403,13 +2819,33 @@ export function subscribeStudentLivePortal(
 
   attachClassScopedListeners(activeGrade, activeSection);
 
+  let checkedMissingAvatarFlag = false;
+  let restoredAvatarRef: string | null = null;
+
   const staticUnsubs: Array<() => void> = [
     onSnapshot(
       doc(db, 'students', studentId),
       (snap) => {
         if (!snap.exists()) return;
         const mapped = mapStudentDoc(snap.id, snap.data());
+        if (!mapped.avatarUrl && restoredAvatarRef) {
+          mapped.avatarUrl = restoredAvatarRef;
+        }
         state.profile = mapped;
+        if (!mapped.hasAvatar && !checkedMissingAvatarFlag) {
+          checkedMissingAvatarFlag = true;
+          void getDoc(doc(db, 'studentAvatars', studentId))
+            .then((avSnap) => {
+              if (avSnap.exists()) {
+                restoredAvatarRef = `firestore:${studentId}:restored`;
+                if (state.profile && !state.profile.avatarUrl) {
+                  state.profile = { ...state.profile, avatarUrl: restoredAvatarRef };
+                  emit();
+                }
+              }
+            })
+            .catch(() => {});
+        }
         if (mapped.gradeLevel !== activeGrade || mapped.section !== activeSection) {
           activeGrade = mapped.gradeLevel;
           activeSection = mapped.section;
@@ -2611,8 +3047,8 @@ export async function createStudentsBulkFirestore(input: {
 
   for (const row of input.rows) {
     const fullName = row.fullName.trim().slice(0, 80);
-    const gradeLevel = row.gradeLevel.trim().slice(0, 60) || 'الثاني المتوسط';
-    const section = row.section.trim().slice(0, 30) || 'شعبة أ';
+    const gradeLevel = normalizeImportedGradeLevel(row.gradeLevel, 'الثاني المتوسط');
+    const section = normalizeImportedSection(row.section, 'شعبة أ');
     if (fullName.length < 2) continue;
 
     const base = transliterateToUsernameBase(fullName);
@@ -2707,11 +3143,11 @@ export async function parseXlsxFileToRows(
   const sheet = workbook.worksheets[0];
   if (!sheet) return [];
 
-  const rowsText: string[] = [];
+  const rows: BulkStudentImportRow[] = [];
+  let rowIndex = 0;
   sheet.eachRow({ includeEmpty: false }, (row) => {
     const cells: string[] = [];
-    const maxCol = Math.min(4, Math.max(3, row.cellCount));
-    for (let c = 1; c <= maxCol; c += 1) {
+    for (let c = 1; c <= 3; c += 1) {
       const val = row.getCell(c).value;
       if (val === null || val === undefined) {
         cells.push('');
@@ -2723,12 +3159,20 @@ export async function parseXlsxFileToRows(
         cells.push(String(val).trim());
       }
     }
-    if (cells.some(Boolean)) {
-      rowsText.push(cells.slice(0, 3).join(','));
-    }
+    const fullName = (cells[0] ?? '').trim();
+    const currentIdx = rowIndex;
+    rowIndex += 1;
+    if (!fullName || fullName.length < 2) return;
+    if (currentIdx === 0 && isStudentImportHeaderName(fullName)) return;
+
+    rows.push({
+      fullName: fullName.slice(0, 80),
+      gradeLevel: normalizeImportedGradeLevel(cells[1] ?? '', defaultGrade),
+      section: normalizeImportedSection(cells[2] ?? '', defaultSection),
+    });
   });
 
-  return parseStudentImportRowsFromText(rowsText.join('\n'), defaultGrade, defaultSection);
+  return rows;
 }
 
 export async function createSingleStudentFirestore(input: {
@@ -3572,10 +4016,18 @@ export async function replyAdminDirectMessageFirestore(input: {
   student: Pick<StudentProfile, 'id' | 'fullName' | 'gradeLevel' | 'section'>;
   subject: string;
   body: string;
+  attachment?: DirectMessageAttachmentPayload | null;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
   const id = createSafeId('msg');
+  const trimmedBody = input.body.trim().slice(0, 2000);
+  const effectiveBody =
+    trimmedBody.length >= 2
+      ? trimmedBody
+      : input.attachment
+      ? 'مرفق من الإدارة'
+      : trimmedBody;
   try {
     await setDoc(doc(db, 'directMessages', id), {
       id,
@@ -3591,7 +4043,15 @@ export async function replyAdminDirectMessageFirestore(input: {
       senderAdminId: uid,
       senderDisplayName: input.adminDisplayName.slice(0, 80),
       subject: input.subject.trim().slice(0, 80),
-      body: input.body.trim().slice(0, 2000),
+      body: effectiveBody,
+      ...(input.attachment
+        ? {
+            attachmentName: input.attachment.name.slice(0, 200),
+            attachmentMimeType: input.attachment.mimeType.slice(0, 120),
+            attachmentSize: input.attachment.size,
+            attachmentDataBase64: input.attachment.dataBase64,
+          }
+        : {}),
       isReadByAdmin: true,
       isReadByStudent: false,
       createdByUid: uid,

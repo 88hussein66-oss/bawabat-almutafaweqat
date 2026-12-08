@@ -77,4 +77,14 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
 
   // 9. Dirty Dozen #11: Path ID validation regex enforced
   assert.match(rulesText, /id\.matches\('\^\[a-zA-Z0-9_\\\\-\]\+\$'\)/);
+
+  // 10. Direct message optional attachment schema & read-only update guards
+  assert.ok(rulesText.includes("'attachmentName'"));
+  assert.ok(rulesText.includes("'attachmentMimeType'"));
+  assert.ok(rulesText.includes("'attachmentSize'"));
+  assert.ok(rulesText.includes("'attachmentDataBase64'"));
+  assert.match(rulesText, /data\.attachmentSize <= 524288/);
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['isReadByAdmin', 'updatedAt'\]\)/);
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['isReadByStudent', 'updatedAt'\]\)/);
 });
+

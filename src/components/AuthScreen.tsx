@@ -214,7 +214,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     <div className="relative flex-1 bg-slate-50/70 dark:bg-slate-950/80 grid lg:grid-cols-12 items-stretch overflow-x-hidden">
       <CrestBackground />
       {/* Start Column (Right in RTL): Auth Form */}
-      <div className="relative z-10 lg:col-span-6 min-w-0 flex flex-col justify-between px-4 py-5 sm:px-10 sm:py-6 lg:px-14 lg:py-10 bg-white/85 dark:bg-slate-900/86 backdrop-blur-xs border-b lg:border-b-0 lg:border-l border-slate-200 dark:border-slate-800">
+      <div className="relative z-10 lg:col-span-6 min-w-0 flex flex-col justify-between px-4 py-4 sm:px-10 sm:py-5 lg:px-14 lg:py-5 bg-white/85 dark:bg-slate-900/86 backdrop-blur-xs border-b lg:border-b-0 lg:border-l border-slate-200 dark:border-slate-800">
         <header className="pt-safe flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <SchoolCrest size="md" />
@@ -228,16 +228,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </header>
 
-        <main className="my-auto py-8 w-full max-w-md mx-auto">
+        <main className="my-auto py-4 w-full max-w-md mx-auto">
           <div>
-            <div className="mb-6">
+            <div className="mb-4">
               <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight [text-wrap:balance]">
                 {mode === 'student' ? 'دخول الطالبة' : 'دخول إدارة المدرسة'}
               </h1>
               <p className="mt-1 text-xs sm:text-sm font-bold text-[#0F4C81] dark:text-sky-400">
                 {CANONICAL_SCHOOL_NAME}
               </p>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 {mode === 'student'
                   ? 'ادخلي باستخدام اسم المستخدم وكلمة المرور من المدرسة، أو اختيارياً عبر Google أو Apple إذا أضافت الإدارة بريدكِ لحسابكِ.'
                   : `دخول الأدمن الرئيسي والمدير والمشرفات الخاص بـ ${CANONICAL_SCHOOL_NAME} باسم المستخدم وكلمة المرور أو عبر Google أو Apple المعتمد.`}
@@ -246,7 +246,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
             {/* Segmented Role Selector */}
             <div
-              className="grid grid-cols-2 gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6"
+              className="grid grid-cols-2 gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-800 rounded-xl mb-4"
               role="tablist"
               aria-label="نوع الحساب"
             >
@@ -525,7 +525,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </main>
 
-        <footer className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs text-slate-500 dark:text-slate-400">
+        <footer className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex items-center justify-center sm:justify-start">
             <DeveloperContactBar />
           </div>
@@ -533,7 +533,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       </div>
 
       {/* End Column (Left in RTL): Official School Crest Background Panel */}
-      <div className="hidden lg:flex lg:col-span-6 relative z-10 overflow-hidden bg-gradient-to-br from-[#06135E]/95 via-[#0B2A9E]/92 to-[#083D77]/95 flex-col justify-between p-10 text-white">
+      <div className="hidden lg:flex lg:col-span-6 relative z-10 overflow-hidden bg-gradient-to-br from-[#06135E]/95 via-[#0B2A9E]/92 to-[#083D77]/95 flex-col justify-between p-7 text-white">
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
           {!imgFailed && (
             <img

@@ -245,6 +245,10 @@ export interface DirectMessageItem {
   senderDisplayName: string;
   subject: string;
   body: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSize?: number;
+  attachmentDataBase64?: string;
   isReadByAdmin: boolean;
   isReadByStudent: boolean;
   createdAt: string;
@@ -624,9 +628,40 @@ export function getFileExtensionLower(fileName: string): string {
   return clean.slice(lastDot).toLowerCase();
 }
 
+const EXTENSION_MIME_MAP: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+export function normalizeUploadMimeType(fileName: string, mimeType: string): string {
+  const lowerMime = mimeType.trim().toLowerCase().split(';')[0];
+  if (lowerMime === 'image/jpg' || lowerMime === 'image/pjpeg') {
+    return 'image/jpeg';
+  }
+  if (lowerMime && lowerMime !== 'application/octet-stream') {
+    return lowerMime;
+  }
+  const ext = getFileExtensionLower(fileName);
+  return EXTENSION_MIME_MAP[ext] ?? lowerMime;
+}
+
 export function isImageMimeType(mimeType: string): boolean {
+  const lower = mimeType.trim().toLowerCase();
   return (
-    mimeType === 'image/jpeg' || mimeType === 'image/png' || mimeType === 'image/webp'
+    lower === 'image/jpeg' ||
+    lower === 'image/jpg' ||
+    lower === 'image/png' ||
+    lower === 'image/webp'
   );
 }
 
@@ -642,7 +677,8 @@ export function isAllowedUploadFile(
       reason: 'صيغة الملف غير مدعومة. الصيغ المسموحة: الصور (JPG/PNG/WEBP) وPDF وWord وExcel وPowerPoint وTXT.',
     };
   }
-  if (!ALLOWED_UPLOAD_MIME_TYPES.has(mimeType.toLowerCase())) {
+  const normalizedMime = normalizeUploadMimeType(fileName, mimeType);
+  if (!ALLOWED_UPLOAD_MIME_TYPES.has(normalizedMime)) {
     return {
       valid: false,
       reason: 'نوع الملف غير مسموح به أمنياً.',
@@ -676,7 +712,8 @@ export function isAllowedScheduleImageFile(
       reason: 'صيغة صورة الجدول غير مدعومة. الصيغ المسموحة للصور: JPG وPNG وWEBP.',
     };
   }
-  if (!isImageMimeType(mimeType.toLowerCase())) {
+  const normalizedMime = normalizeUploadMimeType(fileName, mimeType);
+  if (!isImageMimeType(normalizedMime)) {
     return {
       valid: false,
       reason: 'يرجى اختيار ملف صورة صالح للجدول (JPG / PNG / WEBP).',
@@ -818,10 +855,47 @@ export function validateCredentialChangeInput(input: {
   return null;
 }
 
+export const MAX_DM_ATTACHMENT_RAW_BYTES = 450 * 1024; // 450 KB raw non-image file
+export const MAX_DM_ATTACHMENT_IMAGE_INPUT_BYTES = 5 * 1024 * 1024; // 5 MB pre-compression
+
+export function validateDirectMessageAttachment(
+  fileName: string,
+  mimeType: string,
+  sizeBytes: number
+): { valid: boolean; isImage: boolean; normalizedMime: string; reason?: string } {
+  const baseCheck = isAllowedUploadFile(fileName, mimeType, sizeBytes);
+  const normalizedMime = normalizeUploadMimeType(fileName, mimeType);
+  const isImage = isImageMimeType(normalizedMime);
+  if (!baseCheck.valid) {
+    return { valid: false, isImage, normalizedMime, reason: baseCheck.reason };
+  }
+  if (isImage) {
+    if (sizeBytes > MAX_DM_ATTACHMENT_IMAGE_INPUT_BYTES) {
+      return {
+        valid: false,
+        isImage,
+        normalizedMime,
+        reason: 'حجم الصورة المرفقة يجب ألا يتجاوز 5 ميجابايت قبل الضغط.',
+      };
+    }
+    return { valid: true, isImage: true, normalizedMime };
+  }
+  if (sizeBytes > MAX_DM_ATTACHMENT_RAW_BYTES) {
+    return {
+      valid: false,
+      isImage: false,
+      normalizedMime,
+      reason: 'حجم الملف المرفق مع الرد يجب ألا يتجاوز 450 كيلوبايت (للملفات الكبيرة استخدمي قسم الملفات).',
+    };
+  }
+  return { valid: true, isImage: false, normalizedMime };
+}
+
 export function validateDirectMessageInput(input: {
   recipientAdminId: string;
   subject?: string;
   body: string;
+  hasAttachment?: boolean;
 }): string | null {
   if (!input.recipientAdminId.trim()) {
     return 'يرجى اختيار المستلم (مشرف المادة أو المدير).';
@@ -831,8 +905,14 @@ export function validateDirectMessageInput(input: {
     return 'اسم المادة أو الموضوع يجب ألا يتجاوز 80 حرفاً.';
   }
   const body = input.body.trim();
-  if (body.length < 2 || body.length > 2000) {
-    return 'يرجى كتابة نص الرسالة (من حرفين إلى 2000 حرف).';
+  if (body.length > 2000) {
+    return 'نص الرسالة يجب ألا يتجاوز 2000 حرف.';
+  }
+  if (!input.hasAttachment && body.length < 2) {
+    return 'يرجى كتابة نص الرسالة (حرفين على الأقل) أو إرفاق ملف أو صورة.';
+  }
+  if (input.hasAttachment && body.length === 1) {
+    return 'يرجى كتابة حرفين على الأقل أو ترك النص فارغاً عند إرسال المرفق.';
   }
   return null;
 }
@@ -855,7 +935,7 @@ export function canViewerSeeDirectMessage(
   return Boolean(viewer.adminId && msg.recipientAdminId === viewer.adminId);
 }
 
-export const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_AVATAR_FILE_BYTES = 5 * 1024 * 1024; // 5 MB pre-compression
 
 export function isAllowedAvatarImageFile(
   fileName: string,
@@ -863,13 +943,20 @@ export function isAllowedAvatarImageFile(
   sizeBytes: number
 ): { valid: boolean; reason?: string } {
   const ext = getFileExtensionLower(fileName);
-  if (!ext || !new Set(['.jpg', '.jpeg', '.png', '.webp']).has(ext)) {
+  const normalizedMime = normalizeUploadMimeType(fileName, mimeType);
+  if (!ext && !isImageMimeType(normalizedMime)) {
     return {
       valid: false,
       reason: 'صيغة الصورة الشخصية غير مدعومة. الصيغ المسموحة: JPG وPNG وWEBP.',
     };
   }
-  if (!isImageMimeType(mimeType.toLowerCase())) {
+  if (ext && !new Set(['.jpg', '.jpeg', '.png', '.webp']).has(ext)) {
+    return {
+      valid: false,
+      reason: 'صيغة الصورة الشخصية غير مدعومة. الصيغ المسموحة: JPG وPNG وWEBP.',
+    };
+  }
+  if (!isImageMimeType(normalizedMime)) {
     return {
       valid: false,
       reason: 'يرجى اختيار ملف صورة صالح للحساب الشخصي (JPG / PNG / WEBP).',
@@ -879,7 +966,7 @@ export function isAllowedAvatarImageFile(
     return { valid: false, reason: 'ملف الصورة فارغ أو غير صالح.' };
   }
   if (sizeBytes > MAX_AVATAR_FILE_BYTES) {
-    return { valid: false, reason: 'حجم الصورة الشخصية يجب ألا يتجاوز 2 ميجابايت.' };
+    return { valid: false, reason: 'حجم الصورة الشخصية يجب ألا يتجاوز 5 ميجابايت.' };
   }
   return { valid: true };
 }
@@ -916,13 +1003,41 @@ const HEADER_KEYWORDS = new Set([
   'student name',
 ]);
 
+export function isStudentImportHeaderName(cellValue: string): boolean {
+  return HEADER_KEYWORDS.has(cellValue.trim().toLowerCase());
+}
+
+export function normalizeImportedGradeLevel(rawGrade: string, fallbackGrade: string): string {
+  const safeFallback = normalizeImportedFallbackGrade(fallbackGrade);
+  const cleaned = rawGrade.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return safeFallback;
+  if (cleaned.length < 2) {
+    return `الصف ${cleaned}`.slice(0, 60);
+  }
+  return cleaned.slice(0, 60);
+}
+
+function normalizeImportedFallbackGrade(fallbackGrade: string): string {
+  const cleaned = fallbackGrade.trim().replace(/\s+/g, ' ');
+  if (cleaned.length >= 2) return cleaned.slice(0, 60);
+  if (cleaned.length === 1) return `الصف ${cleaned}`.slice(0, 60);
+  return 'الثاني المتوسط';
+}
+
+export function normalizeImportedSection(rawSection: string, fallbackSection: string): string {
+  const safeFallback = fallbackSection.trim().slice(0, 30) || 'شعبة أ';
+  const cleaned = rawSection.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return safeFallback;
+  return cleaned.slice(0, 30);
+}
+
 export function parseStudentImportRowsFromText(
   rawText: string,
   defaultGradeLevel: string,
   defaultSection: string
 ): BulkStudentImportRow[] {
-  const fallbackGrade = defaultGradeLevel.trim() || 'الثاني المتوسط';
-  const fallbackSection = defaultSection.trim() || 'شعبة أ';
+  const fallbackGrade = normalizeImportedFallbackGrade(defaultGradeLevel);
+  const fallbackSection = defaultSection.trim().slice(0, 30) || 'شعبة أ';
   const lines = rawText
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
@@ -936,18 +1051,16 @@ export function parseStudentImportRowsFromText(
     const parts = rawLine
       .split(/[\t,،;|]/)
       .map((cell) => cell.replace(/^["']|["']$/g, '').trim())
-      .filter((cell, idx) => idx < 3);
+      .filter((_cell, idx) => idx < 3);
 
     const fullName = (parts[0] ?? '').trim();
     if (!fullName || fullName.length < 2) continue;
-    if (i === 0 && HEADER_KEYWORDS.has(fullName.toLowerCase())) continue;
+    if (i === 0 && isStudentImportHeaderName(fullName)) continue;
 
-    const gradeLevel = (parts[1] ?? '').trim() || fallbackGrade;
-    const section = (parts[2] ?? '').trim() || fallbackSection;
     rows.push({
       fullName: fullName.slice(0, 80),
-      gradeLevel: gradeLevel.slice(0, 60),
-      section: section.slice(0, 30),
+      gradeLevel: normalizeImportedGradeLevel(parts[1] ?? '', fallbackGrade),
+      section: normalizeImportedSection(parts[2] ?? '', fallbackSection),
     });
   }
 

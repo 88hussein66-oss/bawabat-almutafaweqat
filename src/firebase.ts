@@ -3,25 +3,7 @@ import { GoogleAuthProvider, OAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const isNativeMobileApp =
-  typeof window !== 'undefined' &&
-  Boolean(
-    (
-      window as unknown as {
-        Capacitor?: { isNativePlatform?: () => boolean };
-      }
-    ).Capacitor?.isNativePlatform?.()
-  );
-
-const runtimeFirebaseConfig = {
-  ...firebaseConfig,
-  authDomain:
-    !isNativeMobileApp && typeof window !== 'undefined' && window.location.host
-      ? window.location.host
-      : firebaseConfig.authDomain,
-};
-
-const app = initializeApp(runtimeFirebaseConfig);
+const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

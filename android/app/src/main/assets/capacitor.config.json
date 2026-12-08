@@ -9,12 +9,22 @@
 	},
 	"android": {
 		"allowMixedContent": false,
-		"captureInput": true,
+		"captureInput": false,
 		"webContentsDebuggingEnabled": false
 	},
 	"ios": {
 		"contentInset": "automatic",
 		"allowsLinkPreview": false,
 		"scrollEnabled": true
+	},
+	"plugins": {
+		"SocialLogin": {
+			"providers": {
+				"google": true,
+				"apple": true,
+				"facebook": false,
+				"twitter": false
+			}
+		}
 	}
 }

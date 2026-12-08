@@ -1132,17 +1132,27 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
                 <input
                   id="g-term"
                   type="text"
-                  list="grade-term-presets"
                   value={gTerm}
                   onChange={(e) => setGTerm(e.target.value)}
                   placeholder="الفصل الأول / الامتحان النهائي"
                   className={inputClass}
                 />
-                <datalist id="grade-term-presets">
+                <div className="mt-1.5 flex flex-wrap gap-1">
                   {GRADE_TERM_PRESETS.map((preset) => (
-                    <option key={preset} value={preset} />
+                    <button
+                      key={`g-term-chip-${preset}`}
+                      type="button"
+                      onClick={() => setGTerm(preset)}
+                      className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                        gTerm.trim() === preset
+                          ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {preset}
+                    </button>
                   ))}
-                </datalist>
+                </div>
               </div>
             </div>
             <div className="flex flex-col sm:flex-row gap-3">
@@ -1259,11 +1269,26 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
                               <input
                                 id={`edit-term-${g.id}`}
                                 type="text"
-                                list="grade-term-presets"
                                 value={editTerm}
                                 onChange={(e) => setEditTerm(e.target.value)}
                                 className={inputClass}
                               />
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {GRADE_TERM_PRESETS.map((preset) => (
+                                  <button
+                                    key={`edit-term-chip-${g.id}-${preset}`}
+                                    type="button"
+                                    onClick={() => setEditTerm(preset)}
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                                      editTerm.trim() === preset
+                                        ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {preset}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           </div>
                           <div className="flex flex-col sm:flex-row gap-2.5">

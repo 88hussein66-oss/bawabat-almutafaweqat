@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import ExcelJS from 'exceljs';
 import {
   Check,
   Copy,
@@ -33,6 +34,7 @@ import {
   getStickerLayoutSpec,
   type StickerDensity,
 } from '../utils/credentialsPdf';
+import { saveOrShareDownload } from '../utils/nativeDownload';
 import {
   CANONICAL_SCHOOL_NAME,
   compareArabicText,
@@ -147,21 +149,67 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     return pages;
   }, [filteredItems, stickerLayout.stickersPerPage]);
 
-  const handleDownloadSampleCsv = () => {
-    const csvContent =
-      '\uFEFFالاسم الكامل,الصف الدراسي,الشعبة\n' +
-      'زينب علي حسن,الثاني المتوسط,شعبة أ\n' +
-      'مريم كريم عباس,الثاني المتوسط,شعبة ب\n' +
-      'نور الهدى صباح,الثالث المتوسط,شعبة أ\n';
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'students_import_template.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const handleDownloadSampleXlsx = async () => {
+    setStatus(null);
+    try {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('أسماء الطالبات', {
+        views: [{ rightToLeft: true }],
+      });
+      sheet.columns = [
+        { header: 'الاسم الكامل', key: 'fullName', width: 30 },
+        { header: 'الصف الدراسي', key: 'gradeLevel', width: 24 },
+        { header: 'الشعبة', key: 'section', width: 16 },
+      ];
+      sheet.addRows([
+        { fullName: 'زينب علي حسن', gradeLevel: 'الثاني المتوسط', section: 'شعبة أ' },
+        { fullName: 'مريم كريم عباس', gradeLevel: 'الثاني المتوسط', section: 'شعبة ب' },
+        { fullName: 'نور الهدى صباح', gradeLevel: 'الثالث المتوسط', section: 'شعبة أ' },
+      ]);
+      const headerRow = sheet.getRow(1);
+      headerRow.font = { bold: true };
+      const buffer = await workbook.xlsx.writeBuffer();
+      const bytes = new Uint8Array(buffer as ArrayBuffer);
+      await saveOrShareDownload({
+        fileName: 'students_import_template.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        data: bytes,
+      });
+      setStatus({
+        type: 'ok',
+        text: 'تم تجهيز نموذج ملف الإكسل (.xlsx) بنجاح.',
+      });
+    } catch (err) {
+      setStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'تعذر تنزيل نموذج ملف الإكسل.',
+      });
+    }
+  };
+
+  const handleDownloadSampleCsv = async () => {
+    setStatus(null);
+    try {
+      const csvContent =
+        '\uFEFFالاسم الكامل,الصف الدراسي,الشعبة\n' +
+        'زينب علي حسن,الثاني المتوسط,شعبة أ\n' +
+        'مريم كريم عباس,الثاني المتوسط,شعبة ب\n' +
+        'نور الهدى صباح,الثالث المتوسط,شعبة أ\n';
+      await saveOrShareDownload({
+        fileName: 'students_import_template.csv',
+        mimeType: 'text/csv;charset=utf-8;',
+        data: csvContent,
+      });
+      setStatus({
+        type: 'ok',
+        text: 'تم تجهيز نموذج CSV بنجاح.',
+      });
+    } catch (err) {
+      setStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'تعذر تنزيل نموذج CSV.',
+      });
+    }
   };
 
   const handleExcelImport = async (e: React.FormEvent) => {
@@ -427,14 +475,22 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     }
   };
 
-  const handleSavePrintableHtml = () => {
-    downloadPrintableCredentialsHtml(groupedByGrade, {
-      schoolName: CANONICAL_SCHOOL_NAME,
-      filterLabel: gradeFilter === 'all' ? 'جميع الصفوف' : gradeFilter,
-      totalCount: filteredItems.length,
-      showPasswords,
-      stickerDensity,
-    });
+  const handleSavePrintableHtml = async () => {
+    setStatus(null);
+    try {
+      await downloadPrintableCredentialsHtml(groupedByGrade, {
+        schoolName: CANONICAL_SCHOOL_NAME,
+        filterLabel: gradeFilter === 'all' ? 'جميع الصفوف' : gradeFilter,
+        totalCount: filteredItems.length,
+        showPasswords,
+        stickerDensity,
+      });
+    } catch (err) {
+      setStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'تعذر تنزيل صفحة الطباعة.',
+      });
+    }
   };
 
   const inputClass =
@@ -566,9 +622,10 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                     </label>
                     <input
                       id="cred-default-grade"
-                      list="grade-presets"
+                      type="text"
                       value={defaultGrade}
                       onChange={(e) => setDefaultGrade(e.target.value)}
+                      placeholder="الثاني المتوسط"
                       className={inputClass}
                     />
                   </div>
@@ -589,15 +646,43 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DEFAULT_GRADE_OPTIONS.map((g) => (
+                    <button
+                      key={`excel-grade-chip-${g}`}
+                      type="button"
+                      onClick={() => setDefaultGrade(g)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                        defaultGrade.trim() === g
+                          ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleDownloadSampleCsv}
-                    className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>تنزيل نموذج ملف إكسل جاهز (CSV)</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadSampleXlsx()}
+                      className="min-h-[38px] px-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 text-xs font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>تنزيل نموذج إكسل (.xlsx)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadSampleCsv()}
+                      className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>نموذج CSV</span>
+                    </button>
+                  </div>
 
                   <button
                     type="submit"
@@ -623,9 +708,10 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                     </label>
                     <input
                       id="cred-manual-grade"
-                      list="grade-presets"
+                      type="text"
                       value={defaultGrade}
                       onChange={(e) => setDefaultGrade(e.target.value)}
+                      placeholder="الثاني المتوسط"
                       className={inputClass}
                     />
                   </div>
@@ -644,6 +730,22 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                       className={inputClass}
                     />
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DEFAULT_GRADE_OPTIONS.map((g) => (
+                    <button
+                      key={`manual-grade-chip-${g}`}
+                      type="button"
+                      onClick={() => setDefaultGrade(g)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                        defaultGrade.trim() === g
+                          ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
                 </div>
                 <div>
                   <label
@@ -675,69 +777,82 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
             )}
 
             {importMode === 'single' && (
-              <form onSubmit={handleSingleAutoCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-                <div className="lg:col-span-2">
-                  <label
-                    htmlFor="cred-single-name"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              <form onSubmit={handleSingleAutoCreate} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                  <div className="lg:col-span-2">
+                    <label
+                      htmlFor="cred-single-name"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      اسم الطالبة الكامل
+                    </label>
+                    <input
+                      id="cred-single-name"
+                      type="text"
+                      value={singleName}
+                      onChange={(e) => setSingleName(e.target.value)}
+                      placeholder="مثال: رقية حيدر جاسم"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cred-single-grade"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      الصف الدراسي
+                    </label>
+                    <input
+                      id="cred-single-grade"
+                      type="text"
+                      value={singleGrade}
+                      onChange={(e) => setSingleGrade(e.target.value)}
+                      placeholder="الثاني المتوسط"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cred-single-section"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      الشعبة
+                    </label>
+                    <input
+                      id="cred-single-section"
+                      type="text"
+                      value={singleSection}
+                      onChange={(e) => setSingleSection(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={creatingSingle}
+                    className="min-h-[42px] px-4 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    اسم الطالبة الكامل
-                  </label>
-                  <input
-                    id="cred-single-name"
-                    type="text"
-                    value={singleName}
-                    onChange={(e) => setSingleName(e.target.value)}
-                    placeholder="مثال: رقية حيدر جاسم"
-                    className={inputClass}
-                  />
+                    <Sparkles className="w-4 h-4" />
+                    <span>{creatingSingle ? 'جاري التوليد...' : 'إنشاء وتوليد تلقائي'}</span>
+                  </button>
                 </div>
-                <div>
-                  <label
-                    htmlFor="cred-single-grade"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    الصف الدراسي
-                  </label>
-                  <input
-                    id="cred-single-grade"
-                    list="grade-presets"
-                    value={singleGrade}
-                    onChange={(e) => setSingleGrade(e.target.value)}
-                    className={inputClass}
-                  />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DEFAULT_GRADE_OPTIONS.map((g) => (
+                    <button
+                      key={`single-grade-chip-${g}`}
+                      type="button"
+                      onClick={() => setSingleGrade(g)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                        singleGrade.trim() === g
+                          ? 'border-[#0F4C81] bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
                 </div>
-                <div>
-                  <label
-                    htmlFor="cred-single-section"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    الشعبة
-                  </label>
-                  <input
-                    id="cred-single-section"
-                    type="text"
-                    value={singleSection}
-                    onChange={(e) => setSingleSection(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={creatingSingle}
-                  className="min-h-[42px] px-4 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>{creatingSingle ? 'جاري التوليد...' : 'إنشاء وتوليد تلقائي'}</span>
-                </button>
               </form>
             )}
-
-            <datalist id="grade-presets">
-              {DEFAULT_GRADE_OPTIONS.map((g) => (
-                <option key={g} value={g} />
-              ))}
-            </datalist>
 
             {status && (
               <div
@@ -986,34 +1101,35 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
         </section>
       </div>
 
-      {/* PRINT & PDF PREVIEW MODAL (responsive + zoomable across phone, tablet, iPad, and browser) */}
+      {/* PRINT & PDF PREVIEW MODAL (responsive + zoomable without overflowing phone viewports) */}
       {showPrintModal && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="print-credentials-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-1 sm:p-4 print:hidden"
+          className="fixed inset-0 z-50 w-full max-w-full overflow-hidden bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:hidden"
         >
-          <div className="w-full max-w-5xl max-h-[96dvh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-3 sm:px-6 py-2.5 sm:py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/70 shrink-0">
-              <div className="min-w-0">
+          <div className="w-full max-w-5xl max-h-[94dvh] min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="sticky top-0 z-20 px-3 sm:px-6 py-2.5 sm:py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/95 shrink-0">
+              <div className="min-w-0 flex-1">
                 <h2
                   id="print-credentials-modal-title"
-                  className="text-sm sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate"
+                  className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate"
                 >
-                  معاينة طباعة ستيكرات اليوزرات ({filteredItems.length} ستيكر · {stickerPages.length} صفحة)
+                  معاينة طباعة اليوزرات ({filteredItems.length} ستيكر · {stickerPages.length} صفحة)
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                  متجاوبة للهاتف والتابلت والآيباد والمتصفح مع التكبير والتصغير ({previewMode === 'a4' ? 'وضع صفحة A4' : 'عرض متجاوب'}).
+                  {previewMode === 'a4' ? 'وضع ورقة A4 كاملة' : 'عرض متجاوب مناسب للهاتف'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPrintModal(false)}
                 aria-label="إغلاق معاينة الطباعة"
-                className="min-w-[36px] min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer shrink-0"
+                className="min-h-[38px] px-2.5 sm:px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 flex items-center justify-center gap-1 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-red-50 hover:text-red-700 hover:border-red-300 dark:hover:bg-red-950/50 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
+                <span>إغلاق</span>
               </button>
             </div>
 
@@ -1041,7 +1157,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
 
                   <button
                     type="button"
-                    onClick={handleSavePrintableHtml}
+                    onClick={() => void handleSavePrintableHtml()}
                     className="min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-4 h-4 shrink-0" />
@@ -1159,76 +1275,95 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
               onTouchEnd={() => {
                 pinchStartRef.current = null;
               }}
-              className="p-2.5 sm:p-5 overflow-auto touch-pan-x touch-pan-y bg-slate-100 dark:bg-slate-950/60 flex-1"
+              className="p-2.5 sm:p-5 overflow-auto touch-pan-x touch-pan-y bg-slate-100 dark:bg-slate-950/60 flex-1 min-w-0 w-full"
             >
               <div
-                style={{ zoom: previewZoom }}
-                className={`space-y-4 ${previewMode === 'a4' ? 'min-w-[740px]' : 'w-full'}`}
+                className={previewMode === 'a4' ? 'mx-auto overflow-x-auto' : 'w-full min-w-0'}
+                style={
+                  previewMode === 'a4'
+                    ? { width: `${Math.round(740 * previewZoom)}px` }
+                    : undefined
+                }
               >
-                {stickerPages.map((pageItems, pageIdx) => (
-                  <div
-                    key={`preview-page-${pageIdx}`}
-                    className="bg-white text-slate-900 rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs space-y-3"
-                    dir="rtl"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F4C81] text-white rounded-xl px-3 sm:px-4 py-2 sm:py-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <SchoolCrest size="sm" />
-                        <div className="min-w-0">
-                          <p className="text-xs sm:text-sm font-extrabold truncate">{CANONICAL_SCHOOL_NAME}</p>
-                          <p className="text-[10px] sm:text-[11px] text-sky-100 truncate">
-                            ستيكرات دخول الطالبات ({gradeFilter === 'all' ? 'جميع الصفوف' : gradeFilter}) · مرتبة حسب الصف والشعبة وأبجدياً
-                          </p>
-                        </div>
-                      </div>
-                      <p className="text-[10px] sm:text-[11px] font-mono-num text-sky-100 shrink-0">
-                        صفحة {pageIdx + 1} / {stickerPages.length} · {pageItems.length} ستيكر
-                      </p>
-                    </div>
-
+                <div
+                  style={
+                    previewMode === 'a4'
+                      ? {
+                          width: '740px',
+                          transform: previewZoom !== 1 ? `scale(${previewZoom})` : undefined,
+                          transformOrigin: 'top right',
+                        }
+                      : previewZoom !== 1
+                      ? { fontSize: `${Math.round(previewZoom * 100)}%` }
+                      : undefined
+                  }
+                  className="space-y-4 w-full min-w-0"
+                >
+                  {stickerPages.map((pageItems, pageIdx) => (
                     <div
-                      className={`grid gap-2 sm:gap-2.5 ${
-                        previewMode === 'a4'
-                          ? stickerLayout.columns === 3
-                            ? 'grid-cols-3'
-                            : 'grid-cols-2'
-                          : stickerLayout.columns === 3
-                          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-                          : 'grid-cols-1 sm:grid-cols-2'
-                      }`}
+                      key={`preview-page-${pageIdx}`}
+                      className="bg-white text-slate-900 rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs space-y-3 w-full min-w-0"
+                      dir="rtl"
                     >
-                      {pageItems.map((st) => (
-                        <div
-                          key={`modal-sticker-${st.studentId}`}
-                          className="border border-dashed border-slate-400 rounded-lg p-2.5 text-xs space-y-1.5 bg-white"
-                        >
-                          <div className="rounded bg-slate-100 px-2 py-1 text-[11px] font-bold text-[#0F4C81] truncate">
-                            {st.gradeLevel} · {st.section}
-                          </div>
-                          <p className="font-extrabold text-sm text-slate-900 truncate">
-                            {st.fullName}
-                          </p>
-                          <div className="pt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-2">
-                            <span className="text-slate-500">اليوزر:</span>
-                            <span className="font-mono-num font-bold text-[#0F4C81] truncate" dir="ltr">
-                              {st.username ?? 'يتطلب تجديداً'}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-500">الرمز:</span>
-                            <span className="font-mono-num font-bold text-emerald-700 truncate" dir="ltr">
-                              {st.password
-                                ? showPasswords
-                                  ? st.password
-                                  : '••••••••'
-                                : 'يتطلب تجديداً'}
-                            </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F4C81] text-white rounded-xl px-3 sm:px-4 py-2 sm:py-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <SchoolCrest size="sm" />
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-extrabold truncate">{CANONICAL_SCHOOL_NAME}</p>
+                            <p className="text-[10px] sm:text-[11px] text-sky-100 truncate">
+                              ستيكرات دخول الطالبات ({gradeFilter === 'all' ? 'جميع الصفوف' : gradeFilter}) · مرتبة حسب الصف والشعبة وأبجدياً
+                            </p>
                           </div>
                         </div>
-                      ))}
+                        <p className="text-[10px] sm:text-[11px] font-mono-num text-sky-100 shrink-0">
+                          صفحة {pageIdx + 1} / {stickerPages.length} · {pageItems.length} ستيكر
+                        </p>
+                      </div>
+
+                      <div
+                        className={`grid gap-2 sm:gap-2.5 ${
+                          previewMode === 'a4'
+                            ? stickerLayout.columns === 3
+                              ? 'grid-cols-3'
+                              : 'grid-cols-2'
+                            : stickerLayout.columns === 3
+                            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                            : 'grid-cols-1 sm:grid-cols-2'
+                        }`}
+                      >
+                        {pageItems.map((st) => (
+                          <div
+                            key={`modal-sticker-${st.studentId}`}
+                            className="border border-dashed border-slate-400 rounded-lg p-2.5 text-xs space-y-1.5 bg-white min-w-0"
+                          >
+                            <div className="rounded bg-slate-100 px-2 py-1 text-[11px] font-bold text-[#0F4C81] truncate">
+                              {st.gradeLevel} · {st.section}
+                            </div>
+                            <p className="font-extrabold text-sm text-slate-900 truncate">
+                              {st.fullName}
+                            </p>
+                            <div className="pt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-2">
+                              <span className="text-slate-500">اليوزر:</span>
+                              <span className="font-mono-num font-bold text-[#0F4C81] truncate" dir="ltr">
+                                {st.username ?? 'يتطلب تجديداً'}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">الرمز:</span>
+                              <span className="font-mono-num font-bold text-emerald-700 truncate" dir="ltr">
+                                {st.password
+                                  ? showPasswords
+                                    ? st.password
+                                    : '••••••••'
+                                  : 'يتطلب تجديداً'}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
           </div>

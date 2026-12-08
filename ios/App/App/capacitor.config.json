@@ -9,7 +9,7 @@
 	},
 	"android": {
 		"allowMixedContent": false,
-		"captureInput": true,
+		"captureInput": false,
 		"webContentsDebuggingEnabled": false
 	},
 	"ios": {
@@ -17,5 +17,19 @@
 		"allowsLinkPreview": false,
 		"scrollEnabled": true
 	},
-	"packageClassList": []
+	"plugins": {
+		"SocialLogin": {
+			"providers": {
+				"google": true,
+				"apple": true,
+				"facebook": false,
+				"twitter": false
+			}
+		}
+	},
+	"packageClassList": [
+		"FilesystemPlugin",
+		"SharePlugin",
+		"SocialLoginPlugin"
+	]
 }

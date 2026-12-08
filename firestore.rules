@@ -266,7 +266,7 @@ service cloud.firestore {
         && isReqStr(data, 'schoolName', 2, 120)
         && isReqStr(data, 'adminId', 0, 128)
         && isReqStr(data, 'fullName', 2, 80)
-        && isReqStr(data, 'gradeLevel', 2, 60)
+        && isReqStr(data, 'gradeLevel', 1, 60)
         && isReqStr(data, 'section', 1, 30)
         && isReqStr(data, 'parentPhone', 0, 32)
         && isReqStr(data, 'notes', 0, 1000)
@@ -451,7 +451,7 @@ service cloud.firestore {
 
     function isValidDirectMessage(data) {
       return data.keys().hasAll(['id', 'schoolId', 'studentId', 'studentFullName', 'studentGradeLevel', 'studentSection', 'recipientAdminId', 'recipientAdminName', 'recipientAdminRole', 'senderRole', 'senderAdminId', 'senderDisplayName', 'subject', 'body', 'isReadByAdmin', 'isReadByStudent', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'schoolId', 'studentId', 'studentFullName', 'studentGradeLevel', 'studentSection', 'recipientAdminId', 'recipientAdminName', 'recipientAdminRole', 'senderRole', 'senderAdminId', 'senderDisplayName', 'subject', 'body', 'isReadByAdmin', 'isReadByStudent', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'schoolId', 'studentId', 'studentFullName', 'studentGradeLevel', 'studentSection', 'recipientAdminId', 'recipientAdminName', 'recipientAdminRole', 'senderRole', 'senderAdminId', 'senderDisplayName', 'subject', 'body', 'attachmentName', 'attachmentMimeType', 'attachmentSize', 'attachmentDataBase64', 'isReadByAdmin', 'isReadByStudent', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
@@ -466,6 +466,10 @@ service cloud.firestore {
         && isReqStr(data, 'senderDisplayName', 1, 80)
         && isReqStr(data, 'subject', 0, 80)
         && isReqStr(data, 'body', 2, 2000)
+        && (!('attachmentName' in data) || isReqStr(data, 'attachmentName', 1, 200))
+        && (!('attachmentMimeType' in data) || isReqStr(data, 'attachmentMimeType', 3, 120))
+        && (!('attachmentSize' in data) || (data.attachmentSize is number && data.attachmentSize >= 0 && data.attachmentSize <= 524288))
+        && (!('attachmentDataBase64' in data) || isReqStr(data, 'attachmentDataBase64', 0, 750000))
         && data.isReadByAdmin is bool
         && data.isReadByStudent is bool
         && isValidId(data.createdByUid)
