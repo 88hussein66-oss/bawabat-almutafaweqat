@@ -36,9 +36,16 @@ jobs:
             fi
           fi
 
+      - name: Cache Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-${{ github.repository_id }}-v1
+
       - name: Install dependencies & sync Capacitor Android
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
+          node scripts/patch-social-login.mjs
           npm run build
           npx cap sync android
 
@@ -57,6 +64,7 @@ jobs:
         run: |
           mkdir -p release-artifacts
           cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/BawabatAlMutafaweqat-android.apk
+          TARGET_APK="release-artifacts/BawabatAlMutafaweqat-android.apk"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
             APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
@@ -68,7 +76,17 @@ jobs:
               --out release-artifacts/BawabatAlMutafaweqat-android-release.apk \
               android/app/build/outputs/apk/release/app-release-unsigned.apk
             rm -f release-keystore.jks
+            TARGET_APK="release-artifacts/BawabatAlMutafaweqat-android-release.apk"
           fi
+          CERT_INFO=$(keytool -printcert -jarfile "$TARGET_APK" 2>/dev/null || true)
+          SHA1=$(echo "$CERT_INFO" | awk '/SHA1:/ {print $2; exit}')
+          SHA256=$(echo "$CERT_INFO" | awk '/SHA256:/ {print $2; exit}')
+          {
+            echo "### Android APK Signing Info (Firebase / Google Sign-In)"
+            echo "- Package Name: \`iq.edu.abu_edwad_baneen\`"
+            echo "- SHA-1: \`${SHA1:-not-found}\`"
+            echo "- SHA-256: \`${SHA256:-not-found}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4

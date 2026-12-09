@@ -496,19 +496,36 @@ export async function signInWithGoogleAccount(): Promise<User> {
       return cred.user;
     } catch (err: unknown) {
       const raw = err instanceof Error ? err.message : String(err ?? '');
-      if (/cancel|dismissed|16|USER_CANCELED/i.test(raw)) {
-        throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.');
-      }
-      if (/NoCredential|no credentials|developer|sha-?1|10:|not configured|reauth failed/i.test(raw)) {
-        throw new Error(
-          'تعذر استكمال دخول Google من داخل التطبيق مباشرة (تأكد من وجود حساب Google مفعّل على الهاتف وتسجيل بصمة التطبيق SHA-1 في Firebase/Google Cloud). يمكنكِ الدخول الآن باسم المستخدم وكلمة المرور.'
+      const cleanSummary = raw
+        .replace(/https?:\/\/\S+/gi, '')
+        .replace(/total-research[^\s]*/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      const isConfigOrShaError =
+        /NoCredential|no credentials|developer|sha-?1|28444|reauth failed|not configured|getAuthorizationResult|Failed to authorize|10:|\[16\]/i.test(
+          raw
         );
+      const isUserCanceled =
+        !isConfigOrShaError &&
+        (/\bUSER_CANCELED\b|canceled by user|cancelled by user|user canceled|user cancelled|dismissed|activity is cancelled/i.test(
+          raw
+        ) ||
+          raw.trim() === '16');
+
+      if (isConfigOrShaError) {
+        throw new Error(
+          `تعذر إتمام دخول Google من تطبيق الأندرويد لأن بصمة التوقيع (SHA-1) للتطبيق غير مسجلة في إعدادات Firebase/Google Cloud (${cleanSummary || 'SHA-1'}). يمكنكِ الدخول الآن باسم المستخدم وكلمة المرور الإدارية، أو تسجيل SHA-1 الظاهرة في ملخص البناء على GitHub.`
+        );
+      }
+      if (isUserCanceled) {
+        throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.');
       }
       if (/يجب استخدام حساب Google|تعذر تهيئة|يتطلب تسجيل الدخول/.test(raw)) {
         throw err instanceof Error ? err : new Error(raw);
       }
       throw new Error(
-        'تعذر تسجيل الدخول عبر Google داخل تطبيق الهاتف، يمكنكِ الدخول باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
+        `تعذر تسجيل الدخول عبر Google داخل تطبيق الهاتف (${cleanSummary || 'خطأ غير متوقع'})، يمكنكِ الدخول باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.`
       );
     }
   }
