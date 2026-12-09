@@ -449,16 +449,34 @@ async function signInWithGoogleViaGisFallback(): Promise<User> {
   return cred.user;
 }
 
+function isGisCompatibleBrowserOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = (window.location.hostname || '').toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.firebaseapp.com') ||
+    host.endsWith('.web.app')
+  );
+}
+
+const UNREGISTERED_BROWSER_GOOGLE_ORIGIN_MESSAGE =
+  'لا يدعم المتصفح تسجيل الدخول بحساب Google على هذا الرابط لأنه غير مسجل في نطاقات المصادقة (origin_mismatch). لاختيار حسابات Gmail المتعددة مباشرة على الهاتف يرجى تثبيت تطبيق الأندرويد (APK) وتجربته منه، أو الدخول الآن باسم المستخدم وكلمة المرور.';
+
 export async function signInWithGoogleAccount(): Promise<User> {
   const isNative = isNativeCapacitorRuntime();
   if (isNative) {
     await ensureNativeGoogleInitialized();
     try {
+      // Clear any cached Google credential state so Android/iOS always lists every device Gmail account.
+      await SocialLogin.logout({ provider: 'google' }).catch(() => {});
       const response = await SocialLogin.login({
         provider: 'google',
         options: {
-          style: 'bottom',
+          style: 'standard',
           filterByAuthorizedAccounts: false,
+          forcePrompt: true,
+          forceRefreshToken: true,
         },
       });
       if (response.result.responseType !== 'online') {
@@ -495,6 +513,7 @@ export async function signInWithGoogleAccount(): Promise<User> {
     }
   }
 
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     if (!cred.user.email || !cred.user.emailVerified) {
@@ -517,14 +536,23 @@ export async function signInWithGoogleAccount(): Promise<User> {
       code === 'auth/unauthorized-domain' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
-      return signInWithGoogleViaGisFallback();
+      if (isGisCompatibleBrowserOrigin()) {
+        return signInWithGoogleViaGisFallback();
+      }
+      throw new Error(UNREGISTERED_BROWSER_GOOGLE_ORIGIN_MESSAGE);
     }
     if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
-      return signInWithGoogleViaGisFallback();
+      if (isGisCompatibleBrowserOrigin()) {
+        return signInWithGoogleViaGisFallback();
+      }
+      throw new Error(UNREGISTERED_BROWSER_GOOGLE_ORIGIN_MESSAGE);
     }
     const rawMsg = err instanceof Error ? err.message : '';
     if (rawMsg && /firebaseapp\.com|total-research/i.test(rawMsg)) {
-      return signInWithGoogleViaGisFallback();
+      if (isGisCompatibleBrowserOrigin()) {
+        return signInWithGoogleViaGisFallback();
+      }
+      throw new Error(UNREGISTERED_BROWSER_GOOGLE_ORIGIN_MESSAGE);
     }
     throw err;
   }
