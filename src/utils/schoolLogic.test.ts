@@ -12,10 +12,13 @@ import {
   canViewerSeeDirectMessage,
   checkLoginRoleTabAccess,
   classifyGradeTermCategory,
+  countUnreadDirectMessagesForAdmin,
+  countUnreadDirectMessagesForStudent,
   countUnreadNotices,
   doesFileApplyToStudent,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
+  filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   formatFileSize,
   generateReadableStudentPassword,
@@ -24,6 +27,7 @@ import {
   getGradeTermCategoryLabel,
   getPerformanceLevelKey,
   getPerformanceLevelLabel,
+  getStudentDirectMessageDeleteCapability,
   groupStudentsByGradeAndSection,
   isAllowedAvatarImageFile,
   isAllowedUploadFile,
@@ -51,6 +55,7 @@ import {
   validateGradeInput,
   validateStudentInput,
   type AccountCredentialIndexEntry,
+  type DirectMessageItem,
   type ExamScheduleItem,
   type GradeRecord,
   type NoticeItem,
@@ -972,3 +977,72 @@ test('validateDirectMessageAttachment and validateDirectMessageInput handle opti
     null
   );
 });
+
+test('student message delete capability allows unsend only before admin reads it', () => {
+  assert.deepEqual(
+    getStudentDirectMessageDeleteCapability({ senderRole: 'student', isReadByAdmin: false }),
+    { canUnsendForBoth: true, canDeleteForSelfOnly: true }
+  );
+  assert.deepEqual(
+    getStudentDirectMessageDeleteCapability({ senderRole: 'student', isReadByAdmin: true }),
+    { canUnsendForBoth: false, canDeleteForSelfOnly: true }
+  );
+  assert.deepEqual(
+    getStudentDirectMessageDeleteCapability({ senderRole: 'admin', isReadByAdmin: true }),
+    { canUnsendForBoth: false, canDeleteForSelfOnly: true }
+  );
+  assert.deepEqual(
+    getStudentDirectMessageDeleteCapability({ senderRole: 'admin', isReadByAdmin: false }),
+    { canUnsendForBoth: false, canDeleteForSelfOnly: true }
+  );
+});
+
+test('hidden direct messages and optimistic read sets prevent unread badge blinking', () => {
+  const baseMsg = (overrides: Partial<DirectMessageItem>): DirectMessageItem => ({
+    id: 'm1',
+    schoolId: 'sch1',
+    studentId: 'st1',
+    studentFullName: 'فاطمة',
+    studentGradeLevel: 'الثاني المتوسط',
+    studentSection: 'أ',
+    recipientAdminId: 'adm1',
+    recipientAdminName: 'المشرفة',
+    recipientAdminRole: 'supervisor',
+    senderRole: 'student',
+    senderAdminId: null,
+    senderDisplayName: 'فاطمة',
+    subject: 'الرياضيات',
+    body: 'سؤال حول الواجب',
+    isReadByAdmin: false,
+    isReadByStudent: true,
+    createdAt: '2026-12-13T10:00:00Z',
+    ...overrides,
+  });
+
+  const msgs: DirectMessageItem[] = [
+    baseMsg({ id: 'm1', senderRole: 'student', isReadByAdmin: false, isReadByStudent: true }),
+    baseMsg({ id: 'm2', senderRole: 'student', isReadByAdmin: true, isReadByStudent: true }),
+    baseMsg({ id: 'm3', senderRole: 'admin', isReadByAdmin: true, isReadByStudent: false }),
+    baseMsg({
+      id: 'm4',
+      senderRole: 'admin',
+      isReadByAdmin: true,
+      isReadByStudent: false,
+      hiddenByStudent: true,
+    }),
+  ];
+
+  // Admin sees m1 unread until optimistically read
+  assert.equal(countUnreadDirectMessagesForAdmin(msgs), 1);
+  assert.equal(countUnreadDirectMessagesForAdmin(msgs, new Set(['m1'])), 0);
+
+  // Student visible list excludes m4 (hidden by student) and counts only m3 until optimistically read
+  const visible = filterVisibleStudentDirectMessages(msgs);
+  assert.deepEqual(
+    visible.map((m) => m.id),
+    ['m1', 'm2', 'm3']
+  );
+  assert.equal(countUnreadDirectMessagesForStudent(msgs), 1);
+  assert.equal(countUnreadDirectMessagesForStudent(msgs, new Set(['m3'])), 0);
+});
+

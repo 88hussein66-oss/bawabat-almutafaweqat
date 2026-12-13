@@ -67,6 +67,8 @@ import {
   buildUsernameConflictAlert,
   calculateGradeSummary,
   checkLoginRoleTabAccess,
+  countUnreadDirectMessagesForStudent,
+  filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   generateReadableStudentPassword,
   generateUsernameSuggestions,
@@ -503,7 +505,7 @@ export async function signInWithGoogleAccount(): Promise<User> {
         .trim()
         .slice(0, 140);
       const isConfigOrShaError =
-        /NoCredential|no credentials|developer|sha-?1|28444|reauth failed|not configured|getAuthorizationResult|Failed to authorize|10:|\[16\]/i.test(
+        /NoCredential|no credentials|developer|sha-?1|28444|12500|DEVELOPER_ERROR|reauth failed|not configured|getAuthorizationResult|Failed to authorize|10:|\[16\]/i.test(
           raw
         );
       const isUserCanceled =
@@ -519,7 +521,9 @@ export async function signInWithGoogleAccount(): Promise<User> {
         );
       }
       if (isUserCanceled) {
-        throw new Error('تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها.');
+        throw new Error(
+          'تم إغلاق نافذة تسجيل الدخول عبر Google قبل إتمامها. إذا ظهر هذا بعد اختيار البريد الإلكتروني في تطبيق الهاتف، يرجى التأكد من تثبيت أحدث نسخة APK وإضافة بصمة SHA-1 للحزمة (iq.edu.abu_edwad_baneen) في Firebase، أو الدخول الآن باسم المستخدم وكلمة المرور.'
+        );
       }
       if (/يجب استخدام حساب Google|تعذر تهيئة|يتطلب تسجيل الدخول/.test(raw)) {
         throw err instanceof Error ? err : new Error(raw);
@@ -530,9 +534,17 @@ export async function signInWithGoogleAccount(): Promise<User> {
     }
   }
 
+  // Always create a fresh GoogleAuthProvider on web so multi-account Chrome browsers always open account chooser cleanly.
+  if (auth.currentUser?.isAnonymous) {
+    await signOut(auth).catch(() => {});
+  }
+  const webGoogleProvider = new GoogleAuthProvider();
+  webGoogleProvider.addScope('email');
+  webGoogleProvider.addScope('profile');
+  webGoogleProvider.setCustomParameters({ prompt: 'select_account' });
   googleProvider.setCustomParameters({ prompt: 'select_account' });
   try {
-    const cred = await signInWithPopup(auth, googleProvider);
+    const cred = await signInWithPopup(auth, webGoogleProvider);
     if (!cred.user.email || !cred.user.emailVerified) {
       await signOut(auth).catch(() => {});
       throw new Error('يجب استخدام حساب Google موثّق بالبريد الإلكتروني.');
@@ -1801,6 +1813,7 @@ function mapDirectMessageDoc(id: string, d: DocumentData): DirectMessageItem {
       : {}),
     isReadByAdmin: Boolean(d.isReadByAdmin),
     isReadByStudent: Boolean(d.isReadByStudent),
+    hiddenByStudent: Boolean(d.hiddenByStudent),
     createdAt: tsToIso(d.createdAt),
   };
 }
@@ -2757,7 +2770,10 @@ export function subscribeStudentLivePortal(
       imgsMap.set(im.id, im);
     }
 
-    const unreadDirectMessagesCount = state.messages.filter((m) => !m.isReadByStudent).length;
+    const visibleMessages = filterVisibleStudentDirectMessages(state.messages).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+    const unreadDirectMessagesCount = countUnreadDirectMessagesForStudent(visibleMessages);
 
     onPortal({
       student: state.profile,
@@ -2770,7 +2786,7 @@ export function subscribeStudentLivePortal(
       notices: sortNotices(state.notices),
       files: Array.from(filesMap.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       adminContacts: state.contacts,
-      directMessages: [...state.messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      directMessages: visibleMessages,
       unreadDirectMessagesCount,
     });
   };
@@ -4109,20 +4125,17 @@ export async function replyAdminDirectMessageFirestore(input: {
 }
 
 export async function markStudentMessagesReadFirestore(messages: DirectMessageItem[]): Promise<void> {
-  const unread = messages.filter((m) => !m.isReadByStudent);
+  const unread = messages.filter((m) => !m.isReadByStudent && !m.hiddenByStudent);
   if (unread.length === 0) return;
-  try {
-    const batch = writeBatch(db);
-    for (const m of unread.slice(0, 200)) {
-      batch.update(doc(db, 'directMessages', m.id), {
+  // Per-document update prevents a single legacy/edge record from rolling back the entire batch and blinking badges.
+  await Promise.allSettled(
+    unread.slice(0, 200).map((m) =>
+      updateDoc(doc(db, 'directMessages', m.id), {
         isReadByStudent: true,
         updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, 'directMessages');
-  }
+      })
+    )
+  );
 }
 
 export async function markAdminMessagesReadFirestore(
@@ -4133,17 +4146,41 @@ export async function markAdminMessagesReadFirestore(
     (m) => !m.isReadByAdmin && (!studentId || m.studentId === studentId)
   );
   if (unread.length === 0) return;
-  try {
-    const batch = writeBatch(db);
-    for (const m of unread.slice(0, 200)) {
-      batch.update(doc(db, 'directMessages', m.id), {
+  await Promise.allSettled(
+    unread.slice(0, 200).map((m) =>
+      updateDoc(doc(db, 'directMessages', m.id), {
         isReadByAdmin: true,
         updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
+      })
+    )
+  );
+}
+
+export async function deleteDirectMessageForeverFirestore(
+  messageId: string,
+  options?: { isStudentUnsend?: boolean }
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'directMessages', messageId));
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, 'directMessages');
+    const raw = err instanceof Error ? err.message : String(err ?? '');
+    if (options?.isStudentUnsend && /permission|PERMISSION_DENIED/i.test(raw)) {
+      throw new Error(
+        'قام المشرف أو الإدارة بقراءة هذه الرسالة للتو، لذلك لا يمكن إلغاء إرسالها للطرفين؛ يمكنكِ استخدام «حذف لدي فقط» لإزالتها من سجلّكِ.'
+      );
+    }
+    handleFirestoreError(err, OperationType.DELETE, `directMessages/${messageId}`);
+  }
+}
+
+export async function hideDirectMessageForStudentFirestore(messageId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'directMessages', messageId), {
+      hiddenByStudent: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `directMessages/${messageId}`);
   }
 }
 

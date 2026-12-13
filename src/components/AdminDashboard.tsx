@@ -46,6 +46,7 @@ import {
   GRADE_TERM_PRESETS,
   buildUsernameConflictAlert,
   classifyGradeTermCategory,
+  countUnreadDirectMessagesForAdmin,
   findUsernameConflicts,
   formatFileSize,
   generateReadableStudentPassword,
@@ -90,6 +91,7 @@ import {
   createSingleStudentFirestore,
   deleteAdminAccountFirestore,
   deleteAdminInviteFirestore,
+  deleteDirectMessageForeverFirestore,
   deleteGradeFirestore,
   deleteScheduleImageFirestore,
   deleteSchoolFileFirestore,
@@ -353,6 +355,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [sendingReply, setSendingReply] = useState(false);
   const [msgStatus, setMsgStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const markingReadIdsRef = useRef<Set<string>>(new Set());
+  const [optimisticReadMsgIds, setOptimisticReadMsgIds] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
   const [streamConnected, setStreamConnected] = useState(false);
   const [liveAlert, setLiveAlert] = useState<string | null>(null);
 
@@ -608,8 +613,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [gradebook, gbCategoryFilter, gbGradeFilter, gbSearch]);
 
   const unreadAdminMessagesCount = useMemo(
-    () => adminMessages.filter((m) => m.senderRole === 'student' && !m.isReadByAdmin).length,
-    [adminMessages]
+    () => countUnreadDirectMessagesForAdmin(adminMessages, optimisticReadMsgIds),
+    [adminMessages, optimisticReadMsgIds]
   );
 
   const groupedAdminThreads = useMemo(() => {
@@ -628,7 +633,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     >();
     for (const m of adminMessages) {
       const existing = map.get(m.studentId);
-      const isUnread = m.senderRole === 'student' && !m.isReadByAdmin;
+      const isUnread =
+        m.senderRole === 'student' && !m.isReadByAdmin && !optimisticReadMsgIds.has(m.id);
       if (existing) {
         existing.messages.push(m);
         if (isUnread) existing.unreadCount += 1;
@@ -652,7 +658,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return Array.from(map.values()).sort((a, b) =>
       b.lastCreatedAt.localeCompare(a.lastCreatedAt)
     );
-  }, [adminMessages]);
+  }, [adminMessages, optimisticReadMsgIds]);
 
   useEffect(() => {
     if (groupedAdminThreads.length > 0 && !groupedAdminThreads.some((t) => t.studentId === activeMsgStudentId)) {
@@ -667,21 +673,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [groupedAdminThreads, activeMsgStudentId]
   );
 
-  const openAdminThread = async (studentId: string, defaultSubject: string, hasUnread: boolean) => {
+  const openAdminThread = (studentId: string, defaultSubject: string) => {
     setActiveMsgStudentId(studentId);
     setReplySubject(defaultSubject);
     setMsgStatus(null);
-    if (hasUnread) {
-      try {
-        await markAdminMessagesReadFirestore(adminMessages, studentId);
-      } catch {
-        // ignore transient errors
-      }
-    }
+    setConfirmDeleteMsgId(null);
   };
 
   useEffect(() => {
-    if (section !== 'messages' || !activeAdminThread || activeAdminThread.unreadCount === 0) {
+    if (section !== 'messages' || !activeAdminThread) {
       return;
     }
     const pendingMessages = activeAdminThread.messages.filter(
@@ -691,13 +691,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     for (const m of pendingMessages) {
       markingReadIdsRef.current.add(m.id);
     }
-    void markAdminMessagesReadFirestore(pendingMessages, activeAdminThread.studentId).catch(
-      () => {
-        for (const m of pendingMessages) {
-          markingReadIdsRef.current.delete(m.id);
-        }
-      }
-    );
+    setOptimisticReadMsgIds((prev) => {
+      const next = new Set(prev);
+      for (const m of pendingMessages) next.add(m.id);
+      return next;
+    });
+    void markAdminMessagesReadFirestore(pendingMessages, activeAdminThread.studentId);
   }, [section, activeAdminThread]);
 
   const checkStudentUsername = useCallback(
@@ -1592,6 +1591,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleDeleteAdminMessageForever = async (messageId: string) => {
+    setMsgStatus(null);
+    setDeletingMsgId(messageId);
+    try {
+      await deleteDirectMessageForeverFirestore(messageId);
+      setConfirmDeleteMsgId(null);
+      setMsgStatus({
+        type: 'ok',
+        text: 'تم حذف الرسالة نهائياً لدى الإدارة والطالبة.',
+      });
+    } catch (err) {
+      setMsgStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'تعذر حذف الرسالة.',
+      });
+    } finally {
+      setDeletingMsgId(null);
+    }
+  };
+
   const roleArabicLabel =
     isPrimary || roleLevel === 'primary'
       ? 'الأدمن الرئيسي'
@@ -1733,7 +1752,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 title="متصل بالتحديثات المباشرة"
                 className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
                 <span>مباشر</span>
               </span>
             )}
@@ -2570,7 +2589,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         key={t.studentId}
                         type="button"
-                        onClick={() => void openAdminThread(t.studentId, t.lastSubject, t.unreadCount > 0)}
+                        onClick={() => openAdminThread(t.studentId, t.lastSubject)}
                         className={`w-full text-right p-4 transition cursor-pointer ${
                           selected
                             ? 'bg-sky-50/80 dark:bg-sky-950/40'
@@ -2622,6 +2641,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
                         {activeAdminThread.messages.map((m) => {
                           const fromStudent = m.senderRole === 'student';
+                          const isConfirmingDelete = confirmDeleteMsgId === m.id;
+                          const isDeletingThis = deletingMsgId === m.id;
                           return (
                             <div
                               key={m.id}
@@ -2671,6 +2692,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </div>
                                 </div>
                               )}
+                              <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {fromStudent ? 'رسالة مستلمة من الطالبة' : 'رسالة مرسلة من الإدارة'}
+                                </span>
+                                {isConfirmingDelete ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[11px] font-bold text-red-700 dark:text-red-400">
+                                      حذف نهائي للطرفين؟
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isDeletingThis}
+                                      onClick={() => void handleDeleteAdminMessageForever(m.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {isDeletingThis ? 'جاري الحذف...' : 'تأكيد الحذف'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isDeletingThis}
+                                      onClick={() => setConfirmDeleteMsgId(null)}
+                                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      إلغاء
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteMsgId(m.id)}
+                                    aria-label={`حذف الرسالة نهائياً (${fromStudent ? activeAdminThread.studentFullName : m.senderDisplayName})`}
+                                    className="px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-white/85 dark:bg-slate-900/70 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>حذف نهائي</span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
                         })}

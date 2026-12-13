@@ -10,12 +10,25 @@ if (!fs.existsSync(targetPath)) {
   process.exit(0);
 }
 
-const source = fs.readFileSync(targetPath, 'utf8');
-const marker = '// PATCHED_DIRECT_ID_TOKEN';
+let source = fs.readFileSync(targetPath, 'utf8');
+let changed = false;
 
-if (source.includes(marker)) {
-  process.exit(0);
+const activityContextNeedle =
+  '        credentialManager.getCredentialAsync(\n' +
+  '            context,\n' +
+  '            filteredRequest,';
+const activityContextReplacement =
+  '        // PATCHED_ACTIVITY_CREDENTIAL_CONTEXT\n' +
+  '        credentialManager.getCredentialAsync(\n' +
+  '            activity,\n' +
+  '            filteredRequest,';
+
+if (!source.includes('// PATCHED_ACTIVITY_CREDENTIAL_CONTEXT') && source.includes(activityContextNeedle)) {
+  source = source.replace(activityContextNeedle, activityContextReplacement);
+  changed = true;
 }
+
+const marker = '// PATCHED_DIRECT_ID_TOKEN';
 
 const needle =
   '                    GoogleIdTokenCredential googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.getData());\n' +
@@ -42,10 +55,16 @@ const replacement =
   '                    }\n' +
   '                    ListenableFuture<AuthorizationResult> future = getAuthorizationResult(forceRefreshToken);';
 
-if (!source.includes(needle)) {
-  console.warn('[patch-social-login] Expected snippet not found in GoogleProvider.java; skipping.');
-  process.exit(0);
+if (!source.includes(marker)) {
+  if (!source.includes(needle)) {
+    console.warn('[patch-social-login] Expected snippet not found in GoogleProvider.java; skipping idToken fast-path.');
+  } else {
+    source = source.replace(needle, replacement);
+    changed = true;
+  }
 }
 
-fs.writeFileSync(targetPath, source.replace(needle, replacement), 'utf8');
-console.log('[patch-social-login] Applied direct idToken fast-path to Android GoogleProvider.java');
+if (changed) {
+  fs.writeFileSync(targetPath, source, 'utf8');
+  console.log('[patch-social-login] Applied Android GoogleProvider.java patches');
+}

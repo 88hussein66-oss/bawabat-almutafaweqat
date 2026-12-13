@@ -451,13 +451,13 @@ service cloud.firestore {
 
     function isValidDirectMessage(data) {
       return data.keys().hasAll(['id', 'schoolId', 'studentId', 'studentFullName', 'studentGradeLevel', 'studentSection', 'recipientAdminId', 'recipientAdminName', 'recipientAdminRole', 'senderRole', 'senderAdminId', 'senderDisplayName', 'subject', 'body', 'isReadByAdmin', 'isReadByStudent', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'schoolId', 'studentId', 'studentFullName', 'studentGradeLevel', 'studentSection', 'recipientAdminId', 'recipientAdminName', 'recipientAdminRole', 'senderRole', 'senderAdminId', 'senderDisplayName', 'subject', 'body', 'attachmentName', 'attachmentMimeType', 'attachmentSize', 'attachmentDataBase64', 'isReadByAdmin', 'isReadByStudent', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'schoolId', 'studentId', 'studentFullName', 'studentGradeLevel', 'studentSection', 'recipientAdminId', 'recipientAdminName', 'recipientAdminRole', 'senderRole', 'senderAdminId', 'senderDisplayName', 'subject', 'body', 'attachmentName', 'attachmentMimeType', 'attachmentSize', 'attachmentDataBase64', 'isReadByAdmin', 'isReadByStudent', 'hiddenByStudent', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
         && isReqStr(data, 'studentFullName', 1, 80)
-        && isReqStr(data, 'studentGradeLevel', 1, 60)
-        && isReqStr(data, 'studentSection', 1, 30)
+        && isReqStr(data, 'studentGradeLevel', 0, 60)
+        && isReqStr(data, 'studentSection', 0, 30)
         && isValidId(data.recipientAdminId)
         && isReqStr(data, 'recipientAdminName', 1, 80)
         && data.recipientAdminRole in ['primary', 'director', 'supervisor']
@@ -465,13 +465,14 @@ service cloud.firestore {
         && isReqStr(data, 'senderAdminId', 0, 128)
         && isReqStr(data, 'senderDisplayName', 1, 80)
         && isReqStr(data, 'subject', 0, 80)
-        && isReqStr(data, 'body', 2, 2000)
+        && isReqStr(data, 'body', 1, 2000)
         && (!('attachmentName' in data) || isReqStr(data, 'attachmentName', 1, 200))
         && (!('attachmentMimeType' in data) || isReqStr(data, 'attachmentMimeType', 3, 120))
         && (!('attachmentSize' in data) || (data.attachmentSize is number && data.attachmentSize >= 0 && data.attachmentSize <= 524288))
         && (!('attachmentDataBase64' in data) || isReqStr(data, 'attachmentDataBase64', 0, 750000))
         && data.isReadByAdmin is bool
         && data.isReadByStudent is bool
+        && (!('hiddenByStudent' in data) || data.hiddenByStudent is bool)
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -593,6 +594,20 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'linkedStudentId', 'linkedAdminId', 'schoolId', 'claimId', 'updatedAt']))
+          || (
+            isVerifiedUser()
+            && userId == request.auth.uid
+            && incoming().role == 'admin'
+            && ('linkedAdminId' in incoming())
+            && isValidId(incoming().linkedAdminId)
+            && isValidId(incoming().claimId)
+            && exists(/databases/$(database)/documents/admins/$(incoming().linkedAdminId))
+            && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.active == true
+            && exists(/databases/$(database)/documents/adminInvites/$(incoming().claimId))
+            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.targetAdminId == incoming().linkedAdminId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'linkedStudentId', 'linkedAdminId', 'schoolId', 'claimId', 'updatedAt'])
+          )
           || (
             userId == request.auth.uid
             && incoming().role == existing().role
@@ -1209,6 +1224,7 @@ service cloud.firestore {
         && incoming().schoolId == existing().schoolId
         && incoming().studentId == existing().studentId
         && incoming().recipientAdminId == existing().recipientAdminId
+        && incoming().senderRole == existing().senderRole
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -1225,8 +1241,27 @@ service cloud.firestore {
             && incoming().isReadByStudent == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByStudent', 'updatedAt'])
           )
+          || (
+            isLinkedStudentUser()
+            && existing().studentId == myStudentId()
+            && incoming().isReadByAdmin == existing().isReadByAdmin
+            && incoming().isReadByStudent == existing().isReadByStudent
+            && incoming().hiddenByStudent == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
+          )
         );
-      allow delete: if isAdmin() && isValidId(messageId) && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId() || isDirectorOrPrimary());
+      allow delete: if isActiveAuthSession() && isValidId(messageId) && (
+        (
+          isAdmin()
+          && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId() || isDirectorOrPrimary())
+        )
+        || (
+          isLinkedStudentUser()
+          && existing().studentId == myStudentId()
+          && existing().senderRole == 'student'
+          && existing().isReadByAdmin == false
+        )
+      );
     }
   }
 }

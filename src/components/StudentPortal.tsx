@@ -23,7 +23,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  deleteDirectMessageForeverFirestore,
   downloadDirectMessageAttachment,
+  hideDirectMessageForStudentFirestore,
   markNoticeReadFirestore,
   markStudentMessagesReadFirestore,
   removeStudentAvatarFirestore,
@@ -40,11 +42,13 @@ import {
   DAYS_ORDER,
   calculateGradeSummary,
   classifyGradeTermCategory,
+  countUnreadDirectMessagesForStudent,
   countUnreadNotices,
   formatFileSize,
   getDaysUntilExam,
   getGradeTermCategoryLabel,
   getPerformanceLevelKey,
+  getStudentDirectMessageDeleteCapability,
   isAllowedAvatarImageFile,
   isImageMimeType,
   sortExams,
@@ -121,6 +125,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [msgBody, setMsgBody] = useState('');
   const [msgSending, setMsgSending] = useState(false);
   const [msgStatus, setMsgStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const markingReadMsgIdsRef = useRef<Set<string>>(new Set());
+  const [optimisticReadMsgIds, setOptimisticReadMsgIds] = useState<Set<string>>(() => new Set());
+  const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteMsgAction, setConfirmDeleteMsgAction] = useState<{
+    id: string;
+    mode: 'unsend' | 'self';
+  } | null>(null);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
   // Profile avatar upload state
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -132,6 +144,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [syncNonce, setSyncNonce] = useState(0);
 
   const loadPortal = useCallback(() => {
+    markingReadMsgIdsRef.current.clear();
     setSyncNonce((n) => n + 1);
   }, []);
 
@@ -167,14 +180,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, [portal?.adminContacts, msgRecipientId]);
 
   useEffect(() => {
-    if (
-      activeTab === 'messages' &&
-      portal?.directMessages &&
-      (portal?.unreadDirectMessagesCount ?? 0) > 0
-    ) {
-      void markStudentMessagesReadFirestore(portal.directMessages).catch(() => undefined);
+    if (activeTab !== 'messages' || !portal?.directMessages) return;
+    const pending = portal.directMessages.filter(
+      (m) => !m.hiddenByStudent && !m.isReadByStudent && !markingReadMsgIdsRef.current.has(m.id)
+    );
+    if (pending.length === 0) return;
+    for (const m of pending) {
+      markingReadMsgIdsRef.current.add(m.id);
     }
-  }, [activeTab, portal?.unreadDirectMessagesCount, portal?.directMessages]);
+    setOptimisticReadMsgIds((prev) => {
+      const next = new Set(prev);
+      for (const m of pending) next.add(m.id);
+      return next;
+    });
+    void markStudentMessagesReadFirestore(pending);
+  }, [activeTab, portal?.directMessages]);
 
   const filteredGrades = useMemo(() => {
     const all = portal?.grades ?? [];
@@ -224,16 +244,27 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   );
 
   const sortedNotices = useMemo(
-    () => sortNotices(portal?.notices ?? []),
-    [portal?.notices]
+    () =>
+      sortNotices(
+        (portal?.notices ?? []).map((n) =>
+          optimisticReadNoticeIds.has(n.id) ? { ...n, isRead: true } : n
+        )
+      ),
+    [portal?.notices, optimisticReadNoticeIds]
   );
 
   const unreadCount = useMemo(
-    () => countUnreadNotices(portal?.notices ?? []),
-    [portal?.notices]
+    () => countUnreadNotices(sortedNotices),
+    [sortedNotices]
   );
 
   const markRead = async (noticeId: string) => {
+    setOptimisticReadNoticeIds((prev) => {
+      if (prev.has(noticeId)) return prev;
+      const next = new Set(prev);
+      next.add(noticeId);
+      return next;
+    });
     try {
       await markNoticeReadFirestore(noticeId);
     } catch {
@@ -274,8 +305,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   };
 
   const adminContacts = useMemo(() => portal?.adminContacts ?? [], [portal?.adminContacts]);
-  const directMessages = useMemo(() => portal?.directMessages ?? [], [portal?.directMessages]);
-  const unreadMessagesCount = portal?.unreadDirectMessagesCount ?? 0;
+  const directMessages = useMemo(
+    () => (portal?.directMessages ?? []).filter((m) => !m.hiddenByStudent),
+    [portal?.directMessages]
+  );
+  const unreadMessagesCount = useMemo(
+    () => countUnreadDirectMessagesForStudent(directMessages, optimisticReadMsgIds),
+    [directMessages, optimisticReadMsgIds]
+  );
 
   const groupedDirectThreads = useMemo(() => {
     const map = new Map<
@@ -359,6 +396,38 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       });
     } finally {
       setMsgSending(false);
+    }
+  };
+
+  const handleConfirmStudentMessageDelete = async (
+    messageId: string,
+    mode: 'unsend' | 'self'
+  ) => {
+    setMsgStatus(null);
+    setDeletingMsgId(messageId);
+    try {
+      if (mode === 'unsend') {
+        await deleteDirectMessageForeverFirestore(messageId, { isStudentUnsend: true });
+        setMsgStatus({
+          type: 'ok',
+          text: 'تم إلغاء إرسال الرسالة وحذفها نهائياً لدى الطرفين قبل قراءتها.',
+        });
+      } else {
+        await hideDirectMessageForStudentFirestore(messageId);
+        setMsgStatus({
+          type: 'ok',
+          text: 'تم حذف الرسالة من سجلّكِ فقط مع بقائها في أرشيف الإدارة.',
+        });
+      }
+      setConfirmDeleteMsgAction(null);
+    } catch (err) {
+      setConfirmDeleteMsgAction(null);
+      setMsgStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'تعذر تنفيذ حذف الرسالة.',
+      });
+    } finally {
+      setDeletingMsgId(null);
     }
   };
 
@@ -470,7 +539,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 title="متصل بالتحديثات الفورية"
                 className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
                 <span>تحديث فوري</span>
               </span>
             )}
@@ -1534,6 +1603,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         <div className="space-y-2">
                           {thread.messages.map((m) => {
                             const isFromStudent = m.senderRole === 'student';
+                            const delCap = getStudentDirectMessageDeleteCapability(m);
+                            const isConfirming =
+                              confirmDeleteMsgAction?.id === m.id ? confirmDeleteMsgAction.mode : null;
+                            const isDeletingThis = deletingMsgId === m.id;
                             return (
                               <div
                                 key={m.id}
@@ -1583,6 +1656,82 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                     </div>
                                   </div>
                                 )}
+                                <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      isFromStudent
+                                        ? m.isReadByAdmin
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : 'text-amber-700 dark:text-amber-400'
+                                        : 'text-slate-500 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    {isFromStudent
+                                      ? m.isReadByAdmin
+                                        ? 'تمت القراءة من المشرف (الحذف لديكِ فقط)'
+                                        : 'لم تُقرأ بعد (يمكن إلغاء الإرسال)'
+                                      : 'واردة من الإدارة (الحذف لديكِ فقط)'}
+                                  </span>
+
+                                  {isConfirming ? (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[11px] font-bold text-red-700 dark:text-red-400">
+                                        {isConfirming === 'unsend'
+                                          ? 'حذف نهائي لدى الطرفين؟'
+                                          : 'حذف من سجلّكِ فقط؟'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={isDeletingThis}
+                                        onClick={() =>
+                                          void handleConfirmStudentMessageDelete(m.id, isConfirming)
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                      >
+                                        {isDeletingThis
+                                          ? 'جاري التنفيذ...'
+                                          : isConfirming === 'unsend'
+                                          ? 'تأكيد إلغاء الإرسال'
+                                          : 'تأكيد الحذف لدي'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isDeletingThis}
+                                        onClick={() => setConfirmDeleteMsgAction(null)}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        إلغاء
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {delCap.canUnsendForBoth && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setConfirmDeleteMsgAction({ id: m.id, mode: 'unsend' })
+                                          }
+                                          aria-label={`إلغاء إرسال الرسالة للطرفين (${m.subject || m.id})`}
+                                          className="px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-white/90 dark:bg-slate-900/75 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <span>إلغاء الإرسال للطرفين</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmDeleteMsgAction({ id: m.id, mode: 'self' })
+                                        }
+                                        aria-label={`حذف الرسالة لدي فقط (${m.subject || m.id})`}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-900/75 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>حذف لدي فقط</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             );
                           })}

@@ -339,6 +339,7 @@
         "attachmentDataBase64": { "type": "string", "maxLength": 750000 },
         "isReadByAdmin": { "type": "boolean" },
         "isReadByStudent": { "type": "boolean" },
+        "hiddenByStudent": { "type": "boolean" },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

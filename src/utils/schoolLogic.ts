@@ -251,6 +251,7 @@ export interface DirectMessageItem {
   attachmentDataBase64?: string;
   isReadByAdmin: boolean;
   isReadByStudent: boolean;
+  hiddenByStudent?: boolean;
   createdAt: string;
 }
 
@@ -1825,6 +1826,53 @@ export function buildUsernameConflictAlert(
 
   return null;
 }
+
+export interface StudentDirectMessageDeleteCapability {
+  canUnsendForBoth: boolean;
+  canDeleteForSelfOnly: boolean;
+}
+
+export function getStudentDirectMessageDeleteCapability(
+  message: Pick<DirectMessageItem, 'senderRole' | 'isReadByAdmin'>
+): StudentDirectMessageDeleteCapability {
+  return {
+    canUnsendForBoth: message.senderRole === 'student' && !message.isReadByAdmin,
+    canDeleteForSelfOnly: true,
+  };
+}
+
+export function filterVisibleStudentDirectMessages(
+  messages: readonly DirectMessageItem[]
+): DirectMessageItem[] {
+  return messages.filter((m) => !m.hiddenByStudent);
+}
+
+export function countUnreadDirectMessagesForAdmin(
+  messages: readonly DirectMessageItem[],
+  optimisticReadIds?: ReadonlySet<string>
+): number {
+  let count = 0;
+  for (const m of messages) {
+    if (m.senderRole === 'student' && !m.isReadByAdmin && !optimisticReadIds?.has(m.id)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function countUnreadDirectMessagesForStudent(
+  messages: readonly DirectMessageItem[],
+  optimisticReadIds?: ReadonlySet<string>
+): number {
+  let count = 0;
+  for (const m of messages) {
+    if (!m.hiddenByStudent && !m.isReadByStudent && !optimisticReadIds?.has(m.id)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 
 
 
