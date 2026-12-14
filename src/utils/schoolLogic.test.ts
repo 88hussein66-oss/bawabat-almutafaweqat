@@ -83,6 +83,8 @@ import {
 } from './i18n';
 import { verifyPackageIntegrityFromValues } from '../../server/integrity';
 import { hashUsername } from '../../server/auth';
+import { containsNegativeHoroscopeTone } from '../../server/geminiHoroscope';
+import { getSeasonalThemeForDate } from './seasonalTheme';
 
 test('calculateGradeSummary computes average, passed count, highest and lowest', () => {
   const grades: GradeRecord[] = [
@@ -1234,3 +1236,103 @@ test('trilingual i18n (ar/en/ku) resolves directions, HTML lang codes, zodiac tr
   assert.equal(receivedFromAdminCap.canUnsendForBoth, false);
   assert.equal(receivedFromAdminCap.canDeleteForSelfOnly, true);
 });
+
+test('containsNegativeHoroscopeTone rejects any negative/warning phrasing and accepts 100% positive study bulletins', () => {
+  assert.equal(
+    containsNegativeHoroscopeTone({
+      title: 'يوم حافل بالإشراق والتفوق',
+      paragraph: 'تتمتعين اليوم بصفاء ذهني عالٍ وحماس جميل في دروسكِ، مع تعاون دافئ مع زميلاتكِ.',
+      studyAdvice: 'خصّصي عشرين دقيقة لمراجعة القوانين الأساسية بهدوء وثقة.',
+      positiveFocus: 'الإشراق والتفوق العلمي',
+    }),
+    false
+  );
+
+  assert.equal(
+    containsNegativeHoroscopeTone({
+      title: 'حافظي على هدوئك',
+      paragraph: 'تجنبي القلق والتوتر أمام الامتحانات فقد تواجهين بعض العراقيل البسيطة.',
+      studyAdvice: 'ابتعدي عن الكسل والتشتت.',
+      positiveFocus: 'الصبر',
+    }),
+    true
+  );
+
+  assert.equal(
+    containsNegativeHoroscopeTone({
+      title: 'Bright Study Focus',
+      paragraph: 'Avoid distractions and don’t worry about difficult setbacks today.',
+      studyAdvice: 'Keep pushing through fatigue.',
+      positiveFocus: 'Resilience',
+    }),
+    true
+  );
+
+  assert.equal(
+    containsNegativeHoroscopeTone({
+      title: 'ڕۆژێکی پڕ لە هیوا',
+      paragraph: 'ئەمڕۆ بێزار و ماندوو مەبە و لە کێشە دووربە.',
+      studyAdvice: 'بە ئارامی بخوێنە.',
+      positiveFocus: 'گەشبینی',
+    }),
+    true
+  );
+
+  // Every static horoscope overview + localized zodiac trait across all 12 signs & languages must pass cleanly
+  for (const signKey of ZODIAC_SIGN_KEYS) {
+    const sign = getZodiacSignByKey(signKey)!;
+    for (let dayOffset = 0; dayOffset < 15; dayOffset += 1) {
+      const h = getDailyZodiacHoroscope(sign, new Date(2026, 11, 1 + dayOffset));
+      assert.equal(
+        containsNegativeHoroscopeTone({
+          title: h.signArabicName,
+          paragraph: h.overview,
+          studyAdvice: h.studyTip,
+          positiveFocus: h.luckyVibe,
+        }),
+        false,
+        `Negative tone detected in static horoscope for ${signKey} day ${dayOffset}`
+      );
+    }
+    for (const lang of ['ar', 'en', 'ku'] as const) {
+      const loc = getLocalizedZodiacDetails(signKey, lang);
+      assert.equal(
+        containsNegativeHoroscopeTone({
+          title: loc.name,
+          paragraph: loc.traits,
+          studyAdvice: loc.element,
+          positiveFocus: loc.dateRange,
+        }),
+        false,
+        `Negative tone detected in localized traits for ${signKey}/${lang}`
+      );
+    }
+  }
+});
+
+test('getSeasonalThemeForDate maps all 12 months and 4 seasons across ar/en/ku with Light and Dark color tokens', () => {
+  const expectedSeasons = [
+    'winter', 'winter', 'spring', 'spring', 'spring', 'summer',
+    'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter',
+  ] as const;
+
+  const uniqueHeroCards = new Set<string>();
+  for (let m = 1; m <= 12; m += 1) {
+    const d = new Date(2026, m - 1, 15);
+    const themeAr = getSeasonalThemeForDate(d, 'ar');
+    const themeEn = getSeasonalThemeForDate(d, 'en');
+    const themeKu = getSeasonalThemeForDate(d, 'ku');
+
+    assert.equal(themeAr.month, m);
+    assert.equal(themeAr.season, expectedSeasons[m - 1]);
+    assert.ok(themeAr.seasonLabel.length > 3 && themeAr.monthLabel.length > 3);
+    assert.ok(themeEn.seasonLabel.length > 3 && themeEn.monthLabel.length > 3);
+    assert.ok(themeKu.seasonLabel.length > 3 && themeKu.monthLabel.length > 3);
+    assert.ok(themeAr.heroCard.includes('dark:'), `Month ${m} heroCard must include dark: variant`);
+    assert.ok(themeAr.cardSurface.includes('dark:'), `Month ${m} cardSurface must include dark: variant`);
+    assert.ok(themeAr.primaryBtn.includes('text-white'), `Month ${m} primaryBtn must ensure high contrast`);
+    uniqueHeroCards.add(themeAr.monthLabel);
+  }
+  assert.equal(uniqueHeroCards.size, 12);
+});
+

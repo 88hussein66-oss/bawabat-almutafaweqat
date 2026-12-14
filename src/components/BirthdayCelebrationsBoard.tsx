@@ -24,6 +24,7 @@ import {
   ArrivingRosePetalsOverlay,
   RoseBouquetBadge,
 } from './FloralBirthdayDecoration';
+import { ZodiacArtIcon } from './ZodiacArtIcon';
 
 interface BirthdayCelebrationsBoardProps {
   viewerRole: 'student' | 'admin';
@@ -80,12 +81,16 @@ const CelebrationCard: React.FC<{
     [greetings, currentYear]
   );
 
+  const resolvedZodiacSign = useMemo(
+    () => (celebration.zodiacSign ? getZodiacSignByKey(celebration.zodiacSign) : null),
+    [celebration.zodiacSign]
+  );
+
   const localizedZodiacName = useMemo(() => {
     if (!celebration.zodiacSign) return '';
-    const byKey = getZodiacSignByKey(celebration.zodiacSign);
-    if (byKey) return getLocalizedZodiacDetails(byKey.key, language).name;
+    if (resolvedZodiacSign) return getLocalizedZodiacDetails(resolvedZodiacSign.key, language).name;
     return celebration.zodiacSign;
-  }, [celebration.zodiacSign, language]);
+  }, [celebration.zodiacSign, resolvedZodiacSign, language]);
 
   const handleSubmitWish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,21 +148,26 @@ const CelebrationCard: React.FC<{
       <div className="relative px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-rose-50/90 via-pink-50/70 to-amber-50/80 dark:from-rose-950/35 dark:via-rose-950/20 dark:to-amber-950/25 border-b border-rose-100 dark:border-rose-900/40">
         <ArrivingRosePetalsOverlay />
 
-        <div className="relative z-10 flex items-center gap-3 min-w-0">
+        <div className="relative z-10 flex items-center gap-3.5 min-w-0">
           <RoseBouquetBadge size="sm" />
+          {resolvedZodiacSign && <ZodiacArtIcon signKey={resolvedZodiacSign.key} size="sm" />}
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                {celebration.fullName}
-                {isOwnCelebration ? t.boardOwnBirthdaySuffix : ''}
-              </p>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-100/90 dark:bg-rose-900/50 text-rose-800 dark:text-rose-200 text-[10px] font-bold">
-                {t.boardRoseBadge}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-0.5">
-              {celebration.gradeLevel} · {celebration.section}
-              {localizedZodiacName ? ` · ${localizedZodiacName}` : ''}
+            <p className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
+              {celebration.fullName}
+              {isOwnCelebration ? t.boardOwnBirthdaySuffix : ''}
+            </p>
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 truncate mt-0.5">
+              <span>{t.boardRoseBadge}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{celebration.gradeLevel}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{celebration.section}</span>
+              {localizedZodiacName && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span>{localizedZodiacName}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -244,16 +254,16 @@ const CelebrationCard: React.FC<{
                       className="p-2.5 rounded-xl border border-rose-100 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/15 flex items-start justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                        <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
                           {g.senderName}
                           {g.senderGradeInfo && (
-                            <span className="font-normal text-slate-500 dark:text-slate-400">
+                            <span className="font-normal text-slate-600 dark:text-slate-400">
                               {' '}
                               · {g.senderGradeInfo}
                             </span>
                           )}
                         </p>
-                        <p className="mt-1 text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                        <p className="mt-1 text-sm sm:text-base text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
                           {g.message}
                         </p>
                       </div>
@@ -324,11 +334,11 @@ export const BirthdayCelebrationsBoard: React.FC<BirthdayCelebrationsBoardProps>
           <div>
             <h2
               id="birthdays-today-heading"
-              className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100"
+              className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 [text-wrap:balance]"
             >
               {t.boardTitle}
             </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-0.5">
               {t.boardSubtitle}
             </p>
           </div>

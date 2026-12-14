@@ -259,29 +259,28 @@ service cloud.firestore {
     }
 
     function isValidStudent(data) {
-      return data.keys().hasAll(['id', 'schoolId', 'schoolName', 'adminId', 'fullName', 'gradeLevel', 'section', 'parentPhone', 'notes', 'username', 'accessCode', 'linkedEmail', 'linkedUid', 'claimId', 'hasAvatar', 'messagingBlocked', 'messagingBlockedReason', 'createdByUid', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'schoolId', 'schoolName', 'fullName', 'gradeLevel', 'section', 'username', 'accessCode', 'claimId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'schoolId', 'schoolName', 'adminId', 'fullName', 'gradeLevel', 'section', 'parentPhone', 'notes', 'username', 'accessCode', 'linkedEmail', 'linkedUid', 'claimId', 'hasAvatar', 'birthDate', 'birthdayPublic', 'messagingBlocked', 'messagingBlockedReason', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isReqStr(data, 'schoolName', 2, 120)
-        && isReqStr(data, 'adminId', 0, 128)
+        && (!('adminId' in data) || data.adminId == null || isReqStr(data, 'adminId', 0, 128))
         && isReqStr(data, 'fullName', 2, 80)
         && isReqStr(data, 'gradeLevel', 1, 60)
         && isReqStr(data, 'section', 1, 30)
-        && isReqStr(data, 'parentPhone', 0, 32)
-        && isReqStr(data, 'notes', 0, 1000)
-        && isReqStr(data, 'username', 3, 32)
-        && data.username.matches('^[a-zA-Z0-9._-]+$')
-        && isReqStr(data, 'accessCode', 4, 64)
-        && isReqStr(data, 'linkedEmail', 0, 160)
-        && isReqStr(data, 'linkedUid', 0, 128)
+        && (!('parentPhone' in data) || isReqStr(data, 'parentPhone', 0, 32))
+        && (!('notes' in data) || isReqStr(data, 'notes', 0, 1000))
+        && isReqStr(data, 'username', 2, 64)
+        && isReqStr(data, 'accessCode', 1, 64)
+        && (!('linkedEmail' in data) || isReqStr(data, 'linkedEmail', 0, 160))
+        && (!('linkedUid' in data) || isReqStr(data, 'linkedUid', 0, 128))
         && isReqStr(data, 'claimId', 0, 128)
-        && data.hasAvatar is bool
+        && (!('hasAvatar' in data) || data.hasAvatar is bool)
         && (!('birthDate' in data) || (isReqStr(data, 'birthDate', 0, 10) && (data.birthDate == '' || data.birthDate.matches('^\\d{4}-\\d{2}-\\d{2}$'))))
         && (!('birthdayPublic' in data) || data.birthdayPublic is bool)
-        && data.messagingBlocked is bool
-        && isReqStr(data, 'messagingBlockedReason', 0, 300)
-        && isValidId(data.createdByUid)
+        && (!('messagingBlocked' in data) || data.messagingBlocked is bool)
+        && (!('messagingBlockedReason' in data) || isReqStr(data, 'messagingBlockedReason', 0, 300))
+        && (!('createdByUid' in data) || isValidId(data.createdByUid))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -831,6 +830,11 @@ service cloud.firestore {
       allow create: if isActiveAuthSession()
         && isValidId(studentId)
         && isValidStudent(incoming())
+        && incoming().keys().hasAll(['id', 'schoolId', 'schoolName', 'adminId', 'fullName', 'gradeLevel', 'section', 'parentPhone', 'notes', 'username', 'accessCode', 'linkedEmail', 'linkedUid', 'claimId', 'hasAvatar', 'messagingBlocked', 'messagingBlockedReason', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().username.size() >= 3
+        && incoming().username.size() <= 32
+        && incoming().username.matches('^[a-zA-Z0-9._-]+$')
+        && incoming().accessCode.size() >= 4
         && incoming().id == studentId
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
@@ -841,12 +845,16 @@ service cloud.firestore {
         && isValidStudent(incoming())
         && incoming().id == existing().id
         && incoming().schoolId == existing().schoolId
-        && incoming().createdByUid == existing().createdByUid
+        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (
             isAdmin()
+            && incoming().username.size() >= 3
+            && incoming().username.size() <= 32
+            && incoming().username.matches('^[a-zA-Z0-9._-]+$')
+            && incoming().accessCode.size() >= 4
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'gradeLevel', 'section', 'parentPhone', 'notes',
               'username', 'accessCode', 'linkedEmail', 'linkedUid', 'claimId',
@@ -855,7 +863,8 @@ service cloud.firestore {
           )
           || (
             isVerifiedUser()
-            && existing().linkedUid == ''
+            && (!('linkedUid' in existing()) || existing().linkedUid == '')
+            && ('linkedEmail' in existing())
             && existing().linkedEmail != ''
             && existing().linkedEmail == request.auth.token.email
             && incoming().linkedUid == request.auth.uid
@@ -865,7 +874,7 @@ service cloud.firestore {
           )
           || (
             (
-              (isVerifiedUser() && existing().linkedUid == request.auth.uid)
+              (isVerifiedUser() && ('linkedUid' in existing()) && existing().linkedUid == request.auth.uid)
               || (isLinkedStudentUser() && myStudentId() == studentId)
             )
             && incoming().diff(existing()).affectedKeys().hasOnly(['hasAvatar', 'birthDate', 'birthdayPublic', 'updatedAt'])

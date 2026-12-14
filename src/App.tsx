@@ -14,6 +14,7 @@ import {
 } from './services/firestoreSchool';
 import { useAppAutoUpdate } from './hooks/useAppAutoUpdate';
 import { useLanguage } from './hooks/useLanguage';
+import { useLanguage } from './hooks/useLanguage';
 import {
   CANONICAL_BRAND_NAME,
   CANONICAL_PACKAGE_ID,
@@ -30,6 +31,7 @@ interface IntegrityResponse {
 export default function App() {
   // Run silent Service Worker / asset auto-sync in background without popups
   useAppAutoUpdate();
+  const { t, dir } = useLanguage();
   const { t, dir } = useLanguage();
 
   const [session, setSession] = useState<AuthSession | null>(null);

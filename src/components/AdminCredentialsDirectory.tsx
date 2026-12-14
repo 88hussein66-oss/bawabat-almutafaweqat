@@ -12,7 +12,6 @@ import {
   Lock,
   Maximize2,
   Printer,
-  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -962,11 +961,6 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                   ))}
                 </select>
               )}
-            </div>
-
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>مزامنة مباشرة</span>
             </div>
           </div>
 

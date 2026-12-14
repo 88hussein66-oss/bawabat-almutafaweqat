@@ -365,7 +365,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [optimisticReadMsgIds, setOptimisticReadMsgIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
-  const [streamConnected, setStreamConnected] = useState(false);
   const [liveAlert, setLiveAlert] = useState<string | null>(null);
 
   const rawStudentsRef = useRef(rawStudents);
@@ -425,10 +424,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setLoadingFiles(false);
         setLoadingMessages(false);
         setLoadingAdmins(false);
-        setStreamConnected(true);
       },
       (err) => {
-        setStreamConnected(false);
         setLoadingList(false);
         setLoadingGradebook(false);
         setLoadingSchedules(false);
@@ -443,7 +440,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
 
     return () => {
-      setStreamConnected(false);
       unsubscribe();
     };
   }, [adminId, canManageAdmins]);
@@ -1761,15 +1757,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {streamConnected && (
-              <span
-                title={t.liveConnected}
-                className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                <span>{t.adminLiveShort}</span>
-              </span>
-            )}
             <LanguageToggle compact />
             <ThemeToggle compact />
             <button

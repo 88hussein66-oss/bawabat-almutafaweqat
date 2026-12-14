@@ -4903,7 +4903,11 @@ export async function updateOwnStudentBirthdayProfileFirestore(input: {
   }
 
   const nextPublic = Boolean(parsedParts && input.birthdayPublic);
-  const schoolId = (input.schoolId || CANONICAL_SCHOOL_ID).slice(0, 64);
+  const safeSchoolId = (input.schoolId || CANONICAL_SCHOOL_ID).trim().slice(0, 64) || CANONICAL_SCHOOL_ID;
+  const trimmedName = input.fullName.trim().slice(0, 80);
+  const safeFullName = trimmedName.length >= 2 ? trimmedName : 'طالبة المتفوقات';
+  const safeGradeLevel = input.gradeLevel.trim().slice(0, 60) || 'غير محدد';
+  const safeSection = input.section.trim().slice(0, 30) || 'شعبة أ';
 
   try {
     await updateDoc(doc(db, 'students', input.studentId), {
@@ -4918,14 +4922,20 @@ export async function updateOwnStudentBirthdayProfileFirestore(input: {
   const celebrationRef = doc(db, 'birthdayCelebrations', input.studentId);
   if (parsedParts && nextPublic) {
     const zodiac = getZodiacSignFromDayMonth(parsedParts.month, parsedParts.day);
+    let targetSchoolId = safeSchoolId;
     try {
+      const existingSnap = await getDoc(celebrationRef).catch(() => null);
+      if (existingSnap && existingSnap.exists()) {
+        const existingSchoolId = String(existingSnap.data().schoolId || '').trim();
+        if (existingSchoolId) targetSchoolId = existingSchoolId.slice(0, 64);
+      }
       await setDoc(celebrationRef, {
         id: input.studentId,
         studentId: input.studentId,
-        schoolId,
-        fullName: input.fullName.trim().slice(0, 80),
-        gradeLevel: input.gradeLevel.trim().slice(0, 60) || 'غير محدد',
-        section: input.section.trim().slice(0, 30) || 'شعبة أ',
+        schoolId: targetSchoolId,
+        fullName: safeFullName,
+        gradeLevel: safeGradeLevel,
+        section: safeSection,
         birthMonth: parsedParts.month,
         birthDay: parsedParts.day,
         zodiacSign: zodiac ? zodiac.arabicName.slice(0, 40) : '',

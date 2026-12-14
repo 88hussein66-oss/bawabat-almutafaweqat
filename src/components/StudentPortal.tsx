@@ -105,6 +105,8 @@ import { LanguageToggle } from './LanguageToggle';
 import { SchoolCrest } from './SchoolCrest';
 import { StudentAvatar } from './StudentAvatar';
 import { ThemeToggle } from './ThemeToggle';
+import { ZodiacArtIcon } from './ZodiacArtIcon';
+import { getSeasonalThemeForDate } from '../utils/seasonalTheme';
 
 interface StudentPortalProps {
   studentId: string;
@@ -189,7 +191,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>('الأحد');
   const [gradeFilterCategory, setGradeFilterCategory] = useState<'all' | GradeTermCategory>('all');
-  const [streamConnected, setStreamConnected] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [scheduleViewMode, setScheduleViewMode] = useState<'all' | 'text' | 'image'>('all');
@@ -254,16 +255,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         setPortal(data);
         setError(null);
         setLoading(false);
-        setStreamConnected(true);
       },
       (err) => {
         setError(sanitizeUserFacingErrorMessage(err, 'تعذر تحميل بيانات الطالب حالياً.'));
         setLoading(false);
-        setStreamConnected(false);
       }
     );
     return () => {
-      setStreamConnected(false);
       unsubscribe();
     };
   }, [studentId, initialGradeLevel, initialSection, syncNonce]);
@@ -683,6 +681,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   const zodiacSignKey = birthInsights?.zodiac?.key ?? null;
   const todayDateIso = new Date().toISOString().slice(0, 10);
+  const seasonalTheme = useMemo(
+    () => getSeasonalThemeForDate(new Date(), language),
+    [language]
+  );
 
   useEffect(() => {
     if (activeTab !== 'profile' || !zodiacSignKey) {
@@ -865,12 +867,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }
 
   return (
-    <div dir={dir} className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-10">
+    <div dir={dir} className={`relative flex-1 w-full max-w-full min-w-0 overflow-x-clip pb-20 lg:pb-12 ${seasonalTheme.pageAmbientGradient}`}>
       <CrestBackground />
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <span className="hidden sm:inline-flex shrink-0">
               <SchoolCrest size="sm" />
             </span>
@@ -881,32 +883,23 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               size="sm"
             />
             <div className="min-w-0">
-              <p className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 truncate">
+              <p className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
                 {portal.student.fullName}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
                 {portal.student.schoolName} · {portal.student.gradeLevel} · {portal.student.section}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {streamConnected && (
-              <span
-                title={t.liveConnected}
-                className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                <span>{t.liveSync}</span>
-              </span>
-            )}
             <LanguageToggle compact />
             <ThemeToggle compact />
             <button
               type="button"
               onClick={() => void loadPortal()}
               aria-label={t.refreshData}
-              className="min-w-[38px] min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+              className="min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -914,7 +907,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               type="button"
               onClick={onLogout}
               aria-label={t.logout}
-              className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] px-3 sm:px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
               <span className="hidden sm:inline">{t.logout}</span>
@@ -934,9 +927,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Desktop Sidebar Navigation (Start/Right in RTL, Profile Tab FIRST at Top) */}
-        <aside className="hidden lg:block lg:col-span-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sticky top-20">
+        <aside className={`hidden lg:block lg:col-span-3 backdrop-blur-xs border rounded-2xl p-3.5 sticky top-20 ${seasonalTheme.cardSurface}`}>
           {/* Student Avatar Profile Card (Desktop) */}
-          <div className="p-3 mb-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+          <div className={`p-3.5 mb-3.5 rounded-xl border space-y-3 ${seasonalTheme.softPanel}`}>
             <div className="flex items-center gap-3">
               <StudentAvatar
                 avatarUrl={effectiveAvatarUrl}
@@ -945,10 +938,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 size="md"
               />
               <div className="min-w-0">
-                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
                   {portal.student.fullName}
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
                   {portal.student.gradeLevel} · {portal.student.section}
                 </p>
               </div>
@@ -958,9 +951,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 type="button"
                 disabled={avatarBusy}
                 onClick={() => avatarInputRef.current?.click()}
-                className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-[#0F4C81] text-white text-[11px] font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className={`flex-1 min-h-[38px] px-3 rounded-lg text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
               >
-                <Camera className="w-3.5 h-3.5" />
+                <Camera className="w-4 h-4" />
                 <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
               </button>
               {effectiveAvatarUrl && (
@@ -969,16 +962,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   disabled={avatarBusy}
                   onClick={() => void handleRemoveAvatar()}
                   aria-label={t.avatarRemoveAria}
-                  className="min-w-[34px] min-h-[34px] px-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer"
+                  className="min-w-[38px] min-h-[38px] px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               )}
             </div>
             {avatarFeedback && (
               <p
                 role="status"
-                className={`text-[11px] font-semibold ${
+                className={`text-xs sm:text-sm font-semibold ${
                   avatarFeedback.type === 'ok'
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : 'text-red-700 dark:text-red-400'
@@ -989,58 +982,58 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             )}
           </div>
 
-          <nav className="space-y-1" aria-label={t.tabProfile}>
+          <nav className="space-y-1.5" aria-label={t.tabProfile}>
             <button
               type="button"
               data-testid="student-nav-profile"
               onClick={() => setActiveTab('profile')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'profile'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <User className="w-4 h-4" />
+                <User className="w-4 h-4 shrink-0" />
                 <span>{t.tabProfile}</span>
               </span>
               {birthInsights?.nextBirthday?.isBirthdayToday ? (
-                <Cake className="w-4 h-4 text-rose-400" />
+                <Cake className="w-4 h-4 text-rose-300" />
               ) : (
-                <span className="text-[11px] opacity-75">{t.optionalTag}</span>
+                <span className="text-xs opacity-80">{t.optionalTag}</span>
               )}
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('grades')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'grades'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <BookOpen className="w-4 h-4" />
+                <BookOpen className="w-4 h-4 shrink-0" />
                 <span>{t.tabGrades}</span>
               </span>
-              <span className="font-mono-num text-xs opacity-80">{portal.grades.length}</span>
+              <span className="font-mono-num text-sm opacity-85">{portal.grades.length}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('schedule')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'schedule'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <Calendar className="w-4 h-4" />
+                <Calendar className="w-4 h-4 shrink-0" />
                 <span>{t.tabSchedule}</span>
               </span>
-              <span className="font-mono-num text-xs opacity-80">
+              <span className="font-mono-num text-sm opacity-85">
                 {portal.weeklySchedule.length + scheduleImages.length}
               </span>
             </button>
@@ -1048,30 +1041,30 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('exams')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'exams'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <ClipboardList className="w-4 h-4" />
+                <ClipboardList className="w-4 h-4 shrink-0" />
                 <span>{t.tabExams}</span>
               </span>
-              <span className="font-mono-num text-xs opacity-80">{portal.examSchedule.length}</span>
+              <span className="font-mono-num text-sm opacity-85">{portal.examSchedule.length}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('notices')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'notices'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <Bell className="w-4 h-4" />
+                <Bell className="w-4 h-4 shrink-0" />
                 <span>{t.tabNotices}</span>
               </span>
               {unreadCount > 0 && (
@@ -1084,30 +1077,30 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('files')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'files'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <FolderOpen className="w-4 h-4" />
+                <FolderOpen className="w-4 h-4 shrink-0" />
                 <span>{t.tabFiles}</span>
               </span>
-              <span className="font-mono-num text-xs opacity-80">{portal.files?.length ?? 0}</span>
+              <span className="font-mono-num text-sm opacity-85">{portal.files?.length ?? 0}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('messages')}
-              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl text-base font-bold flex items-center justify-between transition cursor-pointer ${
                 activeTab === 'messages'
-                  ? 'bg-[#0F4C81] text-white'
+                  ? seasonalTheme.navActiveTab
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <MessageSquare className="w-4 h-4" />
+                <MessageSquare className="w-4 h-4 shrink-0" />
                 <span>{t.tabMessages}</span>
               </span>
               {unreadMessagesCount > 0 ? (
@@ -1115,12 +1108,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   {unreadMessagesCount}
                 </span>
               ) : (
-                <span className="font-mono-num text-xs opacity-80">{directMessages.length}</span>
+                <span className="font-mono-num text-sm opacity-85">{directMessages.length}</span>
               )}
             </button>
           </nav>
 
-          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 px-2 space-y-3 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 px-2 space-y-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             <p>{t.studentSidebarNote}</p>
             <DeveloperContactBar compact />
           </div>
@@ -1129,7 +1122,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         {/* Main Content Area */}
         <main className="lg:col-span-9 space-y-5">
           {/* Mobile Profile Avatar Strip */}
-          <div className="lg:hidden bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className={`lg:hidden backdrop-blur-xs border rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 ${seasonalTheme.cardSurface}`}>
             <div className="flex items-center gap-3 min-w-0">
               <StudentAvatar
                 avatarUrl={effectiveAvatarUrl}
@@ -1138,10 +1131,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 size="md"
               />
               <div className="min-w-0">
-                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
                   {t.avatarCardTitle}
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
                   {effectiveAvatarUrl ? t.avatarVisibleNote : t.avatarHintNote}
                 </p>
               </div>
@@ -1151,9 +1144,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 type="button"
                 disabled={avatarBusy}
                 onClick={() => avatarInputRef.current?.click()}
-                className="min-h-[36px] px-3 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
               >
-                <Camera className="w-3.5 h-3.5" />
+                <Camera className="w-4 h-4" />
                 <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
               </button>
               {effectiveAvatarUrl && (
@@ -1162,16 +1155,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   disabled={avatarBusy}
                   onClick={() => void handleRemoveAvatar()}
                   aria-label={t.avatarRemoveAria}
-                  className="min-w-[36px] min-h-[36px] rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 flex items-center justify-center cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 flex items-center justify-center cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               )}
             </div>
             {avatarFeedback && (
               <p
                 role="status"
-                className={`w-full text-[11px] font-semibold ${
+                className={`w-full text-xs sm:text-sm font-semibold ${
                   avatarFeedback.type === 'ok'
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : 'text-red-700 dark:text-red-400'
@@ -2168,44 +2161,53 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
           {/* TAB 1 (DEFAULT): STUDENT PROFILE, OPTIONAL BIRTHDATE, ZODIAC & AI DAILY HOROSCOPE */}
           {activeTab === 'profile' && (
-            <section aria-labelledby="student-profile-heading" className="space-y-4">
-              <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-400 flex items-center justify-center shrink-0 border border-sky-100 dark:border-sky-900">
-                      <User className="w-5 h-5" />
+            <section aria-labelledby="student-profile-heading" className="space-y-5">
+              {/* Seasonal & Monthly Vibrant Profile Banner Card */}
+              <div
+                data-testid="student-profile-seasonal-card"
+                data-season={seasonalTheme.season}
+                data-month={seasonalTheme.month}
+                className={`backdrop-blur-xs border rounded-2xl p-5 sm:p-6 space-y-5 transition-colors ${seasonalTheme.heroCard}`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <div className={`w-14 h-14 rounded-2xl border flex items-center justify-center shrink-0 ${seasonalTheme.heroIconBox}`}>
+                      <User className="w-7 h-7" />
                     </div>
-                    <div>
+                    <div className="space-y-1">
+                      <p className={`text-sm font-bold ${seasonalTheme.heroKicker}`}>
+                        {seasonalTheme.seasonLabel} · {seasonalTheme.monthLabel}
+                      </p>
                       <h1
                         id="student-profile-heading"
-                        className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100"
+                        className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 [text-wrap:balance]"
                       >
                         {t.profileHeading}
                       </h1>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300">
                         {portal.student.fullName} · {portal.student.gradeLevel} · {portal.student.section}
                       </p>
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                    <Lock className="w-3.5 h-3.5 text-[#0F4C81] dark:text-sky-400" />
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    <Lock className={`w-4 h-4 ${seasonalTheme.accentText}`} />
                     <span>{t.birthdateOptionalBadge}</span>
-                  </span>
+                  </div>
                 </div>
 
                 <form
                   onSubmit={(e) => void handleSaveBirthProfile(e)}
-                  className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4"
+                  className="pt-4 border-t border-slate-200/80 dark:border-slate-700/70 space-y-4"
                 >
                   <div>
-                    <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 mb-2">
+                    <p className="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">
                       {t.birthdatePrompt}
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label
                           htmlFor="birth-day-select"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                          className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5"
                         >
                           {t.dayLabel}
                         </label>
@@ -2213,7 +2215,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           id="birth-day-select"
                           value={birthDayInput}
                           onChange={(e) => setBirthDayInput(e.target.value)}
-                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 font-mono-num focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none"
+                          className="w-full min-h-[48px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-base text-slate-900 dark:text-slate-100 font-mono-num focus:border-sky-600 dark:focus:border-sky-400 focus:outline-none"
                         >
                           <option value="">{t.dayPlaceholder}</option>
                           {Array.from({ length: maxDayInSelectedMonth }, (_, i) => i + 1).map((d) => (
@@ -2227,7 +2229,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <div>
                         <label
                           htmlFor="birth-month-select"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                          className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5"
                         >
                           {t.monthLabel}
                         </label>
@@ -2235,7 +2237,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           id="birth-month-select"
                           value={birthMonthInput}
                           onChange={(e) => setBirthMonthInput(e.target.value)}
-                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none"
+                          className="w-full min-h-[48px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-base text-slate-900 dark:text-slate-100 focus:border-sky-600 dark:focus:border-sky-400 focus:outline-none"
                         >
                           <option value="">{t.monthPlaceholder}</option>
                           {getLocalizedMonths(language).map((mName, idx) => (
@@ -2249,7 +2251,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <div>
                         <label
                           htmlFor="birth-year-select"
-                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                          className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1.5"
                         >
                           {t.yearLabel}
                         </label>
@@ -2257,7 +2259,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           id="birth-year-select"
                           value={birthYearInput}
                           onChange={(e) => setBirthYearInput(e.target.value)}
-                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 font-mono-num focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none"
+                          className="w-full min-h-[48px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-base text-slate-900 dark:text-slate-100 font-mono-num focus:border-sky-600 dark:focus:border-sky-400 focus:outline-none"
                         >
                           <option value="">{t.yearPlaceholder}</option>
                           {birthYearOptions.map((y) => (
@@ -2270,28 +2272,30 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </div>
                   </div>
 
-                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 cursor-pointer">
+                  <label className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer ${seasonalTheme.softPanel}`}>
                     <input
                       type="checkbox"
                       checked={birthdayPublicInput}
                       disabled={!draftBirthDateIso && !portal.student.birthDate}
                       onChange={(e) => setBirthdayPublicInput(e.target.checked)}
-                      className="mt-1 w-4 h-4 accent-[#0F4C81] rounded cursor-pointer disabled:opacity-50"
+                      className="mt-1 w-5 h-5 accent-[#0F4C81] rounded cursor-pointer disabled:opacity-50"
                     />
-                    <span className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                      <span className="font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1">
-                        <Globe className="w-3.5 h-3.5 text-[#0F4C81] dark:text-sky-400" />
+                    <span className="text-sm sm:text-base leading-relaxed text-slate-800 dark:text-slate-200">
+                      <span className="font-extrabold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                        <Globe className={`w-4 h-4 ${seasonalTheme.accentText}`} />
                         <span>{t.makeBirthdayPublicTitle}</span>
                       </span>
                       <br />
-                      <span>{t.makeBirthdayPublicDesc}</span>
+                      <span className="text-sm text-slate-700 dark:text-slate-300">
+                        {t.makeBirthdayPublicDesc}
+                      </span>
                     </span>
                   </label>
 
                   {birthProfileStatus && (
                     <div
                       role="status"
-                      className={`p-3 rounded-xl text-xs font-semibold ${
+                      className={`p-3.5 rounded-xl text-sm sm:text-base font-semibold ${
                         birthProfileStatus.type === 'ok'
                           ? 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
                           : 'bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
@@ -2301,13 +2305,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="submit"
                       disabled={savingBirthProfile}
-                      className="min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                      className={`min-h-[48px] px-6 rounded-xl text-sm sm:text-base font-bold disabled:opacity-60 inline-flex items-center gap-2 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
                     >
-                      <CheckCircle2 className="w-4 h-4" />
+                      <CheckCircle2 className="w-5 h-5" />
                       <span>{savingBirthProfile ? t.savingLabel : t.saveProfileBtn}</span>
                     </button>
 
@@ -2316,7 +2320,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         type="button"
                         disabled={savingBirthProfile}
                         onClick={() => void handleClearBirthProfile()}
-                        className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                        className="min-h-[48px] px-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-sm sm:text-base font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
                       >
                         {t.clearBirthdateBtn}
                       </button>
@@ -2326,12 +2330,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </div>
 
               {!birthInsights ? (
-                <div className="bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center space-y-2">
-                  <Cake className="w-8 h-8 text-slate-400 mx-auto" />
-                  <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                <div className={`border rounded-2xl p-6 sm:p-8 text-center space-y-3 ${seasonalTheme.cardSurface}`}>
+                  <Cake className={`w-10 h-10 mx-auto ${seasonalTheme.accentText}`} />
+                  <p className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                     {t.noBirthdateTitle}
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-7">
                     {t.noBirthdateDesc}
                   </p>
                 </div>
@@ -2340,20 +2344,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   {birthInsights.nextBirthday?.isBirthdayToday && (
                     <div
                       data-testid="own-floral-birthday-banner"
-                      className="relative overflow-hidden p-4 sm:p-5 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50/85 dark:bg-rose-950/35 flex flex-wrap items-center justify-between gap-3"
+                      className="relative overflow-hidden p-5 sm:p-6 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50/90 dark:bg-rose-950/40 flex flex-wrap items-center justify-between gap-4"
                     >
                       <ArrivingRosePetalsOverlay />
-                      <div className="relative z-10 flex items-center gap-3.5">
+                      <div className="relative z-10 flex items-center gap-4">
                         <RoseBouquetBadge size="md" />
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                            <Sparkles className="w-3.5 h-3.5" />
+                        <div className="space-y-1.5">
+                          <span className="inline-flex items-center gap-1.5 text-sm font-bold text-rose-800 dark:text-rose-200">
+                            <Sparkles className="w-4 h-4" />
                             <span>{t.birthdayRoseArrivalTag}</span>
                           </span>
-                          <p className="text-sm sm:text-base font-extrabold text-rose-950 dark:text-rose-100">
+                          <p className="text-lg sm:text-xl font-extrabold text-rose-950 dark:text-rose-100 [text-wrap:balance]">
                             {t.todayIsYourBirthday} — {portal.student.fullName}
                           </p>
-                          <p className="text-xs text-rose-800 dark:text-rose-300">
+                          <p className="text-sm sm:text-base text-rose-900 dark:text-rose-200">
                             {formatTemplate(t.birthdayOnDateTurning, {
                               date: birthInsights.formattedNextBirthday,
                               age: birthInsights.nextBirthday.turningAge,
@@ -2367,19 +2371,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Age Card */}
                     {birthInsights.age && (
-                      <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2">
+                      <div className={`border rounded-2xl p-5 space-y-2.5 ${seasonalTheme.cardSurface}`}>
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                          <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
                             {t.yourAgeNowLabel}
                           </p>
-                          <span className="font-mono-num text-[11px] font-bold text-[#0F4C81] dark:text-sky-400">
+                          <span className={`font-mono-num text-sm font-bold ${seasonalTheme.accentText}`}>
                             {birthInsights.formattedBirthDate}
                           </span>
                         </div>
-                        <p className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100">
+                        <p className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
                           {birthInsights.formattedAge}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                        <p className="text-sm text-slate-600 dark:text-slate-300 font-mono-num">
                           {t.totalDaysSinceBirth}{' '}
                           {birthInsights.age.totalDays.toLocaleString(intlLocale)} {t.daysUnitLabel}
                         </p>
@@ -2388,19 +2392,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                     {/* Next Birthday Card */}
                     {birthInsights.nextBirthday && (
-                      <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2">
+                      <div className={`border rounded-2xl p-5 space-y-2.5 ${seasonalTheme.cardSurface}`}>
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                          <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
                             {t.nextBirthdayLabel}
                           </p>
-                          <Cake className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                          <Cake className="w-5 h-5 text-rose-600 dark:text-rose-400" />
                         </div>
-                        <p className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100">
+                        <p className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
                           {birthInsights.nextBirthday.isBirthdayToday
                             ? t.todayIsYourBirthday
                             : birthInsights.formattedDaysRemaining}
                         </p>
-                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                        <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300">
                           {formatTemplate(t.birthdayOnDateTurning, {
                             date: birthInsights.formattedNextBirthday,
                             age: birthInsights.nextBirthday.turningAge,
@@ -2410,37 +2414,35 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     )}
                   </div>
 
-                  {/* Zodiac & Gemini AI Daily Horoscope Bulletin */}
+                  {/* Zodiac & Positive-Only Gemini AI Daily Horoscope Bulletin */}
                   {birthInsights.zodiac && birthInsights.zodiacDetails && (
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                      <div className="lg:col-span-5 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-100 dark:border-sky-900 flex items-center justify-center text-2xl shrink-0">
-                            {birthInsights.zodiac.symbol}
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                      <div className={`lg:col-span-5 border rounded-2xl p-5 sm:p-6 space-y-4 ${seasonalTheme.cardSurface}`}>
+                        <div className="flex items-center gap-4">
+                          <ZodiacArtIcon signKey={birthInsights.zodiac.key} size="lg" />
+                          <div className="space-y-1">
+                            <p className={`text-sm font-bold ${seasonalTheme.accentText}`}>
                               {t.zodiacTitle}
                             </p>
-                            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
                               {birthInsights.zodiacDetails.name}
                             </h2>
                           </div>
                         </div>
-                        <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                        <div className="space-y-2.5 text-sm sm:text-base text-slate-700 dark:text-slate-200 leading-7">
                           <p>
-                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                            <span className="font-bold text-slate-900 dark:text-slate-100">
                               {t.zodiacElementLabel}
                             </span>{' '}
                             {birthInsights.zodiacDetails.element}
                           </p>
                           <p>
-                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                            <span className="font-bold text-slate-900 dark:text-slate-100">
                               {t.zodiacPeriodLabel}
                             </span>{' '}
                             {birthInsights.zodiacDetails.dateRange}
                           </p>
-                          <p className="leading-relaxed pt-1 border-t border-slate-100 dark:border-slate-800">
+                          <p className={`p-3.5 rounded-xl border text-base leading-7 ${seasonalTheme.softPanel}`}>
                             {birthInsights.zodiacDetails.traits}
                           </p>
                         </div>
@@ -2448,81 +2450,78 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                       <div
                         data-testid="ai-horoscope-card"
-                        className="lg:col-span-7 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3"
+                        className={`lg:col-span-7 border rounded-2xl p-5 sm:p-6 space-y-4 ${seasonalTheme.cardSurface}`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Sparkles className="w-5 h-5 text-[#0F4C81] dark:text-sky-400 shrink-0" />
-                            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-                              {t.horoscopeAiTitlePrefix} {birthInsights.zodiacDetails.name}
-                            </h2>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300 border border-sky-200 dark:border-sky-800">
-                              {t.horoscopeAiBadge}
-                            </span>
+                        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200/80 dark:border-slate-700/70">
+                          <div className="flex items-center gap-3">
+                            <ZodiacArtIcon signKey={birthInsights.zodiac.key} size="md" />
+                            <div className="space-y-0.5">
+                              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 [text-wrap:balance]">
+                                {t.horoscopeAiTitlePrefix} {birthInsights.zodiacDetails.name}
+                              </h2>
+                              <p className={`text-sm font-semibold ${seasonalTheme.accentText}`}>
+                                {t.horoscopeAiBadge} · {t.horoscopeDailyBulletinSub} · <span className="font-mono-num">{todayDateIso}</span>
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono-num text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                              {t.horoscopeDailyBulletinSub} · {todayDateIso}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={aiHoroscopeLoading}
-                              onClick={() => setAiHoroscopeNonce((n) => n + 1)}
-                              className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                            >
-                              <RefreshCw
-                                className={`w-3 h-3 ${aiHoroscopeLoading ? 'animate-spin' : ''}`}
-                              />
-                              <span>{t.horoscopeRefreshBtn}</span>
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            disabled={aiHoroscopeLoading}
+                            onClick={() => setAiHoroscopeNonce((n) => n + 1)}
+                            className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            <RefreshCw
+                              className={`w-4 h-4 ${aiHoroscopeLoading ? 'animate-spin' : ''}`}
+                            />
+                            <span>{t.horoscopeRefreshBtn}</span>
+                          </button>
                         </div>
 
                         {aiHoroscopeLoading ? (
-                          <div className="py-6 flex flex-col items-center justify-center gap-2 text-center">
-                            <RefreshCw className="w-6 h-6 text-[#0F4C81] dark:text-sky-400 animate-spin" />
-                            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
+                            <RefreshCw className={`w-7 h-7 animate-spin ${seasonalTheme.accentText}`} />
+                            <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                               {t.horoscopeGenerating}
                             </p>
                           </div>
                         ) : aiHoroscopeError ? (
-                          <div className="p-3.5 rounded-xl bg-red-50/80 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-2.5">
-                            <p className="text-xs font-semibold text-red-800 dark:text-red-200 leading-relaxed">
+                          <div className="p-4 rounded-xl bg-red-50/85 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-3">
+                            <p className="text-sm sm:text-base font-semibold text-red-800 dark:text-red-200 leading-relaxed">
                               {aiHoroscopeError}
                             </p>
                             <button
                               type="button"
                               onClick={() => setAiHoroscopeNonce((n) => n + 1)}
-                              className="min-h-[34px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              <RefreshCw className="w-3.5 h-3.5" />
+                              <RefreshCw className="w-4 h-4" />
                               <span>{t.horoscopeRetryBtn}</span>
                             </button>
                           </div>
                         ) : aiHoroscope ? (
-                          <article className="space-y-3">
+                          <article className="space-y-4">
                             {aiHoroscope.title && (
-                              <h3 className="text-sm font-extrabold text-[#0F4C81] dark:text-sky-300">
+                              <h3 className={`text-lg font-extrabold [text-wrap:balance] ${seasonalTheme.accentText}`}>
                                 {aiHoroscope.title}
                               </h3>
                             )}
-                            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">
+                            <p className="text-base sm:text-[17px] text-slate-800 dark:text-slate-100 leading-8 whitespace-pre-line">
                               {aiHoroscope.paragraph}
                             </p>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                              <div className="p-2.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/35 border border-sky-100 dark:border-sky-900/60">
-                                <p className="font-bold text-[#0F4C81] dark:text-sky-300">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-700/70">
+                              <div className={`p-3.5 rounded-xl border ${seasonalTheme.softPanel}`}>
+                                <p className={`text-sm sm:text-base font-extrabold ${seasonalTheme.accentText}`}>
                                   {t.horoscopeStudyAdviceTitle}
                                 </p>
-                                <p className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
+                                <p className="mt-1.5 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-7">
                                   {aiHoroscope.studyAdvice}
                                 </p>
                               </div>
-                              <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/60">
-                                <p className="font-bold text-amber-800 dark:text-amber-300">
+                              <div className={`p-3.5 rounded-xl border ${seasonalTheme.secondaryPanel}`}>
+                                <p className="text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-300">
                                   {t.horoscopePositiveFocusTitle}
                                 </p>
-                                <p className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
+                                <p className="mt-1.5 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-7">
                                   {aiHoroscope.positiveFocus}
                                 </p>
                               </div>
@@ -2535,37 +2534,37 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                   {/* Owner Student Wishes Archive when Public Mode Enabled */}
                   {portal.student.birthdayPublic && (
-                    <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className={`border rounded-2xl p-5 space-y-3 ${seasonalTheme.cardSurface}`}>
                       <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
+                        <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                           {t.wishesArchiveTitle} ({ownBirthdayGreetings.length})
                         </h2>
-                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
                           {t.wishesPublicActive}
                         </span>
                       </div>
                       {ownBirthdayGreetings.length === 0 ? (
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300">
                           {t.wishesArchiveEmpty}
                         </p>
                       ) : (
-                        <div className="space-y-2 max-h-72 overflow-y-auto">
+                        <div className="space-y-2.5 max-h-72 overflow-y-auto">
                           {ownBirthdayGreetings.map((g) => (
                             <div
                               key={g.id}
-                              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 flex items-start justify-between gap-3"
+                              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 flex items-start justify-between gap-3"
                             >
                               <div className="min-w-0">
-                                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
                                   {g.senderName}
                                   {g.senderGradeInfo && (
-                                    <span className="font-normal text-slate-500 dark:text-slate-400">
+                                    <span className="font-normal text-slate-600 dark:text-slate-400">
                                       {' '}
                                       · {g.senderGradeInfo}
                                     </span>
                                   )}
                                 </p>
-                                <p className="mt-1 text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+                                <p className="mt-1 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
                                   {g.message}
                                 </p>
                               </div>
@@ -2573,9 +2572,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 type="button"
                                 onClick={() => void deleteBirthdayGreetingFirestore(studentId, g.id)}
                                 aria-label={t.deleteGreetingAria}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                                className="p-2 rounded-lg text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
                           ))}
@@ -2655,10 +2654,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             type="button"
             data-testid="mobile-nav-profile"
             onClick={() => setActiveTab('profile')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'profile'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <User className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2668,10 +2667,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('grades')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'grades'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2681,10 +2680,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('schedule')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'schedule'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2694,10 +2693,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('exams')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'exams'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <ClipboardList className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2707,16 +2706,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('notices')}
-            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'notices'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
             <span>{t.tabNoticesShort}</span>
             {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1/4 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-white text-[9px] font-mono-num font-bold flex items-center justify-center">
+              <span className="absolute top-1.5 right-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
                 {unreadCount}
               </span>
             )}
@@ -2725,10 +2724,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('files')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'files'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <FolderOpen className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2738,16 +2737,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('messages')}
-            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'messages'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                ? seasonalTheme.accentText
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
             <span>{t.tabMessagesShort}</span>
             {unreadMessagesCount > 0 && (
-              <span className="absolute top-1.5 right-1/4 min-w-[15px] h-[15px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-mono-num font-bold flex items-center justify-center">
+              <span className="absolute top-1.5 right-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
                 {unreadMessagesCount}
               </span>
             )}
