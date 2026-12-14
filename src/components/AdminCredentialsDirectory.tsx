@@ -41,6 +41,7 @@ import {
   compareGrades,
   groupStudentsByGradeAndSection,
   parseStudentImportRowsFromText,
+  sanitizeUserFacingErrorMessage,
   sortStudentsByGradeSectionName,
   type StudentCredentialDirectoryItem,
 } from '../utils/schoolLogic';
@@ -182,7 +183,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر تنزيل نموذج ملف الإكسل.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر تنزيل نموذج ملف الإكسل.'),
       });
     }
   };
@@ -207,7 +208,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر تنزيل نموذج CSV.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر تنزيل نموذج CSV.'),
       });
     }
   };
@@ -245,7 +246,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر استيراد ملف الإكسل.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر استيراد ملف الإكسل.'),
       });
     } finally {
       setImporting(false);
@@ -284,7 +285,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر توليد الحسابات من القائمة.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر توليد الحسابات من القائمة.'),
       });
     } finally {
       setImporting(false);
@@ -333,7 +334,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر إنشاء الحساب التلقائي.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر إنشاء الحساب التلقائي.'),
       });
     } finally {
       setCreatingSingle(false);
@@ -352,7 +353,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر تجديد بيانات الدخول.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر تجديد بيانات الدخول.'),
       });
     } finally {
       setRegeneratingId(null);
@@ -468,7 +469,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر إنشاء ملف PDF.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر إنشاء ملف PDF.'),
       });
     } finally {
       setExportingPdf(false);
@@ -488,7 +489,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     } catch (err) {
       setStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر تنزيل صفحة الطباعة.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر تنزيل صفحة الطباعة.'),
       });
     }
   };
@@ -1327,29 +1328,29 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                               ? 'grid-cols-3'
                               : 'grid-cols-2'
                             : stickerLayout.columns === 3
-                            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-                            : 'grid-cols-1 sm:grid-cols-2'
+                            ? 'grid-cols-2 md:grid-cols-3'
+                            : 'grid-cols-2'
                         }`}
                       >
                         {pageItems.map((st) => (
                           <div
                             key={`modal-sticker-${st.studentId}`}
-                            className="border border-dashed border-slate-400 rounded-lg p-2.5 text-xs space-y-1.5 bg-white min-w-0"
+                            className="border border-dashed border-slate-400 rounded-lg p-2 sm:p-2.5 text-[11px] sm:text-xs space-y-1 bg-white min-w-0"
                           >
-                            <div className="rounded bg-slate-100 px-2 py-1 text-[11px] font-bold text-[#0F4C81] truncate">
+                            <div className="rounded bg-slate-100 px-1.5 sm:px-2 py-0.5 sm:py-1 text-[10px] sm:text-[11px] font-bold text-[#0F4C81] truncate">
                               {st.gradeLevel} · {st.section}
                             </div>
-                            <p className="font-extrabold text-sm text-slate-900 truncate">
+                            <p className="font-extrabold text-xs sm:text-sm text-slate-900 truncate">
                               {st.fullName}
                             </p>
-                            <div className="pt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-2">
-                              <span className="text-slate-500">اليوزر:</span>
+                            <div className="pt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-1.5">
+                              <span className="text-slate-500 shrink-0">اليوزر:</span>
                               <span className="font-mono-num font-bold text-[#0F4C81] truncate" dir="ltr">
                                 {st.username ?? 'يتطلب تجديداً'}
                               </span>
                             </div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-slate-500">الرمز:</span>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-slate-500 shrink-0">الرمز:</span>
                               <span className="font-mono-num font-bold text-emerald-700 truncate" dir="ltr">
                                 {st.password
                                   ? showPasswords
@@ -1370,50 +1371,52 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
         </div>
       )}
 
-      {/* PRINT-ONLY MULTI-STICKER A4 SHEETS (up to 18/24 cuttable stickers per single A4 page) */}
-      <div className="hidden print:block bg-white text-black" dir="rtl">
+      {/* PRINT-ONLY MULTI-STICKER A4 SHEETS (up to 12/18/24 cuttable stickers per single A4 page) */}
+      <div className="hidden print:block w-full bg-white text-black" dir="rtl">
         {stickerPages.map((pageItems, pageIdx) => (
           <section
             key={`print-sheet-${pageIdx}`}
-            className={pageIdx < stickerPages.length - 1 ? 'break-after-page pb-2' : ''}
+            className={pageIdx < stickerPages.length - 1 ? 'break-after-page' : 'break-after-auto'}
           >
-            <div className="flex items-center justify-between bg-[#0F4C81] text-white px-3 py-2 rounded-lg mb-2.5">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between bg-[#0F4C81] text-white px-2.5 py-1.5 rounded-md mb-1.5">
+              <div className="flex items-center gap-2 min-w-0">
                 <SchoolCrest size="sm" />
-                <div>
-                  <h1 className="text-sm font-extrabold">{CANONICAL_SCHOOL_NAME}</h1>
-                  <p className="text-[10px] text-sky-100">
+                <div className="min-w-0">
+                  <h1 className="text-xs font-extrabold truncate">{CANONICAL_SCHOOL_NAME}</h1>
+                  <p className="text-[9.5px] text-sky-100 truncate">
                     ستيكرات دخول الطالبات — {gradeFilter === 'all' ? 'جميع الصفوف' : gradeFilter} (الصف ← الشعبة ← أبجدياً)
                   </p>
                 </div>
               </div>
-              <p className="text-[10px] font-mono-num text-sky-100">
+              <p className="text-[9.5px] font-mono-num text-sky-100 shrink-0">
                 صفحة {pageIdx + 1}/{stickerPages.length} · {pageItems.length} ستيكر
               </p>
             </div>
 
             <div
-              className={`grid gap-2 ${
+              className={`grid gap-1.5 ${
                 stickerLayout.columns === 3 ? 'grid-cols-3' : 'grid-cols-2'
               }`}
             >
               {pageItems.map((st) => (
                 <div
                   key={`print-sticker-${st.studentId}`}
-                  className="border border-dashed border-slate-500 rounded-lg p-2 text-[11px] space-y-1 break-inside-avoid bg-white"
+                  className={`border border-dashed border-slate-500 rounded-md text-[10px] leading-tight break-inside-avoid bg-white min-w-0 ${
+                    stickerDensity === 'micro_24' ? 'p-1 space-y-0.5' : 'p-1.5 space-y-0.5'
+                  }`}
                 >
-                  <div className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#0F4C81] truncate">
+                  <div className="rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-bold text-[#0F4C81] truncate">
                     {st.gradeLevel} · {st.section}
                   </div>
-                  <p className="font-extrabold text-xs text-slate-900 truncate">{st.fullName}</p>
-                  <div className="pt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-1">
-                    <span className="text-slate-600">اليوزر:</span>
+                  <p className="font-extrabold text-[11px] text-slate-900 truncate">{st.fullName}</p>
+                  <div className="pt-0.5 border-t border-dashed border-slate-300 flex items-center justify-between gap-1">
+                    <span className="text-slate-600 shrink-0">اليوزر:</span>
                     <span className="font-mono-num font-bold text-[#0F4C81] truncate" dir="ltr">
                       {st.username ?? 'يتطلب تجديداً'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-slate-600">الرمز:</span>
+                    <span className="text-slate-600 shrink-0">الرمز:</span>
                     <span className="font-mono-num font-bold text-emerald-700 truncate" dir="ltr">
                       {st.password
                         ? showPasswords

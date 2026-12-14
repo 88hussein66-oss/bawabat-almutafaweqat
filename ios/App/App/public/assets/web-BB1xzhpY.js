@@ -1,4 +1,4 @@
-import { n as WebPlugin } from "./index-CMq8RBMK.js";
+import { n as WebPlugin } from "./index-BKedXPoL.js";
 // node_modules/@capgo/capacitor-social-login/dist/esm/base.js
 var BaseSocialLogin = class extends WebPlugin {
 	constructor() {

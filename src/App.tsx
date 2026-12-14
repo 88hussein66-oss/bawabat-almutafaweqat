@@ -13,7 +13,12 @@ import {
   signOutAccount,
 } from './services/firestoreSchool';
 import { useAppAutoUpdate } from './hooks/useAppAutoUpdate';
-import { CANONICAL_BRAND_NAME, CANONICAL_PACKAGE_ID } from './utils/schoolLogic';
+import { useLanguage } from './hooks/useLanguage';
+import {
+  CANONICAL_BRAND_NAME,
+  CANONICAL_PACKAGE_ID,
+  sanitizeUserFacingErrorMessage,
+} from './utils/schoolLogic';
 
 interface IntegrityResponse {
   valid: boolean;
@@ -25,6 +30,7 @@ interface IntegrityResponse {
 export default function App() {
   // Run silent Service Worker / asset auto-sync in background without popups
   useAppAutoUpdate();
+  const { t, dir } = useLanguage();
 
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -45,7 +51,10 @@ export default function App() {
           (data.brandName && data.brandName !== CANONICAL_BRAND_NAME)
         ) {
           setIntegrityLocked(
-            data.reason ?? 'تم إيقاف بوابة المتفوقات بسبب تغيير غير مصرح به في هوية الحزمة.'
+            sanitizeUserFacingErrorMessage(
+              data.reason,
+              'تم إيقاف البوابة مؤقتاً لأسباب أمنية.'
+            )
           );
         }
       })
@@ -70,7 +79,12 @@ export default function App() {
           } else {
             setSession(null);
             if (resolved.message) {
-              setAuthNotice(resolved.message);
+              setAuthNotice(
+                sanitizeUserFacingErrorMessage(
+                  resolved.message,
+                  'تعذر إتمام تسجيل الدخول حالياً، يرجى المحاولة مرة أخرى.'
+                )
+              );
             }
           }
           setAuthReady(true);
@@ -107,9 +121,6 @@ export default function App() {
           </div>
           <h1 className="text-xl font-extrabold">تم إيقاف البرنامج أمنياً</h1>
           <p className="text-sm text-slate-300 leading-relaxed">{integrityLocked}</p>
-          <p className="text-xs font-mono-num text-slate-500" dir="ltr">
-            {CANONICAL_PACKAGE_ID}
-          </p>
         </div>
       </div>
     );
@@ -117,11 +128,11 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen flex flex-col bg-slate-50/75 dark:bg-slate-950/80">
+      <div dir={dir} className="min-h-screen flex flex-col bg-slate-50/75 dark:bg-slate-950/80">
         <div className="relative flex-1 flex items-center justify-center p-6">
           <CrestBackground />
           <p className="relative z-10 text-sm font-semibold text-slate-600 dark:text-slate-300">
-            جاري الاتصال السحابي المباشر ببوابة المتفوقات...
+            {t.loadingCloud}
           </p>
         </div>
         <AppCreditsFooter />
@@ -130,8 +141,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col">
-      <div className="flex-1 min-w-0 w-full flex flex-col">
+    <div dir={dir} className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col print:block print:min-h-0 print:overflow-visible">
+      <div className="flex-1 min-w-0 w-full flex flex-col print:block print:min-h-0">
         {!session ? (
           <AuthScreen
             initialAuthError={authNotice}

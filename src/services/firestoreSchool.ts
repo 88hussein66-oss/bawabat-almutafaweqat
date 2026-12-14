@@ -33,6 +33,7 @@ import {
   appleProvider,
   auth,
   db,
+  getLegacyDefaultDbIfDifferent,
   googleProvider,
   handleFirestoreError,
 } from '../firebase';
@@ -44,6 +45,8 @@ import {
   type AdminAccount,
   type AdminRoleLevel,
   type AdminSummary,
+  type BirthdayCelebrationItem,
+  type BirthdayGreetingItem,
   type BulkStudentImportRow,
   CANONICAL_SCHOOL_NAME,
   type DayOfWeek,
@@ -72,9 +75,11 @@ import {
   findUsernameConflicts,
   generateReadableStudentPassword,
   generateUsernameSuggestions,
+  getZodiacSignFromDayMonth,
   isStudentImportHeaderName,
   normalizeImportedGradeLevel,
   normalizeImportedSection,
+  parseBirthDateParts,
   parseStudentImportRowsFromText,
   sha256HexSync,
   sortExams,
@@ -82,6 +87,7 @@ import {
   sortStudentsByGradeSectionName,
   sortWeeklySchedule,
   transliterateToUsernameBase,
+  validateBirthdayGreetingMessage,
   validateDirectMessageAttachment,
 } from '../utils/schoolLogic';
 
@@ -333,7 +339,7 @@ async function ensureNativeGoogleInitialized(): Promise<void> {
     if (platform === 'ios') {
       if (!iosClientId) {
         throw new Error(
-          'يتطلب تسجيل الدخول عبر Google في أجهزة iOS إضافة معرف عميل iOS في إعدادات تطبيق Google، يمكنكِ الدخول عبر Apple أو باسم المستخدم وكلمة المرور.'
+          'يتطلب تسجيل الدخول عبر Google على هذا الجهاز إعداداً إضافياً، يمكنكِ الدخول الآن عبر Apple أو باسم المستخدم وكلمة المرور.'
         );
       }
       await SocialLogin.initialize({
@@ -463,7 +469,7 @@ function isGisCompatibleBrowserOrigin(): boolean {
 }
 
 const UNREGISTERED_BROWSER_GOOGLE_ORIGIN_MESSAGE =
-  'لا يدعم المتصفح تسجيل الدخول بحساب Google على هذا الرابط لأنه غير مسجل في نطاقات المصادقة (origin_mismatch). لاختيار حسابات Gmail المتعددة مباشرة على الهاتف يرجى تثبيت تطبيق الأندرويد (APK) وتجربته منه، أو الدخول الآن باسم المستخدم وكلمة المرور.';
+  'لا يدعم المتصفح تسجيل الدخول عبر Google على هذا الرابط حالياً. يمكنكِ استخدام التطبيق المثبت على الهاتف أو الدخول الآن باسم المستخدم وكلمة المرور.';
 
 export async function signInWithGoogleAccount(): Promise<User> {
   const isNative = isNativeCapacitorRuntime();
@@ -498,12 +504,6 @@ export async function signInWithGoogleAccount(): Promise<User> {
       return cred.user;
     } catch (err: unknown) {
       const raw = err instanceof Error ? err.message : String(err ?? '');
-      const cleanSummary = raw
-        .replace(/https?:\/\/\S+/gi, '')
-        .replace(/total-research[^\s]*/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 140);
       const isConfigOrShaError =
         /NoCredential|no credentials|developer|sha-?1|28444|12500|DEVELOPER_ERROR|reauth failed|not configured|getAuthorizationResult|Failed to authorize|10:|\[16\]/i.test(
           raw
@@ -517,19 +517,19 @@ export async function signInWithGoogleAccount(): Promise<User> {
 
       if (isConfigOrShaError) {
         throw new Error(
-          `تعذر إتمام دخول Google من تطبيق الأندرويد لأن بصمة التوقيع (SHA-1) للتطبيق غير مسجلة في إعدادات Firebase/Google Cloud (${cleanSummary || 'SHA-1'}). يمكنكِ الدخول الآن باسم المستخدم وكلمة المرور الإدارية، أو تسجيل SHA-1 الظاهرة في ملخص البناء على GitHub.`
+          'تعذر إتمام تسجيل الدخول عبر Google من التطبيق حالياً، يمكنكِ الدخول الآن باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
         );
       }
       if (isUserCanceled) {
         throw new Error(
-          'تم إغلاق نافذة تسجيل الدخول عبر Google قبل إتمامها. إذا ظهر هذا بعد اختيار البريد الإلكتروني في تطبيق الهاتف، يرجى التأكد من تثبيت أحدث نسخة APK وإضافة بصمة SHA-1 للحزمة (iq.edu.abu_edwad_baneen) في Firebase، أو الدخول الآن باسم المستخدم وكلمة المرور.'
+          'تم إلغاء نافذة تسجيل الدخول عبر Google قبل إتمامها. يمكنكِ المحاولة مرة أخرى أو الدخول الآن باسم المستخدم وكلمة المرور.'
         );
       }
-      if (/يجب استخدام حساب Google|تعذر تهيئة|يتطلب تسجيل الدخول/.test(raw)) {
+      if (/يجب استخدام حساب Google|تعذر تهيئة|يتطلب تسجيل الدخول|تعذر استلام|تعذر الحصول/.test(raw)) {
         throw err instanceof Error ? err : new Error(raw);
       }
       throw new Error(
-        `تعذر تسجيل الدخول عبر Google داخل تطبيق الهاتف (${cleanSummary || 'خطأ غير متوقع'})، يمكنكِ الدخول باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.`
+        'تعذر تسجيل الدخول عبر Google حالياً، يمكنكِ الدخول الآن باسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.'
       );
     }
   }
@@ -643,7 +643,7 @@ export async function signInWithAppleAccount(): Promise<User> {
       err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
     if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
       throw new Error(
-        'يتطلب تسجيل الدخول عبر Apple تفعيل مزوّد «Apple» في إعدادات المصادقة لقاعدة البيانات، أو يمكنكِ الدخول باسم المستخدم وكلمة المرور أو عبر Google.'
+        'تسجيل الدخول عبر Apple غير متاح على هذا المتصفح حالياً، يمكنكِ الدخول باسم المستخدم وكلمة المرور أو عبر Google.'
       );
     }
     if (code === 'auth/account-exists-with-different-credential') {
@@ -977,6 +977,13 @@ async function resolveAuthenticatedSessionInternal(
           updatedAt: serverTimestamp(),
         });
       } else if (needsAdminUpgrade) {
+        let contactExists = false;
+        try {
+          const contactSnap = await getDoc(contactRef);
+          contactExists = contactSnap.exists();
+        } catch {
+          contactExists = false;
+        }
         batch.update(adminRef, {
           email,
           roleLevel: 'primary',
@@ -984,12 +991,25 @@ async function resolveAuthenticatedSessionInternal(
           active: true,
           updatedAt: serverTimestamp(),
         });
-        batch.update(contactRef, {
-          roleLevel: 'primary',
-          isPrimary: true,
-          active: true,
-          updatedAt: serverTimestamp(),
-        });
+        if (contactExists) {
+          batch.update(contactRef, {
+            roleLevel: 'primary',
+            isPrimary: true,
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(contactRef, {
+            id: canonicalAdminId,
+            schoolId: String(adminData?.schoolId || CANONICAL_SCHOOL_ID),
+            displayName,
+            roleLevel: 'primary',
+            isPrimary: true,
+            subjects: Array.isArray(adminData?.subjects) ? adminData.subjects.slice(0, 20).map(String) : [],
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
       if (!userDocData) {
         batch.set(userRef, {
@@ -1384,7 +1404,7 @@ export async function signInStudentWithCredentialsFirestore(
         err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
       if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
         throw new Error(
-          'يتطلب تسجيل الدخول باسم المستخدم وكلمة المرور تفعيل خيار «Anonymous / مجهول» في إعدادات المصادقة لقاعدة البيانات، أو استخدمي تسجيل الدخول ببريد Google أو Apple المسجل لدى الإدارة.'
+          'تعذر إتمام الدخول باسم المستخدم وكلمة المرور حالياً، يمكنكِ المحاولة مرة أخرى أو الدخول عبر البريد الإلكتروني المعتمد.'
         );
       }
       throw new Error('تعذر الاتصال بخدمة التحقق السحابية، يرجى المحاولة مرة أخرى.');
@@ -1519,7 +1539,7 @@ export async function signInAdminWithCredentialsFirestore(
         err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
       if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
         throw new Error(
-          'يتطلب تسجيل الدخول باسم المستخدم وكلمة المرور تفعيل خيار «Anonymous / مجهول» في إعدادات المصادقة، أو استخدمي تسجيل الدخول بالبريد المعتمد (Google أو Apple).'
+          'تعذر إتمام الدخول باسم المستخدم وكلمة المرور الإدارية حالياً، يمكنكِ المحاولة مرة أخرى أو الدخول بالبريد الإلكتروني المعتمد.'
         );
       }
       throw new Error('تعذر الاتصال بخدمة التحقق السحابية، يرجى المحاولة مرة أخرى.');
@@ -1658,6 +1678,8 @@ function mapStudentDoc(id: string, d: DocumentData): StudentProfile & {
     parentPhone: String(d.parentPhone || ''),
     notes: String(d.notes || ''),
     avatarUrl: hasAvatar ? `firestore:${id}:${tsToIso(d.updatedAt)}` : null,
+    birthDate: typeof d.birthDate === 'string' ? d.birthDate : '',
+    birthdayPublic: Boolean(d.birthdayPublic),
     messagingBlocked: Boolean(d.messagingBlocked),
     messagingBlockedReason: String(d.messagingBlockedReason || ''),
     createdAt: tsToIso(d.createdAt),
@@ -2391,12 +2413,19 @@ export function subscribeAdminLiveDashboard(
     )
   );
 
+  let triggeredLegacyRecovery = false;
+
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'students'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(500)),
+      query(collection(db, 'students'), limit(2000)),
       (snap) => {
         current.rawStudents = snap.docs.map((d) => mapStudentDoc(d.id, d.data()));
         emit();
+        if (!triggeredLegacyRecovery) {
+          triggeredLegacyRecovery = true;
+          const existingIds = new Set(snap.docs.map((d) => d.id));
+          void recoverLegacyDefaultStudentsIfAny(adminUid, existingIds);
+        }
       },
       (err) => reportError(err, 'students')
     )
@@ -2404,7 +2433,7 @@ export function subscribeAdminLiveDashboard(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'grades'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(1500)),
+      query(collection(db, 'grades'), limit(3000)),
       (snap) => {
         current.grades = snap.docs.map((d) => mapGradeDoc(d.id, d.data()));
         emit();
@@ -2415,11 +2444,7 @@ export function subscribeAdminLiveDashboard(
 
   unsubs.push(
     onSnapshot(
-      query(
-        collection(db, 'sectionSchedules'),
-        where('schoolId', '==', CANONICAL_SCHOOL_ID),
-        limit(500)
-      ),
+      query(collection(db, 'sectionSchedules'), limit(1000)),
       (snap) => {
         current.sectionSchedules = snap.docs.map((d) => mapSectionScheduleDoc(d.id, d.data()));
         emit();
@@ -2430,11 +2455,7 @@ export function subscribeAdminLiveDashboard(
 
   unsubs.push(
     onSnapshot(
-      query(
-        collection(db, 'scheduleImages'),
-        where('schoolId', '==', CANONICAL_SCHOOL_ID),
-        limit(200)
-      ),
+      query(collection(db, 'scheduleImages'), limit(400)),
       (snap) => {
         current.scheduleImages = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
         emit();
@@ -2445,7 +2466,7 @@ export function subscribeAdminLiveDashboard(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'schoolFiles'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(300)),
+      query(collection(db, 'schoolFiles'), limit(500)),
       (snap) => {
         current.schoolFiles = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
         emit();
@@ -2473,7 +2494,7 @@ export function subscribeAdminLiveDashboard(
   // so every supervisor/director/primary gets live cross-role username conflict & similarity detection.
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'admins'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(100)),
+      query(collection(db, 'admins'), limit(200)),
       (snap) => {
         current.adminCredentialEntries = snap.docs.map((d) => {
           const data = d.data();
@@ -2522,14 +2543,9 @@ export function subscribeAdminLiveDashboard(
   );
 
   if (canManageAdmins) {
-
     unsubs.push(
       onSnapshot(
-        query(
-          collection(db, 'adminInvites'),
-          where('schoolId', '==', CANONICAL_SCHOOL_ID),
-          limit(100)
-        ),
+        query(collection(db, 'adminInvites'), limit(200)),
         (snap) => {
           current.pendingInvites = snap.docs
             .map((d) => {
@@ -2571,7 +2587,7 @@ export function subscribeSelectedStudentPortal(
   student: StudentProfile,
   onPortal: (portal: StudentPortalData) => void
 ): () => void {
-  const schoolId = student.schoolId || CANONICAL_SCHOOL_ID;
+  const schoolId = CANONICAL_SCHOOL_ID;
   const state = {
     profile: student,
     grades: [] as GradeRecord[],
@@ -2681,14 +2697,14 @@ export function subscribeSelectedStudentPortal(
       }
     ),
     onSnapshot(
-      query(collection(db, 'schoolFiles'), where('schoolId', '==', schoolId), limit(300)),
+      query(collection(db, 'schoolFiles'), limit(400)),
       (snap) => {
         state.files = snap.docs.map((d) => mapSchoolFileDoc(d.id, d.data()));
         emit();
       }
     ),
     onSnapshot(
-      query(collection(db, 'scheduleImages'), where('schoolId', '==', schoolId), limit(200)),
+      query(collection(db, 'scheduleImages'), limit(300)),
       (snap) => {
         state.scheduleImages = snap.docs.map((d) => mapScheduleImageDoc(d.id, d.data()));
         emit();
@@ -3043,12 +3059,187 @@ export function subscribeStudentLivePortal(
   };
 }
 
+const legacyRecoveryCompletedUids = new Set<string>();
+let legacyRecoveryInFlight = false;
+
+async function recoverLegacyDefaultStudentsIfAny(
+  adminUid: string,
+  existingStudentIds: Set<string>
+): Promise<void> {
+  if (!adminUid || legacyRecoveryInFlight || legacyRecoveryCompletedUids.has(adminUid)) return;
+  const legacyDb = getLegacyDefaultDbIfDifferent();
+  if (!legacyDb) {
+    legacyRecoveryCompletedUids.add(adminUid);
+    return;
+  }
+
+  legacyRecoveryInFlight = true;
+  try {
+    const legacySnap = await getDocs(query(collection(legacyDb, 'students'), limit(1000)));
+    const recoveredStudentIds = new Set<string>(existingStudentIds);
+
+    if (!legacySnap.empty) {
+      const missingStudents = legacySnap.docs.filter(
+        (d) => !existingStudentIds.has(d.id) && /^[a-zA-Z0-9_-]{1,128}$/.test(d.id)
+      );
+
+      for (const d of missingStudents) {
+        const data = d.data();
+        const studentId = d.id;
+        const fullName = String(data.fullName || '').trim().slice(0, 80);
+        if (fullName.length < 2) continue;
+
+        const rawUser = String(data.username || '')
+          .trim()
+          .replace(/[^a-zA-Z0-9._-]/g, '');
+        const fallbackSlug = studentId.replace(/[^a-zA-Z0-9._-]/g, '').slice(-8) || 'student';
+        const username = (rawUser.length >= 3 ? rawUser : `st_${fallbackSlug}`).slice(0, 32);
+        const rawPass = String(data.accessCode || '').trim();
+        const accessCode = rawPass.length >= 4 ? rawPass.slice(0, 64) : generateReadableStudentPassword(8);
+        const rawClaimId =
+          typeof data.claimId === 'string' && /^[a-zA-Z0-9_-]{8,128}$/.test(data.claimId.trim())
+            ? data.claimId.trim()
+            : '';
+        const claimId = rawClaimId || sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
+
+        let claimExists = false;
+        try {
+          const claimSnap = await getDoc(doc(db, 'studentClaims', claimId));
+          claimExists = claimSnap.exists();
+        } catch {
+          claimExists = true;
+        }
+
+        const studentPayload = {
+          id: studentId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          schoolName: String(data.schoolName || CANONICAL_SCHOOL_NAME).trim().slice(0, 120) || CANONICAL_SCHOOL_NAME,
+          adminId: adminUid,
+          fullName,
+          gradeLevel: normalizeImportedGradeLevel(String(data.gradeLevel || ''), 'الثاني المتوسط').slice(0, 60),
+          section: normalizeImportedSection(String(data.section || ''), 'شعبة أ').slice(0, 30),
+          parentPhone: String(data.parentPhone || '').slice(0, 32),
+          notes: String(data.notes || '').slice(0, 1000),
+          username,
+          accessCode,
+          linkedEmail: String(data.linkedEmail || '').slice(0, 160),
+          linkedUid: String(data.linkedUid || '').slice(0, 128),
+          claimId,
+          hasAvatar: false,
+          messagingBlocked: Boolean(data.messagingBlocked),
+          messagingBlockedReason: String(data.messagingBlockedReason || '').slice(0, 300),
+          createdByUid: adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'students', studentId), studentPayload);
+          if (!claimExists) {
+            batch.set(doc(db, 'studentClaims', claimId), {
+              id: claimId,
+              studentId,
+              schoolId: CANONICAL_SCHOOL_ID,
+              claimType: 'code',
+              expectedEmail: '',
+              status: 'pending',
+              claimedByUid: '',
+              createdByUid: adminUid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+          recoveredStudentIds.add(studentId);
+        } catch {
+          // Try recovering the student document alone if claim collision occurred
+          try {
+            await setDoc(doc(db, 'students', studentId), studentPayload);
+            recoveredStudentIds.add(studentId);
+          } catch {
+            // Skip malformed legacy student record without blocking others
+          }
+        }
+      }
+    }
+
+    // Also recover missing legacy grades and sectionSchedules if present
+    try {
+      const [existingGradesSnap, legacyGradesSnap] = await Promise.all([
+        getDocs(query(collection(db, 'grades'), limit(3000))),
+        getDocs(query(collection(legacyDb, 'grades'), limit(2000))),
+      ]);
+      const existingGradeIds = new Set(existingGradesSnap.docs.map((g) => g.id));
+      for (const gDoc of legacyGradesSnap.docs) {
+        if (existingGradeIds.has(gDoc.id) || !/^[a-zA-Z0-9_-]{1,128}$/.test(gDoc.id)) continue;
+        const g = gDoc.data();
+        const studentId = String(g.studentId || '').trim();
+        if (!studentId || !recoveredStudentIds.has(studentId)) continue;
+        const subject = String(g.subject || '').trim().slice(0, 80);
+        const studentFullName = String(g.studentFullName || '').trim().slice(0, 80);
+        const gradeLevel = normalizeImportedGradeLevel(String(g.gradeLevel || ''), 'الثاني المتوسط').slice(0, 60);
+        const section = normalizeImportedSection(String(g.section || ''), 'شعبة أ').slice(0, 30);
+        const term = String(g.term || 'الفصل الأول').trim().slice(0, 60);
+        const score = Number(g.score ?? 0);
+        const maxScore = Number(g.maxScore ?? 100);
+        if (
+          subject.length < 2 ||
+          studentFullName.length < 2 ||
+          term.length < 2 ||
+          !Number.isFinite(score) ||
+          !Number.isFinite(maxScore) ||
+          score < 0 ||
+          maxScore <= 0 ||
+          maxScore > 1000 ||
+          score > maxScore
+        ) {
+          continue;
+        }
+        try {
+          await setDoc(doc(db, 'grades', gDoc.id), {
+            id: gDoc.id,
+            schoolId: CANONICAL_SCHOOL_ID,
+            studentId,
+            studentFullName,
+            gradeLevel,
+            section,
+            subject,
+            score,
+            maxScore,
+            term,
+            teacherNote: String(g.teacherNote || '').slice(0, 400),
+            createdByAdminId: adminUid,
+            createdByAdminName: String(g.createdByAdminName || 'إدارة المدرسة').slice(0, 80) || 'إدارة المدرسة',
+            createdByAdminRole:
+              g.createdByAdminRole === 'primary' || g.createdByAdminRole === 'director'
+                ? g.createdByAdminRole
+                : 'supervisor',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Skip invalid grade record cleanly
+        }
+      }
+    } catch {
+      // Ignore if legacy grades collection does not exist
+    }
+
+    legacyRecoveryCompletedUids.add(adminUid);
+  } catch {
+    // Silent no-op if legacy (default) database does not exist or rules disallow read
+  } finally {
+    legacyRecoveryInFlight = false;
+  }
+}
+
 // ---------- Authoritative Cross-Role Credential Index Fetch ----------
 async function fetchSchoolCredentialIndexFirestore(): Promise<AccountCredentialIndexEntry[]> {
   try {
     const [studentsSnap, adminsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'students'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(2000))),
-      getDocs(query(collection(db, 'admins'), where('schoolId', '==', CANONICAL_SCHOOL_ID), limit(200))),
+      getDocs(query(collection(db, 'students'), limit(2000))),
+      getDocs(query(collection(db, 'admins'), limit(200))),
     ]);
 
     const entries: AccountCredentialIndexEntry[] = [];
@@ -3114,7 +3305,14 @@ export async function createStudentsBulkFirestore(input: {
 
     const base = transliterateToUsernameBase(fullName);
     const suggestions = generateUsernameSuggestions(base, fullName, taken, 1);
-    const username = suggestions[0] || `${base.slice(0, 22)}_${Math.floor(Math.random() * 900 + 100)}`;
+    let username = suggestions[0] || '';
+    if (!username || taken.has(username.toLowerCase())) {
+      let attempt = 100;
+      do {
+        username = `${base.slice(0, 22)}_${attempt}`;
+        attempt += 1;
+      } while (taken.has(username.toLowerCase()));
+    }
     taken.add(username.toLowerCase());
     const accessCode = generateReadableStudentPassword(8);
     const studentId = createSafeId('st');
@@ -3270,14 +3468,22 @@ export async function createSingleStudentFirestore(input: {
   let username = explicitUsername;
   if (explicitUsername) {
     const userConflict = findUsernameConflicts(explicitUsername, credentialIndex);
-    if (userConflict.exactMatch) {
+    if (userConflict.exactMatch || taken.has(explicitUsername.toLowerCase())) {
       const alert = buildUsernameConflictAlert(userConflict);
       throw new Error(alert?.text || 'اسم المستخدم مستخدم مسبقاً.');
     }
   } else {
-    username =
-      generateUsernameSuggestions(fullName, fullName, taken, 1)[0] ||
-      `${transliterateToUsernameBase(fullName)}_${Math.floor(Math.random() * 900 + 100)}`;
+    const suggested = generateUsernameSuggestions(fullName, fullName, taken, 1)[0] || '';
+    if (suggested && !taken.has(suggested.toLowerCase())) {
+      username = suggested;
+    } else {
+      const base = transliterateToUsernameBase(fullName);
+      let attempt = 100;
+      do {
+        username = `${base.slice(0, 22)}_${attempt}`;
+        attempt += 1;
+      } while (taken.has(username.toLowerCase()));
+    }
   }
 
   const explicitCode = (input.accessCode ?? '').trim();
@@ -3382,7 +3588,15 @@ export async function regenerateStudentCredentialsFirestore(
   }
   if (!snapData) throw new Error('تعذر العثور على سجل الطالبة.');
 
-  const username = String(snapData.username || transliterateToUsernameBase(String(snapData.fullName)));
+  let username = String(snapData.username || '').trim();
+  if (!username) {
+    const credentialIndex = await fetchSchoolCredentialIndexFirestore();
+    const taken = new Set(credentialIndex.map((entry) => entry.usernameLower).filter(Boolean));
+    const fullName = String(snapData.fullName || 'student');
+    username =
+      generateUsernameSuggestions(fullName, fullName, taken, 1)[0] ||
+      `${transliterateToUsernameBase(fullName)}_${Math.floor(Math.random() * 9000 + 1000)}`;
+  }
   const explicitCode = (newAccessCode ?? '').trim();
   const accessCode = explicitCode || generateReadableStudentPassword(8);
   const newClaimId = sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
@@ -3488,7 +3702,7 @@ export async function updateStudentProfileFirestore(
   const credChanged =
     nextUsername !== String(cur.username) || nextAccessCode !== String(cur.accessCode);
 
-  if (usernameChanged && nextUsername) {
+  if (nextUsername) {
     const credentialIndex = await fetchSchoolCredentialIndexFirestore();
     const userConflict = findUsernameConflicts(nextUsername, credentialIndex, studentId);
     if (userConflict.exactMatch) {
@@ -3582,15 +3796,20 @@ export async function deleteStudentFirestore(studentId: string): Promise<void> {
     const linkedUid = stData ? String(stData.linkedUid || '') : '';
     const claimId = stData ? String(stData.claimId || '') : '';
     const linkedEmail = stData ? normalizeEmail(String(stData.linkedEmail || '')) : '';
-    const [gradesSnap, schedSnap, examsSnap, noticesSnap] = await Promise.all([
+    const [gradesSnap, schedSnap, examsSnap, noticesSnap, bdayGreetingsSnap] = await Promise.all([
       getDocs(query(collection(db, 'grades'), where('studentId', '==', studentId), limit(300))),
       getDocs(query(collection(db, 'studentSchedules'), where('studentId', '==', studentId), limit(150))),
       getDocs(query(collection(db, 'exams'), where('studentId', '==', studentId), limit(150))),
       getDocs(query(collection(db, 'notices'), where('studentId', '==', studentId), limit(200))),
+      getDocs(
+        query(collection(db, 'birthdayCelebrations', studentId, 'greetings'), limit(300))
+      ).catch(() => null),
     ]);
 
     const refs = [
       doc(db, 'students', studentId),
+      doc(db, 'birthdayCelebrations', studentId),
+      ...(bdayGreetingsSnap ? bdayGreetingsSnap.docs.map((d) => d.ref) : []),
       ...gradesSnap.docs.map((d) => d.ref),
       ...schedSnap.docs.map((d) => d.ref),
       ...examsSnap.docs.map((d) => d.ref),
@@ -4627,5 +4846,215 @@ export async function deleteAdminAccountFirestore(adminId: string): Promise<void
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `admins/${adminId}`);
+  }
+}
+
+// ---------- Student Birthday Profile & Public Birthday Wishes ----------
+function mapBirthdayCelebrationDoc(id: string, d: DocumentData): BirthdayCelebrationItem {
+  return {
+    id,
+    studentId: String(d.studentId || id),
+    schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
+    fullName: String(d.fullName || ''),
+    gradeLevel: String(d.gradeLevel || ''),
+    section: String(d.section || ''),
+    birthMonth: Number(d.birthMonth ?? 1),
+    birthDay: Number(d.birthDay ?? 1),
+    zodiacSign: String(d.zodiacSign || ''),
+    isPublic: Boolean(d.isPublic),
+    updatedAt: tsToIso(d.updatedAt),
+  };
+}
+
+function mapBirthdayGreetingDoc(id: string, d: DocumentData): BirthdayGreetingItem {
+  return {
+    id,
+    schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
+    targetStudentId: String(d.targetStudentId || ''),
+    senderUid: String(d.senderUid || ''),
+    senderRole: d.senderRole === 'admin' ? 'admin' : 'student',
+    senderName: String(d.senderName || ''),
+    senderGradeInfo: String(d.senderGradeInfo || ''),
+    message: String(d.message || ''),
+    celebrationYear: Number(d.celebrationYear ?? new Date().getFullYear()),
+    createdAt: tsToIso(d.createdAt),
+  };
+}
+
+export async function updateOwnStudentBirthdayProfileFirestore(input: {
+  studentId: string;
+  schoolId?: string | null;
+  fullName: string;
+  gradeLevel: string;
+  section: string;
+  birthDate: string;
+  birthdayPublic: boolean;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+
+  const cleanBirthDate = input.birthDate.trim();
+  let parsedParts: { year: number; month: number; day: number } | null = null;
+  if (cleanBirthDate.length > 0) {
+    parsedParts = parseBirthDateParts(cleanBirthDate);
+    if (!parsedParts) {
+      throw new Error('تاريخ الميلاد المحدد غير صحيح. يرجى اختيار اليوم والشهر والسنة بدقة.');
+    }
+  }
+
+  const nextPublic = Boolean(parsedParts && input.birthdayPublic);
+  const schoolId = (input.schoolId || CANONICAL_SCHOOL_ID).slice(0, 64);
+
+  try {
+    await updateDoc(doc(db, 'students', input.studentId), {
+      birthDate: cleanBirthDate,
+      birthdayPublic: nextPublic,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${input.studentId}`);
+  }
+
+  const celebrationRef = doc(db, 'birthdayCelebrations', input.studentId);
+  if (parsedParts && nextPublic) {
+    const zodiac = getZodiacSignFromDayMonth(parsedParts.month, parsedParts.day);
+    try {
+      await setDoc(celebrationRef, {
+        id: input.studentId,
+        studentId: input.studentId,
+        schoolId,
+        fullName: input.fullName.trim().slice(0, 80),
+        gradeLevel: input.gradeLevel.trim().slice(0, 60) || 'غير محدد',
+        section: input.section.trim().slice(0, 30) || 'شعبة أ',
+        birthMonth: parsedParts.month,
+        birthDay: parsedParts.day,
+        zodiacSign: zodiac ? zodiac.arabicName.slice(0, 40) : '',
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `birthdayCelebrations/${input.studentId}`);
+    }
+  } else {
+    try {
+      const existingSnap = await getDoc(celebrationRef).catch(() => null);
+      if (existingSnap && existingSnap.exists()) {
+        await deleteDoc(celebrationRef);
+      }
+    } catch {
+      // Non-fatal if already removed or inaccessible
+    }
+  }
+}
+
+export function subscribePublicBirthdayCelebrationsFirestore(
+  onUpdate: (items: BirthdayCelebrationItem[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'birthdayCelebrations'), where('isPublic', '==', true), limit(300)),
+    (snap) => {
+      onUpdate(snap.docs.map((d) => mapBirthdayCelebrationDoc(d.id, d.data())));
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'birthdayCelebrations');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeBirthdayGreetingsFirestore(
+  targetStudentId: string,
+  onUpdate: (items: BirthdayGreetingItem[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!targetStudentId) {
+    onUpdate([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, 'birthdayCelebrations', targetStudentId, 'greetings'), limit(200)),
+    (snap) => {
+      const mapped = snap.docs
+        .map((d) => mapBirthdayGreetingDoc(d.id, d.data()))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onUpdate(mapped);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(
+          err,
+          OperationType.LIST,
+          `birthdayCelebrations/${targetStudentId}/greetings`
+        );
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function sendBirthdayGreetingFirestore(input: {
+  targetStudentId: string;
+  schoolId?: string | null;
+  senderRole: 'student' | 'admin';
+  senderName: string;
+  senderGradeInfo: string;
+  message: string;
+  celebrationYear?: number;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  const msgErr = validateBirthdayGreetingMessage(input.message);
+  if (msgErr) throw new Error(msgErr);
+
+  const greetingId = createSafeId('bday');
+  const year =
+    input.celebrationYear && Number.isInteger(input.celebrationYear)
+      ? Math.min(2100, Math.max(2020, input.celebrationYear))
+      : new Date().getFullYear();
+
+  try {
+    await setDoc(
+      doc(db, 'birthdayCelebrations', input.targetStudentId, 'greetings', greetingId),
+      {
+        id: greetingId,
+        schoolId: (input.schoolId || CANONICAL_SCHOOL_ID).slice(0, 64),
+        targetStudentId: input.targetStudentId,
+        senderUid: uid,
+        senderRole: input.senderRole,
+        senderName: input.senderName.trim().slice(0, 80) || 'مستخدم البوابة',
+        senderGradeInfo: input.senderGradeInfo.trim().slice(0, 80),
+        message: input.message.trim().slice(0, 300),
+        celebrationYear: year,
+        createdAt: serverTimestamp(),
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.CREATE,
+      `birthdayCelebrations/${input.targetStudentId}/greetings/${greetingId}`
+    );
+  }
+}
+
+export async function deleteBirthdayGreetingFirestore(
+  targetStudentId: string,
+  greetingId: string
+): Promise<void> {
+  try {
+    await deleteDoc(
+      doc(db, 'birthdayCelebrations', targetStudentId, 'greetings', greetingId)
+    );
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.DELETE,
+      `birthdayCelebrations/${targetStudentId}/greetings/${greetingId}`
+    );
   }
 }

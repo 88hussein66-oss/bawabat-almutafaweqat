@@ -51,7 +51,7 @@ export function verifyPackageIntegrityFromValues(
         packageName,
         packageId,
         brandName,
-        reason: 'تم إيقاف البرنامج أمنياً بسبب تغيير غير مصرح به في اسم الحزمة (Package Name).',
+        reason: 'تم إيقاف البرنامج مؤقتاً لأسباب أمنية.',
       };
 }
 
@@ -81,7 +81,7 @@ export function verifyServerPackageIntegrity(): IntegrityCheckResult {
       packageName: '',
       packageId: CANONICAL_PACKAGE_ID,
       brandName: CANONICAL_BRAND_NAME,
-      reason: 'تعذر التحقق من ملفات هوية الحزمة.',
+      reason: 'تعذر التحقق من صلاحية تشغيل البوابة حالياً.',
     };
   }
 }

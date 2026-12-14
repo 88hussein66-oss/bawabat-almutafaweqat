@@ -8,6 +8,7 @@ import {
   buildUsernameConflictAlert,
   buildVersionedAssetUrl,
   buildWebAppManifestPayload,
+  calculateAgeDetails,
   calculateGradeSummary,
   canViewerSeeDirectMessage,
   checkLoginRoleTabAccess,
@@ -20,24 +21,33 @@ import {
   evaluateInstantAutoSync,
   filterVisibleStudentDirectMessages,
   findUsernameConflicts,
+  formatBirthDateIso,
   formatFileSize,
   generateReadableStudentPassword,
   generateUsernameSuggestions,
+  getDailyZodiacHoroscope,
   getDaysUntilExam,
   getGradeTermCategoryLabel,
+  getNextBirthdayInfo,
   getPerformanceLevelKey,
   getPerformanceLevelLabel,
   getStudentDirectMessageDeleteCapability,
+  getZodiacSignByKey,
+  getZodiacSignFromDayMonth,
   groupStudentsByGradeAndSection,
   isAllowedAvatarImageFile,
   isAllowedUploadFile,
+  isBirthdayMatchingDate,
   isImageMimeType,
+  isValidBirthDateParts,
   normalizeImportedGradeLevel,
   normalizeUploadMimeType,
+  parseBirthDateParts,
   parseGradeNumber,
   parseStudentImportRowsFromText,
   reconcileOnlineReleaseState,
   resolveRealtimeSyncPlan,
+  sanitizeUserFacingErrorMessage,
   sealEndpointUrl,
   sealTransportEnvelope,
   sha256HexSync,
@@ -49,11 +59,13 @@ import {
   unsealEndpointUrl,
   unsealTransportEnvelope,
   validateAdminInput,
+  validateBirthdayGreetingMessage,
   validateCredentialChangeInput,
   validateDirectMessageAttachment,
   validateDirectMessageInput,
   validateGradeInput,
   validateStudentInput,
+  ZODIAC_SIGN_KEYS,
   type AccountCredentialIndexEntry,
   type DirectMessageItem,
   type ExamScheduleItem,
@@ -61,6 +73,14 @@ import {
   type NoticeItem,
   type WeeklyScheduleItem,
 } from './schoolLogic';
+import {
+  formatLocalizedDateParts,
+  getHtmlLangCode,
+  getLanguageDirection,
+  getLocalizedZodiacDetails,
+  getTranslations,
+  localizeAdminRole,
+} from './i18n';
 import { verifyPackageIntegrityFromValues } from '../../server/integrity';
 import { hashUsername } from '../../server/auth';
 
@@ -1046,3 +1066,171 @@ test('hidden direct messages and optimistic read sets prevent unread badge blink
   assert.equal(countUnreadDirectMessagesForStudent(msgs, new Set(['m3'])), 0);
 });
 
+test('sanitizeUserFacingErrorMessage strips all Firebase, package ID, SHA-1, APK, anonymous, and raw JSON leaks', () => {
+  const fallback = 'تعذر إتمام العملية حالياً، يرجى المحاولة مرة أخرى.';
+
+  // Raw FirestoreErrorInfo JSON permission error
+  const jsonPerm = JSON.stringify({
+    error: 'Missing or insufficient permissions.',
+    operationType: 'write',
+    path: 'studentAvatars/st_mxd7pklh_e87a9fabc81a4a',
+    authInfo: { userId: '8lkA7OORuSc27bSng5CDt3GkZPA3', isAnonymous: true },
+  });
+  const sanitizedPerm = sanitizeUserFacingErrorMessage(new Error(jsonPerm), fallback);
+  assert.doesNotMatch(sanitizedPerm, /studentAvatars|authInfo|operationType|Anonymous|permissions|8lkA/i);
+  assert.match(sanitizedPerm, /صلاحيات/);
+
+  // Leaked SHA-1 / Firebase / APK / Package ID banner from screenshot
+  const leakedBanner =
+    'تم إغلاق نافذة تسجيل الدخول عبر Google قبل إتمامها. يرجى التأكد من تثبيت أحدث نسخة APK وإضافة بصمة SHA-1 للحزمة (iq.edu.abu_edwad_baneen) في Firebase.';
+  const sanitizedBanner = sanitizeUserFacingErrorMessage(new Error(leakedBanner), fallback);
+  assert.equal(sanitizedBanner, fallback);
+  assert.doesNotMatch(sanitizedBanner, /APK|SHA-1|iq\.edu|abu_edwad|Firebase/i);
+
+  // Anonymous auth / database / origin_mismatch / raw English errors
+  assert.equal(
+    sanitizeUserFacingErrorMessage('تفعيل خيار Anonymous / مجهول في قاعدة البيانات', fallback),
+    fallback
+  );
+  assert.equal(
+    sanitizeUserFacingErrorMessage('origin_mismatch total-research-291ww.firebaseapp.com', fallback),
+    fallback
+  );
+  assert.equal(
+    sanitizeUserFacingErrorMessage('TypeError: Cannot read properties of undefined', fallback),
+    fallback
+  );
+
+  // Legitimate Arabic user-facing messages are preserved cleanly
+  const friendly = 'هذا البريد الإلكتروني غير مسجل من قبل الإدارة أو المشرف.';
+  assert.equal(sanitizeUserFacingErrorMessage(new Error(friendly), fallback), friendly);
+});
+
+test('birthdate validation, exact age, next birthday countdown, and leap-day handling', () => {
+  const ref = new Date(2026, 11, 13); // 2026-12-13
+  assert.equal(isValidBirthDateParts(2011, 5, 20, ref), true);
+  assert.equal(isValidBirthDateParts(2008, 2, 29, ref), true);
+  assert.equal(isValidBirthDateParts(2009, 2, 29, ref), false); // 2009 not leap year
+  assert.equal(isValidBirthDateParts(2027, 1, 1, ref), false); // future date
+
+  assert.equal(formatBirthDateIso(2011, 5, 4), '2011-05-04');
+  assert.deepEqual(parseBirthDateParts('2011-05-04', ref), { year: 2011, month: 5, day: 4 });
+  assert.equal(parseBirthDateParts('2009-02-29', ref), null);
+
+  const age = calculateAgeDetails('2011-05-04', ref);
+  assert.ok(age);
+  assert.equal(age.years, 15);
+  assert.equal(age.months, 7);
+  assert.equal(age.days, 9);
+  assert.match(age.formattedArabic, /15 سنة/);
+
+  // Upcoming birthday next year (2027-05-04)
+  const nextBday = getNextBirthdayInfo('2011-05-04', ref);
+  assert.ok(nextBday);
+  assert.equal(nextBday.isBirthdayToday, false);
+  assert.equal(nextBday.turningAge, 16);
+  assert.equal(nextBday.nextBirthdayIso, '2027-05-04');
+  assert.ok(nextBday.daysUntil > 100 && nextBday.daysUntil < 200);
+
+  // Exact birthday today
+  const todayBday = getNextBirthdayInfo('2012-12-13', ref);
+  assert.ok(todayBday);
+  assert.equal(todayBday.isBirthdayToday, true);
+  assert.equal(todayBday.daysUntil, 0);
+  assert.equal(todayBday.turningAge, 14);
+  assert.equal(isBirthdayMatchingDate(12, 13, ref), true);
+  assert.equal(isBirthdayMatchingDate(12, 14, ref), false);
+});
+
+test('zodiac catalog boundaries, daily horoscope determinism, and birthday greeting validation', () => {
+  assert.equal(getZodiacSignFromDayMonth(3, 21)?.key, 'aries');
+  assert.equal(getZodiacSignFromDayMonth(4, 19)?.key, 'aries');
+  assert.equal(getZodiacSignFromDayMonth(4, 20)?.key, 'taurus');
+  assert.equal(getZodiacSignFromDayMonth(12, 22)?.key, 'capricorn');
+  assert.equal(getZodiacSignFromDayMonth(1, 19)?.key, 'capricorn');
+  assert.equal(getZodiacSignFromDayMonth(1, 20)?.key, 'aquarius');
+  assert.equal(getZodiacSignFromDayMonth(13, 1), null);
+
+  const leo = getZodiacSignFromDayMonth(8, 10)!;
+  assert.equal(leo.arabicName, 'برج الأسد');
+  const h1 = getDailyZodiacHoroscope(leo, new Date(2026, 11, 13));
+  const h2 = getDailyZodiacHoroscope(leo, new Date(2026, 11, 13));
+  const hNext = getDailyZodiacHoroscope(leo, new Date(2026, 11, 14));
+  assert.deepEqual(h1, h2);
+  assert.equal(h1.dateIso, '2026-12-13');
+  assert.equal(hNext.dateIso, '2026-12-14');
+  assert.ok(h1.overview.length > 10 && h1.studyTip.length > 10);
+
+  assert.ok(validateBirthdayGreetingMessage(' ')) ;
+  assert.ok(validateBirthdayGreetingMessage('أ'.repeat(301)));
+  assert.equal(validateBirthdayGreetingMessage('كل عام وأنتِ بألف خير وتفوق دائم!'), null);
+});
+
+test('cross-role username uniqueness catches duplicates across student and admin accounts case-insensitively', () => {
+  const index: AccountCredentialIndexEntry[] = [
+    {
+      id: 'adm_1',
+      role: 'supervisor',
+      displayName: 'الست شهرزاد',
+      usernameLower: 'shahrazad_admin',
+      rawUsername: 'Shahrazad_Admin',
+    },
+    {
+      id: 'st_1',
+      role: 'student',
+      displayName: 'زينب علي',
+      usernameLower: 'zainab_ali',
+      rawUsername: 'zainab_ali',
+    },
+  ];
+
+  // Student tries to take supervisor username with different casing -> exact match!
+  const crossConflict = findUsernameConflicts('SHAHRAZAD_ADMIN', index);
+  assert.equal(crossConflict.exactMatch?.id, 'adm_1');
+  const crossAlert = buildUsernameConflictAlert(crossConflict);
+  assert.equal(crossAlert?.type, 'exact');
+
+  // Admin tries to take student username -> exact match!
+  const adminVsStudent = findUsernameConflicts('Zainab_Ali', index);
+  assert.equal(adminVsStudent.exactMatch?.id, 'st_1');
+
+  // Editing own account ignores self ID
+  assert.equal(findUsernameConflicts('zainab_ali', index, 'st_1').exactMatch, null);
+
+  // Suggestions skip both student and admin usernames
+  const suggestions = generateUsernameSuggestions('zainab_ali', 'زينب علي', [
+    'shahrazad_admin',
+    'zainab_ali',
+  ]);
+  assert.equal(suggestions.includes('zainab_ali'), false);
+  assert.equal(suggestions.includes('shahrazad_admin'), false);
+  assert.ok(suggestions.length >= 3);
+});
+
+test('trilingual i18n (ar/en/ku) resolves directions, HTML lang codes, zodiac traits, and date formatting', () => {
+  assert.equal(getLanguageDirection('ar'), 'rtl');
+  assert.equal(getLanguageDirection('en'), 'ltr');
+  assert.equal(getLanguageDirection('ku'), 'rtl');
+
+  assert.equal(getHtmlLangCode('ar'), 'ar');
+  assert.equal(getHtmlLangCode('en'), 'en');
+  assert.equal(getHtmlLangCode('ku'), 'ckb');
+
+  assert.equal(ZODIAC_SIGN_KEYS.length, 12);
+  assert.equal(getZodiacSignByKey('leo')?.arabicName, 'برج الأسد');
+  assert.equal(getZodiacSignByKey('invalid'), null);
+
+  assert.equal(getLocalizedZodiacDetails('leo', 'en').name, 'Leo');
+  assert.equal(getLocalizedZodiacDetails('leo', 'ku').name, 'بورجی شێر');
+  assert.equal(formatLocalizedDateParts(2026, 4, 15, 'en'), 'April 15, 2026');
+  assert.equal(localizeAdminRole('supervisor', 'en', false), 'Supervisor / Teacher');
+  assert.equal(localizeAdminRole('director', 'ku', false), 'بەڕێوەبەری قوتابخانە');
+  assert.ok(getTranslations('ku').tabProfile.length > 0);
+
+  const receivedFromAdminCap = getStudentDirectMessageDeleteCapability({
+    senderRole: 'admin',
+    isReadByAdmin: true,
+  });
+  assert.equal(receivedFromAdminCap.canUnsendForBoth, false);
+  assert.equal(receivedFromAdminCap.canDeleteForSelfOnly, true);
+});

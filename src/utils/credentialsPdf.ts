@@ -530,9 +530,10 @@ export async function downloadPrintableCredentialsHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
 <title>${escapeHtml(options.schoolName)} — ستيكرات الدخول</title>
 <style>
-  @page { size: A4 portrait; margin: 8mm; }
+  @page { size: A4 portrait; margin: 7mm; }
   * { box-sizing: border-box; }
-  body { font-family: Tahoma, Arial, sans-serif; margin: 0; padding: 12px; background: #f1f5f9; color: #0f172a; -webkit-text-size-adjust: 100%; }
+  html, body { height: auto; margin: 0; padding: 0; }
+  body { font-family: Tahoma, Arial, sans-serif; padding: 12px; background: #f1f5f9; color: #0f172a; -webkit-text-size-adjust: 100%; }
   .toolbar { position: sticky; top: 8px; z-index: 20; margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.96); border: 1px solid #cbd5e1; box-shadow: 0 4px 16px rgba(15,23,42,0.08); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
   .toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .btn { background: #0f4c81; color: #fff; border: 0; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: bold; cursor: pointer; }
@@ -542,40 +543,48 @@ export async function downloadPrintableCredentialsHtml(
   .viewport { overflow: auto; -webkit-overflow-scrolling: touch; padding-bottom: 24px; }
   .sheets-wrap { transform-origin: top right; transition: transform 0.12s ease; }
   body.a4-mode .sheets-wrap { width: 780px; }
-  .sheet { page-break-after: always; margin: 0 auto 16px; max-width: 980px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; }
-  .sheet:last-child { page-break-after: auto; }
-  .hdr { background: #0f4c81; color: #fff; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
-  .hdr h1 { margin: 0; font-size: 14px; }
-  .sub { font-size: 11px; color: #e0f2fe; margin-top: 2px; }
-  .meta-r { font-size: 11px; font-family: monospace; color: #bae6fd; }
-  .grid { display: grid; gap: 8px; }
-  .cols-2 { grid-template-columns: 1fr; }
-  .cols-3 { grid-template-columns: 1fr; }
-  @media (min-width: 600px) {
-    .cols-2, .cols-3 { grid-template-columns: repeat(2, 1fr); }
+  .sheet { break-after: page; page-break-after: always; margin: 0 auto 16px; max-width: 980px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; }
+  .sheet:last-child { break-after: auto; page-break-after: auto; }
+  .hdr { background: #0f4c81; color: #fff; padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+  .hdr h1 { margin: 0; font-size: 13px; }
+  .sub { font-size: 10.5px; color: #e0f2fe; margin-top: 2px; }
+  .meta-r { font-size: 10.5px; font-family: monospace; color: #bae6fd; }
+  .grid { display: grid; gap: 7px; }
+  .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 310px) {
+    .cols-2, .cols-3 { grid-template-columns: 1fr; }
   }
-  @media (min-width: 960px) {
-    .cols-2 { grid-template-columns: repeat(2, 1fr); }
-    .cols-3 { grid-template-columns: repeat(3, 1fr); }
+  @media (min-width: 680px) {
+    .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
-  body.a4-mode .cols-2 { grid-template-columns: repeat(2, 1fr); }
-  body.a4-mode .cols-3 { grid-template-columns: repeat(3, 1fr); }
-  .sticker { border: 1.5px dashed #64748b; border-radius: 8px; padding: 8px 10px; break-inside: avoid; background: #fff; }
-  .sticker.micro_24 { padding: 6px 8px; }
-  .band { background: #f1f5f9; color: #0f4c81; font-size: 11px; font-weight: bold; padding: 3px 6px; border-radius: 4px; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .name { font-weight: bold; font-size: 13px; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sticker.micro_24 .name { font-size: 12px; margin-bottom: 4px; }
-  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding-top: 4px; border-top: 1px dashed #cbd5e1; }
-  .row strong { font-family: monospace; color: #0f4c81; direction: ltr; }
+  body.a4-mode .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.a4-mode .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sticker { border: 1.5px dashed #64748b; border-radius: 8px; padding: 7px 9px; break-inside: avoid; page-break-inside: avoid; background: #fff; min-width: 0; }
+  .sticker.micro_24 { padding: 5px 7px; }
+  .band { background: #f1f5f9; color: #0f4c81; font-size: 10.5px; font-weight: bold; padding: 2.5px 6px; border-radius: 4px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .name { font-weight: bold; font-size: 12.5px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sticker.micro_24 .name { font-size: 11.5px; margin-bottom: 3px; }
+  .row { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; padding-top: 3px; border-top: 1px dashed #cbd5e1; }
+  .row strong { font-family: monospace; color: #0f4c81; direction: ltr; overflow: hidden; text-overflow: ellipsis; }
   .row strong.pw { color: #047857; }
   @media print {
     .toolbar { display: none !important; }
-    body { margin: 0; padding: 0; background: #fff; }
-    .viewport { overflow: visible; padding: 0; }
+    html, body { width: 100% !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: #fff !important; overflow: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .viewport { overflow: visible !important; padding: 0 !important; }
     .sheets-wrap { transform: none !important; width: auto !important; }
-    .sheet { margin: 0; border: 0; padding: 0; max-width: none; border-radius: 0; }
-    .cols-2 { grid-template-columns: repeat(2, 1fr) !important; }
-    .cols-3 { grid-template-columns: repeat(3, 1fr) !important; }
+    .sheet { margin: 0 !important; border: 0 !important; padding: 0 !important; max-width: none !important; border-radius: 0 !important; break-after: page; page-break-after: always; }
+    .sheet:last-child { break-after: auto; page-break-after: auto; }
+    .hdr { padding: 6px 10px !important; margin-bottom: 6px !important; }
+    .grid { gap: 5px !important; }
+    .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+    .sticker { padding: 5px 7px !important; }
+    .sticker.micro_24 { padding: 4px 6px !important; }
+    .band { font-size: 9.5px !important; padding: 2px 5px !important; margin-bottom: 3px !important; }
+    .name { font-size: 11px !important; margin-bottom: 3px !important; }
+    .row { font-size: 10px !important; padding-top: 2px !important; }
   }
 </style>
 </head>

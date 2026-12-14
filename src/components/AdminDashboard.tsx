@@ -59,6 +59,7 @@ import {
   isAllowedUploadFile,
   isImageMimeType,
   parseGradeNumber,
+  sanitizeUserFacingErrorMessage,
   sortWeeklySchedule,
   summarizeStudentLevels,
   validateDirectMessageInput,
@@ -111,11 +112,15 @@ import {
   uploadScheduleImageFirestore,
   uploadSchoolFileFirestore,
 } from '../services/firestoreSchool';
+import { useLanguage } from '../hooks/useLanguage';
+import { localizeAdminRole } from '../utils/i18n';
 import { AdminCredentialsDirectory } from './AdminCredentialsDirectory';
 import { AdminStudentEditor } from './AdminStudentEditor';
+import { BirthdayCelebrationsBoard } from './BirthdayCelebrationsBoard';
 import { CrestBackground } from './CrestBackground';
 import { DeveloperContactBar } from './DeveloperContactBar';
 import { FilePreviewImage } from './FilePreviewImage';
+import { LanguageToggle } from './LanguageToggle';
 import { SchoolCrest } from './SchoolCrest';
 import { StudentAvatar } from './StudentAvatar';
 import { ThemeToggle } from './ThemeToggle';
@@ -153,6 +158,7 @@ type AdminSection =
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   token,
   adminId,
+  schoolId,
   adminDisplayName,
   adminEmail = '',
   schoolName,
@@ -161,8 +167,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateAdminContext,
   onLogout,
 }) => {
+  const { language, t, dir, intlLocale } = useLanguage();
   const canManageAdmins = isPrimary || roleLevel === 'director';
-  const activeSchoolName = CANONICAL_SCHOOL_NAME;
+  const activeSchoolName = t.schoolName || CANONICAL_SCHOOL_NAME;
 
   const [section, setSection] = useState<AdminSection>('students');
   const [students, setStudents] = useState<StudentSummary[]>([]);
@@ -429,7 +436,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setLoadingFiles(false);
         setLoadingMessages(false);
         setLoadingAdmins(false);
-        setLiveAlert(err.message || 'تعذرت المزامنة السحابية المباشرة حالياً.');
+        setLiveAlert(
+          sanitizeUserFacingErrorMessage(err, 'تعذرت المزامنة السحابية المباشرة حالياً.')
+        );
       }
     );
 
@@ -472,11 +481,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const u = (s.username ?? '').trim();
       if (u) all.add(u);
     }
+    for (const a of adminAccounts) {
+      const u = (a.username ?? '').trim();
+      if (u) all.add(u);
+    }
     for (const entry of credentialIndex) {
       if (entry.rawUsername) all.add(entry.rawUsername);
     }
     return Array.from(all);
-  }, [rawStudents, credentialIndex]);
+  }, [rawStudents, adminAccounts, credentialIndex]);
 
   const ownCredUsernameAlert = useMemo(
     () =>
@@ -795,7 +808,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setShowCreateForm(false);
       setSelectedStudentId(res.student.id);
     } catch (error) {
-      setCreateErr(error instanceof Error ? error.message : 'تعذر إنشاء الحساب.');
+      setCreateErr(sanitizeUserFacingErrorMessage(error, 'تعذر إنشاء الحساب.'));
     } finally {
       setCreating(false);
     }
@@ -863,7 +876,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setUsStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حفظ حصة الشعبة.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حفظ حصة الشعبة.'),
       });
     } finally {
       setSavingSchedule(false);
@@ -883,7 +896,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setUsStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حذف الحصة.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حذف الحصة.'),
       });
     }
   };
@@ -943,7 +956,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setUsStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر رفع صورة الجدول.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر رفع صورة الجدول.'),
       });
     } finally {
       setSavingScheduleImage(false);
@@ -958,7 +971,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setUsStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حذف صورة الجدول.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حذف صورة الجدول.'),
       });
     }
   };
@@ -998,7 +1011,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setBStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر إرسال التبليغ الجماعي.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر إرسال التبليغ الجماعي.'),
       });
     } finally {
       setSendingBroadcast(false);
@@ -1028,7 +1041,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setSchoolStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حفظ الإعدادات.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حفظ الإعدادات.'),
       });
     } finally {
       setSavingSchool(false);
@@ -1057,7 +1070,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setQuickStudentPwStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر تغيير رمز الدخول.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر تغيير رمز الدخول.'),
       });
     } finally {
       setSavingQuickStudentPw(false);
@@ -1066,10 +1079,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const generateAdminUsernameAndPassword = (nameSeed: string): { username: string; password: string } => {
     const taken = new Set(existingUsernames.map((u) => u.toLowerCase()));
+    for (const entry of credentialIndex) {
+      if (entry.usernameLower) taken.add(entry.usernameLower);
+    }
     const baseName = nameSeed.trim() || 'staff';
     const suggested =
       generateUsernameSuggestions(baseName, baseName, taken, 1)[0] ||
-      `admin_${Math.floor(Math.random() * 900 + 100)}`;
+      `staff_${Math.floor(Math.random() * 9000 + 1000)}`;
     const password = generateReadableStudentPassword(8);
     return { username: suggested, password };
   };
@@ -1107,7 +1123,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setOwnCredStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حفظ بيانات الدخول.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حفظ بيانات الدخول.'),
       });
     } finally {
       setSavingOwnCred(false);
@@ -1121,7 +1137,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!cleanTarget || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTarget)) {
       setTransferStatus({
         type: 'err',
-        text: 'يرجى إدخال بريد إلكتروني صحيح (Google أو Apple) للتحويل إليه.',
+        text: 'يرجى إدخال بريد إلكتروني صحيح للتحويل إليه.',
       });
       return;
     }
@@ -1164,7 +1180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setTransferStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر تحويل البريد الرئيسي.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر تحويل البريد الرئيسي.'),
       });
     } finally {
       setTransferringPrimary(false);
@@ -1228,7 +1244,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setAdminFormStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر إضافة الحساب الإداري.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر إضافة الحساب الإداري.'),
       });
     } finally {
       setCreatingAdmin(false);
@@ -1289,7 +1305,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setAdminFormStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حفظ تعديلات الحساب الإداري.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حفظ تعديلات الحساب الإداري.'),
       });
     } finally {
       setSavingAdminEdit(false);
@@ -1316,7 +1332,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setAdminFormStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر إلغاء التفويض.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر إلغاء التفويض.'),
       });
     }
   };
@@ -1330,7 +1346,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setAdminFormStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حذف الحساب.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حذف الحساب.'),
       });
     }
   };
@@ -1383,7 +1399,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setFStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر رفع الملف.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر رفع الملف.'),
       });
     } finally {
       setUploadingFile(false);
@@ -1398,7 +1414,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setFStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حذف الملف.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حذف الملف.'),
       });
     }
   };
@@ -1451,7 +1467,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setGbStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر إضافة الدرجة.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر إضافة الدرجة.'),
       });
     } finally {
       setSavingGbNew(false);
@@ -1501,7 +1517,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setGbStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر تعديل الدرجة.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر تعديل الدرجة.'),
       });
     } finally {
       setSavingGbEdit(false);
@@ -1519,7 +1535,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (error) {
       setGbStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'تعذر حذف الدرجة.',
+        text: sanitizeUserFacingErrorMessage(error, 'تعذر حذف الدرجة.'),
       });
     }
   };
@@ -1536,7 +1552,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (err) {
       setMsgStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر تجهيز المرفق المختار.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر تجهيز المرفق المختار.'),
       });
     } finally {
       setPreparingReplyAttachment(false);
@@ -1584,7 +1600,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (err) {
       setMsgStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر إرسال الرد.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر إرسال الرد.'),
       });
     } finally {
       setSendingReply(false);
@@ -1604,25 +1620,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } catch (err) {
       setMsgStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر حذف الرسالة.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر حذف الرسالة.'),
       });
     } finally {
       setDeletingMsgId(null);
     }
   };
 
-  const roleArabicLabel =
-    isPrimary || roleLevel === 'primary'
-      ? 'الأدمن الرئيسي'
-      : roleLevel === 'director'
-      ? 'مدير مدرسة'
-      : 'مشرف مدرسة';
+  const roleArabicLabel = localizeAdminRole(roleLevel, language, isPrimary);
 
   const inputClass =
     'w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none';
 
   return (
-    <div className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-8">
+    <div
+      dir={dir}
+      className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-8 print:block print:overflow-visible print:bg-white print:p-0 print:pb-0"
+    >
       <CrestBackground />
       {/* Top Bar Contract */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 print:hidden">
@@ -1630,13 +1644,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <SchoolCrest size="sm" />
             <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-display whitespace-nowrap shrink-0">
-              بوابة المتفوقات
+              {t.brandName}
             </span>
           </div>
 
           <nav
             className="hidden md:flex flex-1 min-w-0 items-center justify-center gap-2 xl:gap-3 text-xs font-semibold overflow-x-auto"
-            aria-label="التنقل الرئيسي للإدارة"
+            aria-label={t.adminTitleStudents}
           >
             <button
               type="button"
@@ -1647,7 +1661,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              الطالبات
+              {t.adminNavStudents}
             </button>
             <button
               type="button"
@@ -1658,7 +1672,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              الدرجات
+              {t.adminNavGrades}
             </button>
             <button
               type="button"
@@ -1669,7 +1683,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              يوزرات الصفوف
+              {t.adminNavCredentials}
             </button>
             <button
               type="button"
@@ -1680,7 +1694,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <span>الرسائل</span>
+              <span>{t.adminNavMessages}</span>
               {unreadAdminMessagesCount > 0 && (
                 <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold inline-flex items-center justify-center">
                   {unreadAdminMessagesCount}
@@ -1696,7 +1710,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              الجداول
+              {t.adminNavSchedules}
             </button>
             <button
               type="button"
@@ -1707,7 +1721,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              الملفات
+              {t.adminNavFiles}
             </button>
             <button
               type="button"
@@ -1718,7 +1732,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              تبليغ
+              {t.adminNavBroadcast}
             </button>
             <button
               type="button"
@@ -1729,7 +1743,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              المدرسة
+              {t.adminNavSchool}
             </button>
             {canManageAdmins && (
               <button
@@ -1741,7 +1755,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                المشرفون
+                {t.adminNavAdmins}
               </button>
             )}
           </nav>
@@ -1749,22 +1763,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {streamConnected && (
               <span
-                title="متصل بالتحديثات المباشرة"
+                title={t.liveConnected}
                 className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                <span>مباشر</span>
+                <span>{t.adminLiveShort}</span>
               </span>
             )}
+            <LanguageToggle compact />
             <ThemeToggle compact />
             <button
               type="button"
               onClick={onLogout}
-              aria-label="تسجيل الخروج"
+              aria-label={t.logout}
               className="min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">خروج</span>
+              <span className="hidden sm:inline">{t.logout}</span>
             </button>
           </div>
         </div>
@@ -1785,7 +1800,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onClick={() => setLiveAlert(null)}
               className="text-xs underline shrink-0 cursor-pointer"
             >
-              إغلاق
+              {t.closeLabel}
             </button>
           </div>
         )}
@@ -1794,29 +1809,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
               {section === 'students'
-                ? `إدارة ${activeSchoolName}`
+                ? `${t.adminTitleStudents} — ${activeSchoolName}`
                 : section === 'grades'
-                ? `مستويات الطالبات وسجل الدرجات — ${activeSchoolName}`
+                ? `${t.adminTitleGrades} — ${activeSchoolName}`
                 : section === 'credentials'
-                ? `يوزرات الصفوف والإنشاء التلقائي — ${activeSchoolName}`
+                ? `${t.adminTitleCredentials} — ${activeSchoolName}`
                 : section === 'messages'
-                ? `الرسائل الخاصة الواردة إليكِ — ${activeSchoolName}`
+                ? `${t.adminTitleMessages} — ${activeSchoolName}`
                 : section === 'schedules'
-                ? `الجداول الأسبوعية (كتابة وصور) — ${activeSchoolName}`
+                ? `${t.adminTitleSchedules} — ${activeSchoolName}`
                 : section === 'files'
-                ? `الملفات والصور التعليمية — ${activeSchoolName}`
+                ? `${t.adminTitleFiles} — ${activeSchoolName}`
                 : section === 'broadcast'
-                ? `إرسال تبليغ لـ ${activeSchoolName}`
+                ? `${t.adminTitleBroadcast} — ${activeSchoolName}`
                 : section === 'school'
-                ? `إعدادات الحساب والمدرسة — ${activeSchoolName}`
-                : `مشرفو ${activeSchoolName}`}
+                ? `${t.adminTitleSchool} — ${activeSchoolName}`
+                : `${t.adminTitleAdmins} — ${activeSchoolName}`}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
               <span>{adminDisplayName}</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span className="font-semibold text-[#0F4C81] dark:text-sky-400">{roleArabicLabel}</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span className="tabular-nums">{students.length} طالبة مسجلة</span>
+              <span className="tabular-nums">{students.length}</span>
             </p>
           </div>
 
@@ -1835,6 +1850,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>إنشاء حساب طالب</span>
             </button>
           )}
+        </div>
+
+        <div className="mb-5 empty:hidden print:hidden">
+          <BirthdayCelebrationsBoard
+            viewerRole="admin"
+            viewerName={adminDisplayName}
+            viewerGradeInfo={roleArabicLabel}
+            schoolId={schoolId}
+          />
         </div>
 
         {/* Newly created student credentials banner */}
@@ -2658,7 +2682,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   {m.subject ? ` · ${m.subject}` : ''}
                                 </span>
                                 <span className="font-mono-num">
-                                  {new Date(m.createdAt).toLocaleString('ar-IQ', {
+                                  {new Date(m.createdAt).toLocaleString(intlLocale, {
                                     dateStyle: 'short',
                                     timeStyle: 'short',
                                   })}
@@ -2672,13 +2696,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   {isImageMimeType(m.attachmentMimeType || '') && (
                                     <img
                                       src={`data:${m.attachmentMimeType || 'image/jpeg'};base64,${m.attachmentDataBase64}`}
-                                      alt={m.attachmentName || 'صورة مرفقة'}
+                                      alt={m.attachmentName || t.downloadAttachmentBtn}
                                       className="max-h-56 max-w-full rounded-lg border border-slate-200 dark:border-slate-700 object-contain bg-white"
                                     />
                                   )}
                                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px]">
                                     <span className="font-bold text-slate-700 dark:text-slate-200 truncate">
-                                      {m.attachmentName || 'ملف مرفق'}
+                                      {m.attachmentName || t.downloadAttachmentBtn}
                                       {m.attachmentSize ? ` (${formatFileSize(m.attachmentSize)})` : ''}
                                     </span>
                                     <button
@@ -2687,19 +2711,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       className="px-2.5 py-1 rounded-lg bg-[#0F4C81] text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                                     >
                                       <Download className="w-3 h-3" />
-                                      <span>تنزيل</span>
+                                      <span>{t.downloadAttachmentBtn}</span>
                                     </button>
                                   </div>
                                 </div>
                               )}
                               <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {fromStudent ? 'رسالة مستلمة من الطالبة' : 'رسالة مرسلة من الإدارة'}
+                                  {fromStudent ? t.adminReceivedFromStudent : t.adminSentFromAdmin}
                                 </span>
                                 {isConfirmingDelete ? (
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="text-[11px] font-bold text-red-700 dark:text-red-400">
-                                      حذف نهائي للطرفين؟
+                                      {t.adminConfirmDeleteForever}
                                     </span>
                                     <button
                                       type="button"
@@ -2707,7 +2731,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       onClick={() => void handleDeleteAdminMessageForever(m.id)}
                                       className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
                                     >
-                                      {isDeletingThis ? 'جاري الحذف...' : 'تأكيد الحذف'}
+                                      {isDeletingThis ? t.executingBtn : t.adminConfirmBtn}
                                     </button>
                                     <button
                                       type="button"
@@ -2715,18 +2739,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       onClick={() => setConfirmDeleteMsgId(null)}
                                       className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
                                     >
-                                      إلغاء
+                                      {t.cancelBtn}
                                     </button>
                                   </div>
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteMsgId(m.id)}
-                                    aria-label={`حذف الرسالة نهائياً (${fromStudent ? activeAdminThread.studentFullName : m.senderDisplayName})`}
+                                    aria-label={`${t.adminDeleteForeverBtn} (${fromStudent ? activeAdminThread.studentFullName : m.senderDisplayName})`}
                                     className="px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-white/85 dark:bg-slate-900/70 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
-                                    <span>حذف نهائي</span>
+                                    <span>{t.adminDeleteForeverBtn}</span>
                                   </button>
                                 )}
                               </div>
@@ -4013,7 +4037,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           بيانات دخولكِ باسم المستخدم وكلمة المرور
                         </h3>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          تتيح لكِ دخول الإدارة من أي جهاز دون الحاجة إلى بريد Google أو Apple.
+                          تتيح لكِ دخول الإدارة من أي جهاز باستخدام اسم المستخدم وكلمة المرور فقط.
                         </p>
                       </div>
                       <button
@@ -4126,13 +4150,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         تغيير البريد الرئيسي أو تسليم الإدارة لشخص آخر
                       </h3>
                       <p className="text-[11px] text-amber-900/90 dark:text-amber-300/90 leading-relaxed mt-0.5">
-                        يمكنكِ ربط الإدارة الرئيسية بحساب Gmail أو Apple آخر أو نقلها بالكامل إلى شخص آخر.
+                        يمكنكِ ربط الإدارة الرئيسية ببريد إلكتروني آخر أو نقلها بالكامل إلى شخص آخر.
                       </p>
                     </div>
 
                     <div>
                       <label htmlFor="transfer-primary-email" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        البريد الإلكتروني الجديد (Google أو Apple)
+                        البريد الإلكتروني الجديد
                       </label>
                       <input
                         id="transfer-primary-email"
@@ -4243,11 +4267,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
                 <ShieldPlus className="w-5 h-5 text-[#0F4C81] dark:text-sky-400" />
                 <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
-                  إضافة مشرفة أو مديرة (يوزر وباسورد أو Google / Apple)
+                  إضافة مشرفة أو مديرة (اسم المستخدم وكلمة المرور)
                 </h2>
               </div>
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                يمكنكِ إنشاء حساب إداري باسم مستخدم وكلمة مرور فقط، أو ببريد Google أو Apple فقط، أو بالاثنين معاً، ويتفعل فوراً.
+                أنشئي حساباً إدارياً باسم مستخدم فريد (لا يتطابق مع الطالبات أو المشرفات الأخريات) وكلمة مرور، ويتفعل فوراً.
               </p>
 
               <form onSubmit={handleCreateAdminAccount} className="mt-4 space-y-3">
@@ -4335,7 +4359,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div>
                   <label htmlFor="a-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    البريد الإلكتروني للمشرفة (اختياري — Google / Apple)
+                    البريد الإلكتروني للمشرفة (اختياري)
                   </label>
                   <input
                     id="a-email"
@@ -4427,7 +4451,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-amber-200 dark:border-amber-900/70 rounded-2xl overflow-hidden">
                   <div className="px-5 py-3.5 bg-amber-50/70 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/70 flex items-center justify-between">
                     <h2 className="text-sm font-extrabold text-amber-950 dark:text-amber-200">
-                      دعوات البريد المفوّضة (Google / Apple) بانتظار الدخول الأول
+                      دعوات البريد المعلقة بانتظار التفعيل
                     </h2>
                     <span className="text-xs font-bold text-amber-800 dark:text-amber-300 tabular-nums">
                       {pendingInvites.length} دعوة
@@ -4588,7 +4612,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {!acc.isPrimary && (
                                   <div>
                                     <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                                      البريد الإلكتروني — Google أو Apple (اختياري)
+                                      البريد الإلكتروني (اختياري)
                                     </label>
                                     <input
                                       type="email"
@@ -4929,7 +4953,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
                 <div>
                   <label htmlFor="c-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    البريد الإلكتروني للطالبة — Google أو Apple (اختياري للدخول المباشر)
+                    البريد الإلكتروني للطالبة (اختياري)
                   </label>
                   <input
                     id="c-email"
@@ -5066,7 +5090,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Mobile Bottom Tab Bar */}
       <nav
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe print:hidden"
-        aria-label="شريط التنقل السفلي للإدارة"
+        aria-label={t.adminTitleStudents}
       >
         <div className="flex items-stretch overflow-x-auto h-16">
           <button
@@ -5079,7 +5103,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <Users className="w-5 h-5" />
-            <span>الطالبات</span>
+            <span>{t.adminNavStudents}</span>
           </button>
           <button
             type="button"
@@ -5091,7 +5115,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <Award className="w-5 h-5" />
-            <span>الدرجات</span>
+            <span>{t.adminNavGrades}</span>
           </button>
           <button
             type="button"
@@ -5103,7 +5127,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <KeyRound className="w-5 h-5" />
-            <span>اليوزرات</span>
+            <span>{t.adminNavCredentials}</span>
           </button>
           <button
             type="button"
@@ -5115,7 +5139,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <MessageSquare className="w-5 h-5" />
-            <span>الرسائل</span>
+            <span>{t.adminNavMessages}</span>
             {unreadAdminMessagesCount > 0 && (
               <span className="absolute top-1.5 right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
                 {unreadAdminMessagesCount}
@@ -5132,7 +5156,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <CalendarDays className="w-5 h-5" />
-            <span>الجداول</span>
+            <span>{t.adminNavSchedules}</span>
           </button>
           <button
             type="button"
@@ -5144,7 +5168,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <FolderOpen className="w-5 h-5" />
-            <span>الملفات</span>
+            <span>{t.adminNavFiles}</span>
           </button>
           <button
             type="button"
@@ -5156,7 +5180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <Megaphone className="w-5 h-5" />
-            <span>تبليغ</span>
+            <span>{t.adminNavBroadcast}</span>
           </button>
           <button
             type="button"
@@ -5168,7 +5192,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <Building2 className="w-5 h-5" />
-            <span>المدرسة</span>
+            <span>{t.adminNavSchool}</span>
           </button>
           {canManageAdmins && (
             <button
@@ -5181,7 +5205,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }`}
             >
               <ShieldPlus className="w-5 h-5" />
-              <span>المشرفون</span>
+              <span>{t.adminNavAdmins}</span>
             </button>
           )}
         </div>

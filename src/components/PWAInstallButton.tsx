@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Download, PlusSquare, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useLanguage } from '../hooks/useLanguage';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { t } = useLanguage();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   // Never render once running as an installed standalone app
@@ -20,7 +22,7 @@ export const PWAInstallButton: React.FC = () => {
         className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0F4C81] hover:bg-[#0c3e6a] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition whitespace-nowrap cursor-pointer"
       >
         <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span>تثبيت التطبيق</span>
+        <span>{t.installApp}</span>
       </button>
     );
   }
@@ -35,7 +37,7 @@ export const PWAInstallButton: React.FC = () => {
           className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#0F4C81]/30 bg-sky-50/90 hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-[#0F4C81] dark:text-sky-200 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer"
         >
           <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>تثبيت كتطبيق مستقل</span>
+          <span>{t.installApp}</span>
         </button>
 
         {showIOSGuide && (
@@ -51,12 +53,12 @@ export const PWAInstallButton: React.FC = () => {
                   id="ios-install-title"
                   className="text-base font-extrabold text-slate-900 dark:text-slate-100"
                 >
-                  تثبيت بوابة المتفوقات كتطبيق مستقل
+                  {t.installIosTitle}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  aria-label="إغلاق"
+                  aria-label={t.closeLabel}
                   className="min-w-[34px] min-h-[34px] rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -65,7 +67,7 @@ export const PWAInstallButton: React.FC = () => {
               <ol className="space-y-2.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                 <li className="flex items-start gap-2.5">
                   <span className="w-6 h-6 rounded-full bg-sky-100 dark:bg-sky-900/60 text-[#0F4C81] dark:text-sky-300 text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                    ١
+                    1
                   </span>
                   <span>
                     افتحي البوابة في متصفح <strong>Safari</strong> ثم اضغطي على زر{' '}
@@ -75,7 +77,7 @@ export const PWAInstallButton: React.FC = () => {
                 </li>
                 <li className="flex items-start gap-2.5">
                   <span className="w-6 h-6 rounded-full bg-sky-100 dark:bg-sky-900/60 text-[#0F4C81] dark:text-sky-300 text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                    ٢
+                    2
                   </span>
                   <span>
                     اختاري{' '}
@@ -89,7 +91,7 @@ export const PWAInstallButton: React.FC = () => {
                 onClick={() => setShowIOSGuide(false)}
                 className="w-full min-h-[42px] rounded-xl bg-[#0F4C81] hover:bg-[#0c3e6a] text-white text-sm font-bold cursor-pointer transition"
               >
-                حسناً
+                {t.okLabel}
               </button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { sanitizeUserFacingErrorMessage } from '../utils/schoolLogic';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -16,25 +17,10 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let readable = 'حدث خطأ غير متوقع أثناء تشغيل البوابة.';
-    try {
-      const parsed = JSON.parse(error.message) as { error?: string };
-      if (parsed && typeof parsed.error === 'string') {
-        if (parsed.error.toLowerCase().includes('permission') || parsed.error.includes('insufficient')) {
-          readable = 'تعذر إتمام العملية بسبب صلاحيات الحساب. يرجى التأكد من تسجيل الدخول الصحيح والمحاولة مرة أخرى.';
-        } else {
-          readable = parsed.error;
-        }
-      }
-    } catch {
-      if (error?.message) {
-        readable = error.message;
-      }
-    }
-    const lower = readable.toLowerCase();
-    if (lower.includes('firebaseapp.com') || lower.includes('total-research')) {
-      readable = 'تعذر إتمام العملية حالياً، يرجى إعادة تحميل البوابة والمحاولة مرة أخرى.';
-    }
+    const readable = sanitizeUserFacingErrorMessage(
+      error,
+      'تعذر إتمام العملية حالياً، يرجى إعادة تحميل البوابة والمحاولة مرة أخرى.'
+    );
     return { hasError: true, message: readable };
   }
 

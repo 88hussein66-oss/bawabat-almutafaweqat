@@ -30,11 +30,13 @@ test('Blueprint completeness: every Firestore path in firebase-blueprint.json ha
     'match /scheduleImages/{imageId}',
     'match /chunks/{chunkId}',
     'match /directMessages/{messageId}',
+    'match /birthdayCelebrations/{studentId}',
+    'match /greetings/{greetingId}',
   ];
   for (const matcher of expectedMatchers) {
     assert.ok(rulesText.includes(matcher), `Missing match block: ${matcher}`);
   }
-  assert.equal(Object.keys(blueprint.firestore).length, 18);
+  assert.equal(Object.keys(blueprint.firestore).length, 20);
 });
 
 test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () => {
@@ -59,7 +61,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
 
   // 6. Dirty Dozen #3: Every update block starts with isValid[Entity](incoming()) and enforces affectedKeys().hasOnly()
   const updateBlocks = rulesText.match(/allow update:[\s\S]*?allow delete:/g) ?? [];
-  assert.ok(updateBlocks.length >= 14);
+  assert.ok(updateBlocks.length >= 15);
   for (const block of updateBlocks) {
     if (block.includes('allow update: if false;')) continue;
     assert.match(block, /isValid\w+\(incoming\(\)\)/);
@@ -92,5 +94,28 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
     rulesText,
     /existing\(\)\.senderRole == 'student'\s*&&\s*existing\(\)\.isReadByAdmin == false/
   );
+
+  // 11. Optional Student birthday fields & Zero-PII public birthday celebrations/greetings
+  assert.ok(rulesText.includes("'birthDate'"));
+  assert.ok(rulesText.includes("'birthdayPublic'"));
+  assert.match(
+    rulesText,
+    /affectedKeys\(\)\.hasOnly\(\['hasAvatar', 'birthDate', 'birthdayPublic', 'updatedAt'\]\)/
+  );
+  assert.ok(rulesText.includes('isValidBirthdayCelebration(incoming())'));
+  assert.ok(rulesText.includes('isValidBirthdayGreeting(incoming())'));
+  assert.match(
+    rulesText,
+    /allow list: if isAdmin\(\) \|\| \(isActiveAuthSession\(\) && resource\.data\.isPublic == true\);/
+  );
+
+  // 12. Student self-hide rule works for BOTH sent AND received ('admin') direct messages
+  const dmUpdateMatch = rulesText.match(/match \/directMessages\/\{messageId\}[\s\S]*?allow update:[\s\S]*?allow delete:/);
+  assert.ok(dmUpdateMatch, 'directMessages update block missing');
+  assert.match(
+    dmUpdateMatch[0],
+    /existing\(\)\.studentId == myStudentId\(\)\s*&&\s*incoming\(\)\.isReadByAdmin == existing\(\)\.isReadByAdmin\s*&&\s*incoming\(\)\.isReadByStudent == existing\(\)\.isReadByStudent\s*&&\s*incoming\(\)\.hiddenByStudent == true\s*&&\s*incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/
+  );
 });
+
 

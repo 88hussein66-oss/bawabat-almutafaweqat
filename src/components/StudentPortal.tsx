@@ -3,6 +3,7 @@ import {
   Award,
   Bell,
   BookOpen,
+  Cake,
   Calendar,
   Camera,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   Download,
   FileText,
   FolderOpen,
+  Globe,
   Image as ImageIcon,
   Lock,
   LogOut,
@@ -18,11 +20,14 @@ import {
   MessageSquareOff,
   RefreshCw,
   Send,
+  Sparkles,
   Trash2,
+  User,
   UserCheck,
   X,
 } from 'lucide-react';
 import {
+  deleteBirthdayGreetingFirestore,
   deleteDirectMessageForeverFirestore,
   downloadDirectMessageAttachment,
   hideDirectMessageForStudentFirestore,
@@ -30,7 +35,9 @@ import {
   markStudentMessagesReadFirestore,
   removeStudentAvatarFirestore,
   sendStudentDirectMessageFirestore,
+  subscribeBirthdayGreetingsFirestore,
   subscribeStudentLivePortal,
+  updateOwnStudentBirthdayProfileFirestore,
   uploadStudentAvatarFirestore,
 } from '../services/firestoreSchool';
 import {
@@ -40,31 +47,61 @@ import {
 } from '../utils/fileHelpers';
 import {
   DAYS_ORDER,
+  calculateAgeDetails,
   calculateGradeSummary,
   classifyGradeTermCategory,
   countUnreadDirectMessagesForStudent,
   countUnreadNotices,
+  formatBirthDateIso,
   formatFileSize,
+  getDaysInGregorianMonth,
   getDaysUntilExam,
   getGradeTermCategoryLabel,
+  getNextBirthdayInfo,
   getPerformanceLevelKey,
   getStudentDirectMessageDeleteCapability,
+  getZodiacSignFromDayMonth,
   isAllowedAvatarImageFile,
   isImageMimeType,
+  isValidBirthDateParts,
+  parseBirthDateParts,
+  sanitizeUserFacingErrorMessage,
   sortExams,
   sortNotices,
   sortWeeklySchedule,
   validateDirectMessageInput,
   type AdminRoleLevel,
+  type BirthdayGreetingItem,
   type DayOfWeek,
   type FileTargetScope,
   type GradeTermCategory,
   type ScheduleImageItem,
   type StudentPortalData,
+  type ZodiacSignKey,
 } from '../utils/schoolLogic';
+import { apiFetch } from '../utils/api';
+import { useLanguage } from '../hooks/useLanguage';
+import {
+  formatLocalizedAge,
+  formatLocalizedDateParts,
+  formatLocalizedDaysUntilBirthday,
+  formatTemplate,
+  getLocalizedMonths,
+  getLocalizedZodiacDetails,
+  localizeAdminRole,
+  localizeDayOfWeek,
+  localizePerformanceLabel,
+  type AppLanguage,
+} from '../utils/i18n';
+import { BirthdayCelebrationsBoard } from './BirthdayCelebrationsBoard';
 import { CrestBackground } from './CrestBackground';
 import { DeveloperContactBar } from './DeveloperContactBar';
 import { FilePreviewImage } from './FilePreviewImage';
+import {
+  ArrivingRosePetalsOverlay,
+  RoseBouquetBadge,
+} from './FloralBirthdayDecoration';
+import { LanguageToggle } from './LanguageToggle';
 import { SchoolCrest } from './SchoolCrest';
 import { StudentAvatar } from './StudentAvatar';
 import { ThemeToggle } from './ThemeToggle';
@@ -76,15 +113,56 @@ interface StudentPortalProps {
   onLogout: () => void;
 }
 
-type StudentTab = 'grades' | 'schedule' | 'exams' | 'notices' | 'files' | 'messages';
+type StudentTab =
+  | 'profile'
+  | 'grades'
+  | 'schedule'
+  | 'exams'
+  | 'notices'
+  | 'files'
+  | 'messages';
 
-function roleArabicLabel(role: AdminRoleLevel, isPrimary?: boolean): string {
-  if (isPrimary || role === 'primary') return 'الأدمن الرئيسي';
-  if (role === 'director') return 'مدير المدرسة';
-  return 'مشرف مادة / مدرسة';
+interface AiHoroscopeBulletin {
+  dateIso: string;
+  signKey: ZodiacSignKey;
+  language: AppLanguage;
+  title: string;
+  paragraph: string;
+  studyAdvice: string;
+  positiveFocus: string;
+  model: string;
 }
 
-function fileScopeLabel(scope: FileTargetScope, grade: string, section: string): string {
+function fileScopeLabel(
+  scope: FileTargetScope,
+  grade: string,
+  section: string,
+  lang: AppLanguage
+): string {
+  if (lang === 'en') {
+    switch (scope) {
+      case 'school':
+        return 'School-wide file';
+      case 'grade':
+        return `${grade} file`;
+      case 'section':
+        return `${grade} · ${section}`;
+      case 'student':
+        return 'Personal file';
+    }
+  }
+  if (lang === 'ku') {
+    switch (scope) {
+      case 'school':
+        return 'فایلی گشتی قوتابخانە';
+      case 'grade':
+        return `فایلی پۆلی ${grade}`;
+      case 'section':
+        return `فایلی ${grade} · ${section}`;
+      case 'student':
+        return 'فایلی تایبەت بە تۆ';
+    }
+  }
   switch (scope) {
     case 'school':
       return 'ملف عام للمدرسة';
@@ -103,8 +181,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   initialSection,
   onLogout,
 }) => {
+  const { language, t, dir, intlLocale } = useLanguage();
   const token = studentId;
-  const [activeTab, setActiveTab] = useState<StudentTab>('grades');
+  const [activeTab, setActiveTab] = useState<StudentTab>('profile');
   const [portal, setPortal] = useState<StudentPortalData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +206,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [msgStatus, setMsgStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const markingReadMsgIdsRef = useRef<Set<string>>(new Set());
   const [optimisticReadMsgIds, setOptimisticReadMsgIds] = useState<Set<string>>(() => new Set());
+  const [optimisticHiddenMsgIds, setOptimisticHiddenMsgIds] = useState<Set<string>>(() => new Set());
   const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteMsgAction, setConfirmDeleteMsgAction] = useState<{
     id: string;
@@ -142,6 +222,22 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   );
   const [avatarOverride, setAvatarOverride] = useState<string | null | undefined>(undefined);
   const [syncNonce, setSyncNonce] = useState(0);
+
+  // Student personal info / optional birthdate, age, zodiac & AI daily horoscope
+  const [birthDayInput, setBirthDayInput] = useState('');
+  const [birthMonthInput, setBirthMonthInput] = useState('');
+  const [birthYearInput, setBirthYearInput] = useState('');
+  const [birthdayPublicInput, setBirthdayPublicInput] = useState(false);
+  const [savingBirthProfile, setSavingBirthProfile] = useState(false);
+  const [birthProfileStatus, setBirthProfileStatus] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [ownBirthdayGreetings, setOwnBirthdayGreetings] = useState<BirthdayGreetingItem[]>([]);
+  const [aiHoroscope, setAiHoroscope] = useState<AiHoroscopeBulletin | null>(null);
+  const [aiHoroscopeLoading, setAiHoroscopeLoading] = useState(false);
+  const [aiHoroscopeError, setAiHoroscopeError] = useState<string | null>(null);
+  const [aiHoroscopeNonce, setAiHoroscopeNonce] = useState(0);
 
   const loadPortal = useCallback(() => {
     markingReadMsgIdsRef.current.clear();
@@ -161,7 +257,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         setStreamConnected(true);
       },
       (err) => {
-        setError(err.message || 'تعذر تحميل بيانات الطالب.');
+        setError(sanitizeUserFacingErrorMessage(err, 'تعذر تحميل بيانات الطالب حالياً.'));
         setLoading(false);
         setStreamConnected(false);
       }
@@ -182,7 +278,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   useEffect(() => {
     if (activeTab !== 'messages' || !portal?.directMessages) return;
     const pending = portal.directMessages.filter(
-      (m) => !m.hiddenByStudent && !m.isReadByStudent && !markingReadMsgIdsRef.current.has(m.id)
+      (m) =>
+        !m.hiddenByStudent &&
+        !optimisticHiddenMsgIds.has(m.id) &&
+        !m.isReadByStudent &&
+        !markingReadMsgIdsRef.current.has(m.id)
     );
     if (pending.length === 0) return;
     for (const m of pending) {
@@ -194,7 +294,35 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       return next;
     });
     void markStudentMessagesReadFirestore(pending);
-  }, [activeTab, portal?.directMessages]);
+  }, [activeTab, portal?.directMessages, optimisticHiddenMsgIds]);
+
+  useEffect(() => {
+    const rawBirthDate = portal?.student.birthDate ?? '';
+    const parsed = parseBirthDateParts(rawBirthDate);
+    if (parsed) {
+      setBirthDayInput(String(parsed.day));
+      setBirthMonthInput(String(parsed.month));
+      setBirthYearInput(String(parsed.year));
+    } else {
+      setBirthDayInput('');
+      setBirthMonthInput('');
+      setBirthYearInput('');
+    }
+    setBirthdayPublicInput(Boolean(portal?.student.birthdayPublic));
+  }, [portal?.student.birthDate, portal?.student.birthdayPublic]);
+
+  useEffect(() => {
+    if (activeTab !== 'profile' || !portal?.student.birthdayPublic) {
+      setOwnBirthdayGreetings([]);
+      return undefined;
+    }
+    const unsub = subscribeBirthdayGreetingsFirestore(
+      studentId,
+      (items) => setOwnBirthdayGreetings(items),
+      () => {}
+    );
+    return () => unsub();
+  }, [activeTab, portal?.student.birthdayPublic, studentId]);
 
   const filteredGrades = useMemo(() => {
     const all = portal?.grades ?? [];
@@ -278,7 +406,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     try {
       await downloadAuthenticatedFile(fileId, originalName, token, mimeType);
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'تعذر تحميل الملف.');
+      setFileError(sanitizeUserFacingErrorMessage(err, 'تعذر تحميل الملف.'));
     } finally {
       setDownloadingId(null);
     }
@@ -306,8 +434,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   const adminContacts = useMemo(() => portal?.adminContacts ?? [], [portal?.adminContacts]);
   const directMessages = useMemo(
-    () => (portal?.directMessages ?? []).filter((m) => !m.hiddenByStudent),
-    [portal?.directMessages]
+    () =>
+      (portal?.directMessages ?? []).filter(
+        (m) => !m.hiddenByStudent && !optimisticHiddenMsgIds.has(m.id)
+      ),
+    [portal?.directMessages, optimisticHiddenMsgIds]
   );
   const unreadMessagesCount = useMemo(
     () => countUnreadDirectMessagesForStudent(directMessages, optimisticReadMsgIds),
@@ -387,12 +518,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setMsgBody('');
       setMsgStatus({
         type: 'ok',
-        text: `تم إرسال رسالتكِ الخاصة إلى "${targetContact.displayName}" بنجاح. لا يطلع عليها إلا المستلم المحدد فقط.`,
+        text: formatTemplate(t.msgSentOk, { name: targetContact.displayName }),
       });
     } catch (err) {
       setMsgStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر إرسال الرسالة.',
+        text: sanitizeUserFacingErrorMessage(err, t.msgDeleteErr),
       });
     } finally {
       setMsgSending(false);
@@ -405,26 +536,37 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   ) => {
     setMsgStatus(null);
     setDeletingMsgId(messageId);
+    setOptimisticHiddenMsgIds((prev) => {
+      const next = new Set(prev);
+      next.add(messageId);
+      return next;
+    });
     try {
       if (mode === 'unsend') {
         await deleteDirectMessageForeverFirestore(messageId, { isStudentUnsend: true });
         setMsgStatus({
           type: 'ok',
-          text: 'تم إلغاء إرسال الرسالة وحذفها نهائياً لدى الطرفين قبل قراءتها.',
+          text: t.msgUnsentOk,
         });
       } else {
         await hideDirectMessageForStudentFirestore(messageId);
         setMsgStatus({
           type: 'ok',
-          text: 'تم حذف الرسالة من سجلّكِ فقط مع بقائها في أرشيف الإدارة.',
+          text: t.msgDeletedSelfOk,
         });
       }
       setConfirmDeleteMsgAction(null);
     } catch (err) {
+      setOptimisticHiddenMsgIds((prev) => {
+        if (!prev.has(messageId)) return prev;
+        const next = new Set(prev);
+        next.delete(messageId);
+        return next;
+      });
       setConfirmDeleteMsgAction(null);
       setMsgStatus({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر تنفيذ حذف الرسالة.',
+        text: sanitizeUserFacingErrorMessage(err, t.msgDeleteErr),
       });
     } finally {
       setDeletingMsgId(null);
@@ -451,7 +593,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     } catch (err) {
       setAvatarFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر رفع الصورة الشخصية.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر رفع الصورة الشخصية.'),
       });
     } finally {
       setAvatarBusy(false);
@@ -468,7 +610,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     } catch (err) {
       setAvatarFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'تعذر إزالة الصورة.',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر إزالة الصورة.'),
       });
     } finally {
       setAvatarBusy(false);
@@ -478,12 +620,227 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const effectiveAvatarUrl =
     avatarOverride !== undefined ? avatarOverride : (portal?.student.avatarUrl ?? null);
 
+  const currentYear = new Date().getFullYear();
+  const birthYearOptions = useMemo(() => {
+    const years: number[] = [];
+    for (let y = currentYear - 4; y >= 1975; y -= 1) {
+      years.push(y);
+    }
+    return years;
+  }, [currentYear]);
+
+  const maxDayInSelectedMonth = useMemo(() => {
+    const m = Number(birthMonthInput);
+    const y = Number(birthYearInput) || 2004;
+    if (!Number.isInteger(m) || m < 1 || m > 12) return 31;
+    return getDaysInGregorianMonth(y, m);
+  }, [birthMonthInput, birthYearInput]);
+
+  useEffect(() => {
+    const d = Number(birthDayInput);
+    if (birthDayInput && Number.isInteger(d) && d > maxDayInSelectedMonth) {
+      setBirthDayInput(String(maxDayInSelectedMonth));
+    }
+  }, [birthDayInput, maxDayInSelectedMonth]);
+
+  const draftBirthDateIso = useMemo(() => {
+    const d = Number(birthDayInput);
+    const m = Number(birthMonthInput);
+    const y = Number(birthYearInput);
+    if (!birthDayInput || !birthMonthInput || !birthYearInput) return null;
+    if (!isValidBirthDateParts(y, m, d)) return null;
+    return formatBirthDateIso(y, m, d);
+  }, [birthDayInput, birthMonthInput, birthYearInput]);
+
+  const activeBirthDateIso = draftBirthDateIso ?? (parseBirthDateParts(portal?.student.birthDate) ? portal?.student.birthDate ?? null : null);
+
+  const birthInsights = useMemo(() => {
+    if (!activeBirthDateIso) return null;
+    const parts = parseBirthDateParts(activeBirthDateIso);
+    if (!parts) return null;
+    const age = calculateAgeDetails(activeBirthDateIso);
+    const nextBirthday = getNextBirthdayInfo(activeBirthDateIso);
+    const nextParts = nextBirthday ? parseBirthDateParts(nextBirthday.nextBirthdayIso) : null;
+    const zodiac = getZodiacSignFromDayMonth(parts.month, parts.day);
+    return {
+      parts,
+      formattedBirthDate: formatLocalizedDateParts(parts.year, parts.month, parts.day, language),
+      formattedAge: age
+        ? formatLocalizedAge(age.years, age.months, age.days, language, age.formattedArabic)
+        : '',
+      formattedNextBirthday: nextParts
+        ? formatLocalizedDateParts(nextParts.year, nextParts.month, nextParts.day, language)
+        : (nextBirthday?.formattedDateArabic ?? ''),
+      formattedDaysRemaining: nextBirthday
+        ? formatLocalizedDaysUntilBirthday(nextBirthday.daysUntil, language)
+        : '',
+      age,
+      nextBirthday,
+      zodiac,
+      zodiacDetails: zodiac ? getLocalizedZodiacDetails(zodiac.key, language) : null,
+    };
+  }, [activeBirthDateIso, language]);
+
+  const zodiacSignKey = birthInsights?.zodiac?.key ?? null;
+  const todayDateIso = new Date().toISOString().slice(0, 10);
+
+  useEffect(() => {
+    if (activeTab !== 'profile' || !zodiacSignKey) {
+      if (!zodiacSignKey) {
+        setAiHoroscope(null);
+        setAiHoroscopeError(null);
+      }
+      return undefined;
+    }
+
+    const cacheKey = `abu_edwad_ai_horoscope::${todayDateIso}::${zodiacSignKey}::${language}`;
+    if (aiHoroscopeNonce === 0) {
+      try {
+        const cachedRaw = window.sessionStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as AiHoroscopeBulletin;
+          if (cached && cached.paragraph && cached.dateIso === todayDateIso) {
+            setAiHoroscope(cached);
+            setAiHoroscopeError(null);
+            setAiHoroscopeLoading(false);
+            return undefined;
+          }
+        }
+      } catch {
+        // ignore storage access issues
+      }
+    }
+
+    let cancelled = false;
+    setAiHoroscopeLoading(true);
+    setAiHoroscopeError(null);
+
+    void apiFetch<AiHoroscopeBulletin>('/api/horoscope/daily', null, {
+      method: 'POST',
+      body: JSON.stringify({
+        signKey: zodiacSignKey,
+        language,
+        dateIso: todayDateIso,
+        forceRefresh: aiHoroscopeNonce > 0,
+      }),
+    })
+      .then((bulletin) => {
+        if (cancelled) return;
+        setAiHoroscope(bulletin);
+        setAiHoroscopeError(null);
+        try {
+          window.sessionStorage.setItem(cacheKey, JSON.stringify(bulletin));
+        } catch {
+          // ignore storage quota errors
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAiHoroscope(null);
+        setAiHoroscopeError(sanitizeUserFacingErrorMessage(err, t.horoscopeErrorFallback));
+      })
+      .finally(() => {
+        if (!cancelled) setAiHoroscopeLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, zodiacSignKey, language, todayDateIso, aiHoroscopeNonce, t.horoscopeErrorFallback]);
+
+  const handleSaveBirthProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!portal?.student) return;
+    setBirthProfileStatus(null);
+
+    const anySelected = Boolean(birthDayInput || birthMonthInput || birthYearInput);
+    const allSelected = Boolean(birthDayInput && birthMonthInput && birthYearInput);
+    if (anySelected && !allSelected) {
+      setBirthProfileStatus({
+        type: 'err',
+        text: t.profileIncompleteError,
+      });
+      return;
+    }
+
+    let nextBirthDate = '';
+    if (allSelected) {
+      const y = Number(birthYearInput);
+      const m = Number(birthMonthInput);
+      const d = Number(birthDayInput);
+      if (!isValidBirthDateParts(y, m, d)) {
+        setBirthProfileStatus({
+          type: 'err',
+          text: t.profileInvalidDateError,
+        });
+        return;
+      }
+      nextBirthDate = formatBirthDateIso(y, m, d);
+    }
+
+    setSavingBirthProfile(true);
+    try {
+      await updateOwnStudentBirthdayProfileFirestore({
+        studentId: portal.student.id,
+        schoolId: portal.student.schoolId,
+        fullName: portal.student.fullName,
+        gradeLevel: portal.student.gradeLevel,
+        section: portal.student.section,
+        birthDate: nextBirthDate,
+        birthdayPublic: Boolean(nextBirthDate && birthdayPublicInput),
+      });
+      setBirthProfileStatus({
+        type: 'ok',
+        text: nextBirthDate ? t.profileSavedOk : t.profileClearedBySaveOk,
+      });
+    } catch (err) {
+      setBirthProfileStatus({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(err, t.horoscopeErrorFallback),
+      });
+    } finally {
+      setSavingBirthProfile(false);
+    }
+  };
+
+  const handleClearBirthProfile = async () => {
+    if (!portal?.student) return;
+    setBirthProfileStatus(null);
+    setBirthDayInput('');
+    setBirthMonthInput('');
+    setBirthYearInput('');
+    setBirthdayPublicInput(false);
+    setSavingBirthProfile(true);
+    try {
+      await updateOwnStudentBirthdayProfileFirestore({
+        studentId: portal.student.id,
+        schoolId: portal.student.schoolId,
+        fullName: portal.student.fullName,
+        gradeLevel: portal.student.gradeLevel,
+        section: portal.student.section,
+        birthDate: '',
+        birthdayPublic: false,
+      });
+      setBirthProfileStatus({
+        type: 'ok',
+        text: t.profileClearedOk,
+      });
+    } catch (err) {
+      setBirthProfileStatus({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(err, t.horoscopeErrorFallback),
+      });
+    } finally {
+      setSavingBirthProfile(false);
+    }
+  };
+
   if (loading) {
     return (
-      <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+      <div dir={dir} className="relative min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
         <CrestBackground />
         <p className="relative z-10 text-sm font-semibold text-slate-600 dark:text-slate-300">
-          جاري تحميل صفحتك في بوابة المتفوقات...
+          {t.loadingPortal}
         </p>
       </div>
     );
@@ -491,28 +848,28 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   if (error || !portal) {
     return (
-      <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 gap-4 text-center">
+      <div dir={dir} className="relative min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 gap-4 text-center">
         <CrestBackground />
         <p className="relative z-10 text-sm font-bold text-red-700 dark:text-red-300">
-          {error ?? 'تعذر تحميل الحساب.'}
+          {error ?? t.loadingPortal}
         </p>
         <button
           type="button"
           onClick={onLogout}
           className="relative z-10 min-h-[44px] px-5 rounded-xl bg-[#0F4C81] text-white text-sm font-bold cursor-pointer"
         >
-          العودة لتسجيل الدخول
+          {t.backToLogin}
         </button>
       </div>
     );
   }
 
   return (
-    <div className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-10">
+    <div dir={dir} className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-10">
       <CrestBackground />
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <span className="hidden sm:inline-flex shrink-0">
               <SchoolCrest size="sm" />
@@ -533,33 +890,34 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {streamConnected && (
               <span
-                title="متصل بالتحديثات الفورية"
-                className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                title={t.liveConnected}
+                className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                <span>تحديث فوري</span>
+                <span>{t.liveSync}</span>
               </span>
             )}
+            <LanguageToggle compact />
             <ThemeToggle compact />
             <button
               type="button"
               onClick={() => void loadPortal()}
-              aria-label="تحديث البيانات"
-              className="min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+              aria-label={t.refreshData}
+              className="min-w-[38px] min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={onLogout}
-              aria-label="تسجيل الخروج"
-              className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
+              aria-label={t.logout}
+              className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">خروج</span>
+              <span className="hidden sm:inline">{t.logout}</span>
             </button>
           </div>
         </div>
@@ -571,11 +929,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         accept="image/png,image/jpeg,image/webp"
         onChange={handleAvatarFileSelected}
         className="hidden"
-        aria-label="اختيار صورة للحساب"
+        aria-label={t.avatarAdd}
       />
 
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Desktop Sidebar Navigation */}
+        {/* Desktop Sidebar Navigation (Start/Right in RTL, Profile Tab FIRST at Top) */}
         <aside className="hidden lg:block lg:col-span-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sticky top-20">
           {/* Student Avatar Profile Card (Desktop) */}
           <div className="p-3 mb-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
@@ -603,14 +961,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-[#0F4C81] text-white text-[11px] font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>{avatarBusy ? 'جاري الرفع...' : effectiveAvatarUrl ? 'تغيير الصورة' : 'إضافة صورة'}</span>
+                <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
               </button>
               {effectiveAvatarUrl && (
                 <button
                   type="button"
                   disabled={avatarBusy}
                   onClick={() => void handleRemoveAvatar()}
-                  aria-label="حذف الصورة الشخصية"
+                  aria-label={t.avatarRemoveAria}
                   className="min-w-[34px] min-h-[34px] px-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -631,7 +989,28 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             )}
           </div>
 
-          <nav className="space-y-1" aria-label="أقسام صفحة الطالب">
+          <nav className="space-y-1" aria-label={t.tabProfile}>
+            <button
+              type="button"
+              data-testid="student-nav-profile"
+              onClick={() => setActiveTab('profile')}
+              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center justify-between transition cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-[#0F4C81] text-white'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <User className="w-4 h-4" />
+                <span>{t.tabProfile}</span>
+              </span>
+              {birthInsights?.nextBirthday?.isBirthdayToday ? (
+                <Cake className="w-4 h-4 text-rose-400" />
+              ) : (
+                <span className="text-[11px] opacity-75">{t.optionalTag}</span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('grades')}
@@ -643,7 +1022,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <BookOpen className="w-4 h-4" />
-                <span>المستويات والدرجات</span>
+                <span>{t.tabGrades}</span>
               </span>
               <span className="font-mono-num text-xs opacity-80">{portal.grades.length}</span>
             </button>
@@ -659,7 +1038,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <Calendar className="w-4 h-4" />
-                <span>الجدول الأسبوعي</span>
+                <span>{t.tabSchedule}</span>
               </span>
               <span className="font-mono-num text-xs opacity-80">
                 {portal.weeklySchedule.length + scheduleImages.length}
@@ -677,7 +1056,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <ClipboardList className="w-4 h-4" />
-                <span>جدول الامتحانات</span>
+                <span>{t.tabExams}</span>
               </span>
               <span className="font-mono-num text-xs opacity-80">{portal.examSchedule.length}</span>
             </button>
@@ -693,7 +1072,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <Bell className="w-4 h-4" />
-                <span>التبليغات</span>
+                <span>{t.tabNotices}</span>
               </span>
               {unreadCount > 0 && (
                 <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-amber-500 text-white">
@@ -713,7 +1092,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <FolderOpen className="w-4 h-4" />
-                <span>الملفات والصور</span>
+                <span>{t.tabFiles}</span>
               </span>
               <span className="font-mono-num text-xs opacity-80">{portal.files?.length ?? 0}</span>
             </button>
@@ -729,7 +1108,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <MessageSquare className="w-4 h-4" />
-                <span>تواصل مع الإدارة</span>
+                <span>{t.tabMessages}</span>
               </span>
               {unreadMessagesCount > 0 ? (
                 <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-600 text-white">
@@ -742,7 +1121,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </nav>
 
           <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 px-2 space-y-3 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            <p>صفحة خاصة بالطالبة فقط. إدارة بيانات الدخول (اسم المستخدم وكلمة المرور) تتم حصراً عبر مدير المدرسة أو المشرف.</p>
+            <p>{t.studentSidebarNote}</p>
             <DeveloperContactBar compact />
           </div>
         </aside>
@@ -760,10 +1139,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               />
               <div className="min-w-0">
                 <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                  صورة حسابكِ الشخصي
+                  {t.avatarCardTitle}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {effectiveAvatarUrl ? 'تظهر لإدارة المدرسة وحسابكِ فقط' : 'اختاري صورة PNG أو JPG (حتى 5 ميجا)'}
+                  {effectiveAvatarUrl ? t.avatarVisibleNote : t.avatarHintNote}
                 </p>
               </div>
             </div>
@@ -775,14 +1154,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 className="min-h-[36px] px-3 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>{avatarBusy ? 'جاري الرفع...' : effectiveAvatarUrl ? 'تغيير' : 'رفع صورة'}</span>
+                <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
               </button>
               {effectiveAvatarUrl && (
                 <button
                   type="button"
                   disabled={avatarBusy}
                   onClick={() => void handleRemoveAvatar()}
-                  aria-label="حذف الصورة"
+                  aria-label={t.avatarRemoveAria}
                   className="min-w-[36px] min-h-[36px] rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 flex items-center justify-center cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -803,7 +1182,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             )}
           </div>
 
-          {/* TAB 1: PRIVATE LEVELS & GRADES (ACCOUNT OWNER ONLY) */}
+          <BirthdayCelebrationsBoard
+            viewerRole="student"
+            viewerName={portal.student.fullName}
+            viewerGradeInfo={`${portal.student.gradeLevel} · ${portal.student.section}`}
+            viewerStudentId={portal.student.id}
+            schoolId={portal.student.schoolId}
+          />
+
+          {/* PRIVATE LEVELS & GRADES (ACCOUNT OWNER ONLY) */}
           {activeTab === 'grades' && (
             <section aria-labelledby="grades-heading" className="space-y-4">
               {/* Student's Private Performance Level Card */}
@@ -815,17 +1202,37 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-                        مستواي الدراسي: {overallSummary.count > 0 ? overallSummary.label : 'لا توجد درجات بعد'}
+                        {t.myLevelPrefix}{' '}
+                        {overallSummary.count > 0
+                          ? localizePerformanceLabel(
+                              getPerformanceLevelKey(overallSummary.averagePercentage),
+                              language
+                            )
+                          : t.noGradesYet}
                       </h2>
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         <Lock className="w-3 h-3" />
-                        <span>خاص بصاحب الحساب فقط</span>
+                        <span>{t.accountOwnerOnly}</span>
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                       {overallSummary.count > 0
-                        ? `الفصلي: ${termGradesSummary.count > 0 ? `${termGradesSummary.averagePercentage}% (${termGradesSummary.label})` : '—'} · النهائي: ${finalGradesSummary.count > 0 ? `${finalGradesSummary.averagePercentage}% (${finalGradesSummary.label})` : '—'}`
-                        : 'تظهر مستوياتكِ ودرجاتكِ هنا فور إضافتها من قبل الإدارة، ولا يمكن لأي شخص آخر الاطلاع عليها.'}
+                        ? `${t.termShort}: ${
+                            termGradesSummary.count > 0
+                              ? `${termGradesSummary.averagePercentage}% (${localizePerformanceLabel(
+                                  getPerformanceLevelKey(termGradesSummary.averagePercentage),
+                                  language
+                                )})`
+                              : '—'
+                          } · ${t.finalShort}: ${
+                            finalGradesSummary.count > 0
+                              ? `${finalGradesSummary.averagePercentage}% (${localizePerformanceLabel(
+                                  getPerformanceLevelKey(finalGradesSummary.averagePercentage),
+                                  language
+                                )})`
+                              : '—'
+                          }`
+                        : t.gradesEmptySubtitle}
                     </p>
                   </div>
                 </div>
@@ -840,39 +1247,48 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         : 'bg-sky-100 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
                     }`}
                   >
-                    {overallSummary.label} · {overallSummary.averagePercentage}%
+                    {localizePerformanceLabel(
+                      getPerformanceLevelKey(overallSummary.averagePercentage),
+                      language
+                    )}{' '}
+                    · {overallSummary.averagePercentage}%
                   </span>
                 )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">المعدل العام</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t.generalAverage}</p>
                   <p className="mt-1 text-2xl font-extrabold font-mono-num text-[#0F4C81] dark:text-sky-400">
                     {gradeSummary.averagePercentage}%
                   </p>
                   <p className="mt-0.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {gradeSummary.label}
+                    {gradeSummary.count > 0
+                      ? localizePerformanceLabel(
+                          getPerformanceLevelKey(gradeSummary.averagePercentage),
+                          language
+                        )
+                      : t.noGradesYet}
                   </p>
                 </div>
 
                 <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">المواد المسجلة</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t.recordedSubjects}</p>
                   <p className="mt-1 text-2xl font-extrabold font-mono-num text-slate-900 dark:text-slate-100">
                     {gradeSummary.passedCount} / {gradeSummary.count}
                   </p>
-                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">مواد ناجحة</p>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">{t.passedSubjectsLabel}</p>
                 </div>
 
                 <div className="col-span-2 sm:col-span-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">أعلى مادة</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t.highestSubject}</p>
                   <p className="mt-1 text-base font-extrabold text-slate-900 dark:text-slate-100 truncate">
                     {gradeSummary.highestSubject ? gradeSummary.highestSubject.subject : '—'}
                   </p>
                   <p className="mt-0.5 text-xs font-mono-num text-emerald-700 dark:text-emerald-400 font-semibold">
                     {gradeSummary.highestSubject
                       ? `${gradeSummary.highestSubject.score} / ${gradeSummary.highestSubject.maxScore}`
-                      : 'لا توجد بيانات'}
+                      : t.noDataLabel}
                   </p>
                 </div>
               </div>
@@ -881,19 +1297,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h1 id="grades-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                      سجل الدرجات الفصلية والنهائية
+                      {t.gradesLogHeading}
                     </h1>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                      {filteredGrades.length} من {portal.grades.length} مادة
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums font-mono-num">
+                      {filteredGrades.length} / {portal.grades.length}
                     </span>
                   </div>
 
                   <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1">
                     {(
                       [
-                        ['all', `الكل (${portal.grades.length})`],
-                        ['term', `فصلية (${termGradesCount})`],
-                        ['final', `نهائية (${finalGradesCount})`],
+                        ['all', `${t.filterAll} (${portal.grades.length})`],
+                        ['term', `${t.filterTerm} (${termGradesCount})`],
+                        ['final', `${t.filterFinal} (${finalGradesCount})`],
                       ] as const
                     ).map(([key, label]) => (
                       <button
@@ -914,9 +1330,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                 {filteredGrades.length === 0 ? (
                   <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    {portal.grades.length === 0
-                      ? 'لم تقم الإدارة بإضافة درجات لحسابك حتى الآن.'
-                      : 'لا توجد درجات مسجلة ضمن هذا التصنيف حالياً.'}
+                    {portal.grades.length === 0 ? t.noGradesRecorded : t.noGradesInCategory}
                   </p>
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -941,7 +1355,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                     : 'bg-sky-100 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300'
                                 }`}
                               >
-                                {getGradeTermCategoryLabel(g.term)}
+                                {cat === 'final'
+                                  ? t.finalShort
+                                  : language === 'ar'
+                                  ? getGradeTermCategoryLabel(g.term)
+                                  : t.termShort}
                               </span>
                             </div>
                             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -949,7 +1367,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               {g.createdByAdminName && (
                                 <>
                                   <span aria-hidden="true"> · </span>
-                                  <span>بإشراف: {g.createdByAdminName}</span>
+                                  <span>{t.supervisedByPrefix} {g.createdByAdminName}</span>
                                 </>
                               )}
                               {g.teacherNote && (
@@ -967,12 +1385,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                   className="min-h-[32px] px-2.5 py-1 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/40 text-[11px] font-bold text-[#0F4C81] dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 inline-flex items-center gap-1.5 cursor-pointer"
                                 >
                                   <MessageSquare className="w-3.5 h-3.5" />
-                                  <span>تواصل حول المادة</span>
+                                  <span>{t.messageAboutSubject}</span>
                                 </button>
                               </div>
                             )}
                           </div>
-                          <div className="text-left shrink-0">
+                          <div className="text-end shrink-0">
                             <p
                               className={`text-base sm:text-lg font-extrabold font-mono-num ${
                                 passed
@@ -984,7 +1402,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               {g.score} / {g.maxScore}
                             </p>
                             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                              {passed ? 'ناجح' : 'يحتاج متابعة'} · {pct}%
+                              {passed ? t.passedLabel : t.needsFollowupLabel} · {pct}%
                             </p>
                           </div>
                         </div>
@@ -996,7 +1414,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </section>
           )}
 
-          {/* TAB 2: WEEKLY SCHEDULE (WRITTEN + IMAGE) */}
+          {/* WEEKLY SCHEDULE (WRITTEN + IMAGE) */}
           {activeTab === 'schedule' && (
             <section
               aria-labelledby="schedule-heading"
@@ -1007,19 +1425,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h1 id="schedule-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                        الجدول الأسبوعي
+                        {t.weeklyScheduleHeading}
                       </h1>
                       <span className="text-xs text-slate-500 dark:text-slate-400">
-                        جدول {portal.student.gradeLevel} · {portal.student.section}
+                        {portal.student.gradeLevel} · {portal.student.section}
                       </span>
                     </div>
 
                     <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1">
                       {(
                         [
-                          ['all', 'الكل'],
-                          ['text', `كتابي (${sortedSchedule.length})`],
-                          ['image', `صورة (${scheduleImages.length})`],
+                          ['all', t.scheduleViewAll],
+                          ['text', `${t.scheduleViewText} (${sortedSchedule.length})`],
+                          ['image', `${t.scheduleViewImage} (${scheduleImages.length})`],
                         ] as const
                       ).map(([modeKey, label]) => (
                         <button
@@ -1054,7 +1472,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                             }`}
                           >
-                            {day} ({count})
+                            {localizeDayOfWeek(day, language)} ({count})
                           </button>
                         );
                       })}
@@ -1068,7 +1486,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3">
                       <div className="flex items-center gap-2 text-xs font-bold text-[#0F4C81] dark:text-sky-400">
                         <ImageIcon className="w-4 h-4" />
-                        <span>صورة الجدول الأسبوعي ({scheduleImages.length})</span>
+                        <span>{t.scheduleImageHeading} ({scheduleImages.length})</span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {scheduleImages.map((img) => (
@@ -1090,7 +1508,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                   {img.title}
                                 </h2>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                                  {fileScopeLabel(img.targetScope, img.targetGrade, img.targetSection)} ·{' '}
+                                  {fileScopeLabel(img.targetScope, img.targetGrade, img.targetSection, language)} ·{' '}
                                   {formatFileSize(img.fileSize)}
                                 </p>
                               </div>
@@ -1098,11 +1516,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => void handleOpenScheduleZoom(img)}
-                                  aria-label={`تكبير ${img.title}`}
+                                  aria-label={`${t.zoomLabel} ${img.title}`}
                                   className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-1 cursor-pointer"
                                 >
                                   <Maximize2 className="w-3.5 h-3.5" />
-                                  <span>تكبير</span>
+                                  <span>{t.zoomLabel}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -1114,11 +1532,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                       img.mimeType
                                     )
                                   }
-                                  aria-label={`تحميل ${img.title}`}
+                                  aria-label={`${t.saveLabel} ${img.title}`}
                                   className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] flex items-center gap-1 cursor-pointer"
                                 >
                                   <Download className="w-3.5 h-3.5" />
-                                  <span>حفظ</span>
+                                  <span>{t.saveLabel}</span>
                                 </button>
                               </div>
                             </div>
@@ -1130,7 +1548,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                 {scheduleViewMode === 'image' && scheduleImages.length === 0 && (
                   <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    لم تقم الإدارة برفع صورة جدول أسبوعي حتى الآن.
+                    {t.noScheduleImage}
                   </p>
                 )}
 
@@ -1138,7 +1556,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 {scheduleViewMode !== 'image' &&
                   (daySchedule.length === 0 ? (
                     <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                      لا توجد حصص مكتوبة ليوم {selectedDay}.
+                      {t.noWrittenPeriodsForDay} ({localizeDayOfWeek(selectedDay, language)})
                     </p>
                   ) : (
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1146,7 +1564,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         <div key={item.id} className="p-4 sm:px-5 flex items-center justify-between gap-4">
                           <div>
                             <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                              <span>الحصة {item.periodOrder}</span>
+                              <span>{t.periodLabel} {item.periodOrder}</span>
                               <span className="mx-1.5" aria-hidden="true">·</span>
                               <span className="font-mono-num" dir="ltr">
                                 {item.startTime} - {item.endTime}
@@ -1172,7 +1590,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </section>
           )}
 
-          {/* TAB 3: EXAM SCHEDULE */}
+          {/* EXAM SCHEDULE */}
           {activeTab === 'exams' && (
             <section
               aria-labelledby="exams-heading"
@@ -1180,16 +1598,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <h1 id="exams-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                  جدول الامتحانات
+                  {t.examsHeading}
                 </h1>
-                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {sortedExams.length} امتحان
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums font-mono-num">
+                  {sortedExams.length} {t.examsCountUnit}
                 </span>
               </div>
 
               {sortedExams.length === 0 ? (
                 <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  لا توجد مواعيد امتحانات مسجلة حالياً.
+                  {t.noExamsRecorded}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1199,12 +1617,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       daysLeft === null
                         ? ''
                         : daysLeft === 0
-                        ? 'اليوم'
+                        ? t.todayLabel
                         : daysLeft === 1
-                        ? 'غداً'
+                        ? t.tomorrowLabel
                         : daysLeft > 1
-                        ? `بعد ${daysLeft} أيام`
-                        : 'منتهي';
+                        ? formatTemplate(t.inDaysPrefix, { days: daysLeft })
+                        : t.endedLabel;
 
                     return (
                       <div key={ex.id} className="p-4 sm:px-5 flex items-start justify-between gap-4">
@@ -1229,7 +1647,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           )}
                           {ex.syllabus && (
                             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                              المادة المطلوبة: {ex.syllabus}
+                              {t.requiredSyllabusPrefix} {ex.syllabus}
                             </p>
                           )}
                         </div>
@@ -1252,7 +1670,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </section>
           )}
 
-          {/* TAB 4: NOTICES */}
+          {/* NOTICES */}
           {activeTab === 'notices' && (
             <section
               aria-labelledby="notices-heading"
@@ -1260,16 +1678,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <h1 id="notices-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                  التبليغات والإعلانات
+                  {t.noticesHeading}
                 </h1>
                 <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {unreadCount} غير مقروء
+                  {unreadCount} {t.unreadLabel}
                 </span>
               </div>
 
               {sortedNotices.length === 0 ? (
                 <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  لا توجد تبليغات واردة لحسابك حتى الآن.
+                  {t.noNoticesYet}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1290,19 +1708,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                             }
                           >
                             {n.priority === 'urgent'
-                              ? 'تبليغ عاجل'
+                              ? t.noticeUrgent
                               : n.priority === 'important'
-                              ? 'تبليغ مهم'
-                              : 'تبليغ'}
+                              ? t.noticeImportant
+                              : t.noticeNormal}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono-num">
-                            {new Date(n.createdAt).toLocaleDateString('ar-IQ')}
+                            {new Date(n.createdAt).toLocaleDateString(intlLocale)}
                           </span>
                           {!n.isRead && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-bold text-[#0F4C81] dark:text-sky-400">جديد</span>
+                              <span className="font-bold text-[#0F4C81] dark:text-sky-400">{t.newLabel}</span>
                             </>
                           )}
                         </div>
@@ -1314,7 +1732,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                             className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0F4C81] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>تأكيد الاطلاع</span>
+                            <span>{t.confirmReadBtn}</span>
                           </button>
                         )}
                       </div>
@@ -1331,7 +1749,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               )}
             </section>
           )}
-          {/* TAB 5: FILES & IMAGES */}
+
+          {/* FILES & IMAGES */}
           {activeTab === 'files' && (
             <section
               aria-labelledby="files-heading"
@@ -1339,10 +1758,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <h1 id="files-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                  الملفات والصور المدرسية
+                  {t.filesHeading}
                 </h1>
                 <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {portal.files?.length ?? 0} ملف
+                  {portal.files?.length ?? 0} {t.filesCountUnit}
                 </span>
               </div>
 
@@ -1354,7 +1773,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
               {!portal.files || portal.files.length === 0 ? (
                 <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  لا توجد ملفات أو صور مرفوعة لصفك أو حسابك حتى الآن.
+                  {t.noFilesYet}
                 </p>
               ) : (
                 <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1382,13 +1801,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                             <span className="font-bold text-[#0F4C81] dark:text-sky-400">
-                              {fileScopeLabel(file.targetScope, file.targetGrade, file.targetSection)}
+                              {fileScopeLabel(file.targetScope, file.targetGrade, file.targetSection, language)}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono-num">{formatFileSize(file.fileSize)}</span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono-num">
-                              {new Date(file.createdAt).toLocaleDateString('ar-IQ')}
+                              {new Date(file.createdAt).toLocaleDateString(intlLocale)}
                             </span>
                           </div>
 
@@ -1413,7 +1832,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         >
                           <Download className="w-4 h-4 shrink-0" />
                           <span>
-                            {downloadingId === file.id ? 'جاري التحميل...' : 'تحميل الملف'}
+                            {downloadingId === file.id ? t.downloadingFileBtn : t.downloadFileBtn}
                           </span>
                         </button>
                       </article>
@@ -1431,20 +1850,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div>
                     <h1 id="messages-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                      تواصل خاص مع مشرف المادة أو المدير
+                      {t.messagesHeading}
                     </h1>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      اختاري مشرف المادة (مثل التربية الإسلامية) أو مدير المدرسة لإرسال رسالة خاصة ومباشرة.
+                      {t.messagesSubtitle}
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                     <Lock className="w-3.5 h-3.5" />
-                    <span>تواصل سري ومحصور</span>
+                    <span>{t.messagesPrivateBadge}</span>
                   </span>
                 </div>
 
                 <div className="p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-900 text-xs text-sky-950 dark:text-sky-200 leading-relaxed">
-                  رسالتكِ لا تظهر لأي طالبة أخرى، ولا تظهر إلا للمستلم الذي تختارينه بنفسك (مشرف المادة نفسها أو المشرف أو المدير المحدد).
+                  {t.messagesPrivacyNote}
                 </div>
 
                 {portal.student.messagingBlocked ? (
@@ -1455,19 +1874,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     <MessageSquareOff className="w-5 h-5 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <p className="text-sm font-extrabold">
-                        تم إيقاف ميزة المراسلة لهذا الحساب من قبل المشرف أو إدارة المدرسة
+                        {t.messagesBlockedTitle}
                       </p>
                       <p className="text-xs leading-relaxed">
-                        لا يمكنكِ إرسال رسائل جديدة إلى المشرفين أو المدير في الوقت الحالي.
+                        {t.messagesBlockedDesc}
                         {portal.student.messagingBlockedReason
-                          ? ` السبب: ${portal.student.messagingBlockedReason}`
+                          ? ` (${portal.student.messagingBlockedReason})`
                           : ''}
                       </p>
                     </div>
                   </div>
                 ) : adminContacts.length === 0 ? (
                   <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
-                    لا توجد حسابات إدارة أو إشراف متاحة للمراسلة حالياً.
+                    {t.noAdminsToMessage}
                   </p>
                 ) : (
                   <form onSubmit={handleSendDirectMessage} className="space-y-3">
@@ -1477,7 +1896,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           htmlFor="dm-recipient"
                           className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                         >
-                          المستلم (المشرف أو المدير)
+                          {t.recipientLabel}
                         </label>
                         <select
                           id="dm-recipient"
@@ -1487,10 +1906,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         >
                           {adminContacts.map((c) => {
                             const subjLabel =
-                              c.subjects.length > 0 ? ` — مواد: ${c.subjects.join('، ')}` : '';
+                              c.subjects.length > 0 ? ` — ${c.subjects.join(', ')}` : '';
                             return (
                               <option key={c.id} value={c.id}>
-                                {c.displayName} ({roleArabicLabel(c.roleLevel, c.isPrimary)})
+                                {c.displayName} ({localizeAdminRole(c.roleLevel, language, c.isPrimary)})
                                 {subjLabel}
                               </option>
                             );
@@ -1503,14 +1922,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           htmlFor="dm-subject"
                           className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                         >
-                          المادة / الموضوع (اختياري)
+                          {t.subjectOptionalLabel}
                         </label>
                         <input
                           id="dm-subject"
                           type="text"
                           value={msgSubject}
                           onChange={(e) => setMsgSubject(e.target.value)}
-                          placeholder="مثال: التربية الإسلامية"
+                          placeholder={t.subjectPlaceholder}
                           className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
                         />
                       </div>
@@ -1521,14 +1940,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         htmlFor="dm-body"
                         className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                       >
-                        نص الرسالة
+                        {t.messageBodyLabel}
                       </label>
                       <textarea
                         id="dm-body"
                         rows={3}
                         value={msgBody}
                         onChange={(e) => setMsgBody(e.target.value)}
-                        placeholder="اكتبي رسالتكِ أو استفساركِ هنا..."
+                        placeholder={t.messageBodyPlaceholder}
                         className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
                       />
                     </div>
@@ -1553,7 +1972,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         className="min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-2 cursor-pointer"
                       >
                         <Send className="w-4 h-4" />
-                        <span>{msgSending ? 'جاري الإرسال...' : 'إرسال الرسالة الخاصة'}</span>
+                        <span>{msgSending ? t.sendingMessageBtn : t.sendMessageBtn}</span>
                       </button>
                     </div>
                   </form>
@@ -1564,13 +1983,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
                 <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-                    سجل رسائلكِ الخاصة ({directMessages.length})
+                    {t.messagesHistoryHeading} ({directMessages.length})
                   </h2>
                 </div>
 
                 {groupedDirectThreads.length === 0 ? (
                   <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    لم ترسلي أي رسائل خاصة بعد.
+                    {t.noMessagesHistory}
                   </p>
                 ) : (
                   <div className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1583,7 +2002,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               {thread.adminName}
                             </span>
                             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                              · {roleArabicLabel(thread.adminRole)}
+                              · {localizeAdminRole(thread.adminRole, language)}
                             </span>
                           </div>
                           {!portal.student.messagingBlocked && (
@@ -1595,7 +2014,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               }}
                               className="text-xs font-bold text-[#0F4C81] dark:text-sky-400 hover:underline cursor-pointer"
                             >
-                              مراسلة مجدداً
+                              {t.messageAgainBtn}
                             </button>
                           )}
                         </div>
@@ -1610,19 +2029,22 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                             return (
                               <div
                                 key={m.id}
+                                data-testid={`student-dm-item-${m.id}`}
                                 className={`p-3 rounded-xl border text-xs sm:text-sm ${
                                   isFromStudent
-                                    ? 'bg-sky-50/70 dark:bg-sky-950/35 border-sky-200 dark:border-sky-900 mr-0 sm:mr-6'
-                                    : 'bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900 ml-0 sm:ml-6'
+                                    ? 'bg-sky-50/70 dark:bg-sky-950/35 border-sky-200 dark:border-sky-900 me-0 sm:me-6'
+                                    : 'bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900 ms-0 sm:ms-6'
                                 }`}
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                                   <span className="font-bold text-slate-800 dark:text-slate-200">
-                                    {isFromStudent ? 'رسالتكِ' : `رد ${m.senderDisplayName}`}
+                                    {isFromStudent
+                                      ? t.yourMessageLabel
+                                      : `${t.replyFromPrefix} ${m.senderDisplayName}`}
                                     {m.subject ? ` · ${m.subject}` : ''}
                                   </span>
                                   <span className="font-mono-num">
-                                    {new Date(m.createdAt).toLocaleString('ar-IQ', {
+                                    {new Date(m.createdAt).toLocaleString(intlLocale, {
                                       dateStyle: 'short',
                                       timeStyle: 'short',
                                     })}
@@ -1636,13 +2058,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                     {isImageMimeType(m.attachmentMimeType || '') && (
                                       <img
                                         src={`data:${m.attachmentMimeType || 'image/jpeg'};base64,${m.attachmentDataBase64}`}
-                                        alt={m.attachmentName || 'صورة مرفقة'}
+                                        alt={m.attachmentName || t.downloadAttachmentBtn}
                                         className="max-h-56 max-w-full rounded-lg border border-slate-200 dark:border-slate-700 object-contain bg-white"
                                       />
                                     )}
                                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px]">
                                       <span className="font-bold text-slate-700 dark:text-slate-200 truncate">
-                                        {m.attachmentName || 'ملف مرفق'}
+                                        {m.attachmentName || t.downloadAttachmentBtn}
                                         {m.attachmentSize ? ` (${formatFileSize(m.attachmentSize)})` : ''}
                                       </span>
                                       <button
@@ -1651,7 +2073,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                         className="px-2.5 py-1 rounded-lg bg-[#0F4C81] text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                                       >
                                         <Download className="w-3 h-3" />
-                                        <span>تنزيل المرفق</span>
+                                        <span>{t.downloadAttachmentBtn}</span>
                                       </button>
                                     </div>
                                   </div>
@@ -1668,17 +2090,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                   >
                                     {isFromStudent
                                       ? m.isReadByAdmin
-                                        ? 'تمت القراءة من المشرف (الحذف لديكِ فقط)'
-                                        : 'لم تُقرأ بعد (يمكن إلغاء الإرسال)'
-                                      : 'واردة من الإدارة (الحذف لديكِ فقط)'}
+                                        ? t.statusReadForSelfOnly
+                                        : t.statusUnreadCanUnsend
+                                      : t.statusReceivedForSelfOnly}
                                   </span>
 
                                   {isConfirming ? (
                                     <div className="flex flex-wrap items-center gap-1.5">
                                       <span className="text-[11px] font-bold text-red-700 dark:text-red-400">
                                         {isConfirming === 'unsend'
-                                          ? 'حذف نهائي لدى الطرفين؟'
-                                          : 'حذف من سجلّكِ فقط؟'}
+                                          ? t.confirmUnsendPrompt
+                                          : t.confirmDeleteSelfPrompt}
                                       </span>
                                       <button
                                         type="button"
@@ -1689,10 +2111,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                         className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
                                       >
                                         {isDeletingThis
-                                          ? 'جاري التنفيذ...'
+                                          ? t.executingBtn
                                           : isConfirming === 'unsend'
-                                          ? 'تأكيد إلغاء الإرسال'
-                                          : 'تأكيد الحذف لدي'}
+                                          ? t.confirmUnsendBtn
+                                          : t.confirmDeleteSelfBtn}
                                       </button>
                                       <button
                                         type="button"
@@ -1700,7 +2122,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                         onClick={() => setConfirmDeleteMsgAction(null)}
                                         className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
                                       >
-                                        إلغاء
+                                        {t.cancelBtn}
                                       </button>
                                     </div>
                                   ) : (
@@ -1711,11 +2133,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                           onClick={() =>
                                             setConfirmDeleteMsgAction({ id: m.id, mode: 'unsend' })
                                           }
-                                          aria-label={`إلغاء إرسال الرسالة للطرفين (${m.subject || m.id})`}
+                                          aria-label={`${t.unsendForBothBtn} (${m.subject || m.id})`}
                                           className="px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-white/90 dark:bg-slate-900/75 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
-                                          <span>إلغاء الإرسال للطرفين</span>
+                                          <span>{t.unsendForBothBtn}</span>
                                         </button>
                                       )}
                                       <button
@@ -1723,11 +2145,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                         onClick={() =>
                                           setConfirmDeleteMsgAction({ id: m.id, mode: 'self' })
                                         }
-                                        aria-label={`حذف الرسالة لدي فقط (${m.subject || m.id})`}
+                                        aria-label={`${t.deleteForMeOnlyBtn} (${m.subject || m.id})`}
                                         className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-900/75 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
-                                        <span>حذف لدي فقط</span>
+                                        <span>{t.deleteForMeOnlyBtn}</span>
                                       </button>
                                     </div>
                                   )}
@@ -1741,6 +2163,428 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 )}
               </div>
+            </section>
+          )}
+
+          {/* TAB 1 (DEFAULT): STUDENT PROFILE, OPTIONAL BIRTHDATE, ZODIAC & AI DAILY HOROSCOPE */}
+          {activeTab === 'profile' && (
+            <section aria-labelledby="student-profile-heading" className="space-y-4">
+              <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-400 flex items-center justify-center shrink-0 border border-sky-100 dark:border-sky-900">
+                      <User className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h1
+                        id="student-profile-heading"
+                        className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100"
+                      >
+                        {t.profileHeading}
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {portal.student.fullName} · {portal.student.gradeLevel} · {portal.student.section}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                    <Lock className="w-3.5 h-3.5 text-[#0F4C81] dark:text-sky-400" />
+                    <span>{t.birthdateOptionalBadge}</span>
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleSaveBirthProfile(e)}
+                  className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4"
+                >
+                  <div>
+                    <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 mb-2">
+                      {t.birthdatePrompt}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="birth-day-select"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          {t.dayLabel}
+                        </label>
+                        <select
+                          id="birth-day-select"
+                          value={birthDayInput}
+                          onChange={(e) => setBirthDayInput(e.target.value)}
+                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 font-mono-num focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none"
+                        >
+                          <option value="">{t.dayPlaceholder}</option>
+                          {Array.from({ length: maxDayInSelectedMonth }, (_, i) => i + 1).map((d) => (
+                            <option key={d} value={String(d)}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="birth-month-select"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          {t.monthLabel}
+                        </label>
+                        <select
+                          id="birth-month-select"
+                          value={birthMonthInput}
+                          onChange={(e) => setBirthMonthInput(e.target.value)}
+                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none"
+                        >
+                          <option value="">{t.monthPlaceholder}</option>
+                          {getLocalizedMonths(language).map((mName, idx) => (
+                            <option key={`${idx + 1}-${mName}`} value={String(idx + 1)}>
+                              {idx + 1} - {mName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="birth-year-select"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          {t.yearLabel}
+                        </label>
+                        <select
+                          id="birth-year-select"
+                          value={birthYearInput}
+                          onChange={(e) => setBirthYearInput(e.target.value)}
+                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 font-mono-num focus:border-[#0F4C81] dark:focus:border-sky-400 focus:outline-none"
+                        >
+                          <option value="">{t.yearPlaceholder}</option>
+                          {birthYearOptions.map((y) => (
+                            <option key={y} value={String(y)}>
+                              {y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={birthdayPublicInput}
+                      disabled={!draftBirthDateIso && !portal.student.birthDate}
+                      onChange={(e) => setBirthdayPublicInput(e.target.checked)}
+                      className="mt-1 w-4 h-4 accent-[#0F4C81] rounded cursor-pointer disabled:opacity-50"
+                    />
+                    <span className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                      <span className="font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1">
+                        <Globe className="w-3.5 h-3.5 text-[#0F4C81] dark:text-sky-400" />
+                        <span>{t.makeBirthdayPublicTitle}</span>
+                      </span>
+                      <br />
+                      <span>{t.makeBirthdayPublicDesc}</span>
+                    </span>
+                  </label>
+
+                  {birthProfileStatus && (
+                    <div
+                      role="status"
+                      className={`p-3 rounded-xl text-xs font-semibold ${
+                        birthProfileStatus.type === 'ok'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                      }`}
+                    >
+                      {birthProfileStatus.text}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingBirthProfile}
+                      className="min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{savingBirthProfile ? t.savingLabel : t.saveProfileBtn}</span>
+                    </button>
+
+                    {(birthDayInput || birthMonthInput || birthYearInput || portal.student.birthDate) && (
+                      <button
+                        type="button"
+                        disabled={savingBirthProfile}
+                        onClick={() => void handleClearBirthProfile()}
+                        className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                      >
+                        {t.clearBirthdateBtn}
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+
+              {!birthInsights ? (
+                <div className="bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center space-y-2">
+                  <Cake className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                    {t.noBirthdateTitle}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                    {t.noBirthdateDesc}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {birthInsights.nextBirthday?.isBirthdayToday && (
+                    <div
+                      data-testid="own-floral-birthday-banner"
+                      className="relative overflow-hidden p-4 sm:p-5 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50/85 dark:bg-rose-950/35 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <ArrivingRosePetalsOverlay />
+                      <div className="relative z-10 flex items-center gap-3.5">
+                        <RoseBouquetBadge size="md" />
+                        <div className="space-y-1">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>{t.birthdayRoseArrivalTag}</span>
+                          </span>
+                          <p className="text-sm sm:text-base font-extrabold text-rose-950 dark:text-rose-100">
+                            {t.todayIsYourBirthday} — {portal.student.fullName}
+                          </p>
+                          <p className="text-xs text-rose-800 dark:text-rose-300">
+                            {formatTemplate(t.birthdayOnDateTurning, {
+                              date: birthInsights.formattedNextBirthday,
+                              age: birthInsights.nextBirthday.turningAge,
+                            })}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Age Card */}
+                    {birthInsights.age && (
+                      <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                            {t.yourAgeNowLabel}
+                          </p>
+                          <span className="font-mono-num text-[11px] font-bold text-[#0F4C81] dark:text-sky-400">
+                            {birthInsights.formattedBirthDate}
+                          </span>
+                        </div>
+                        <p className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100">
+                          {birthInsights.formattedAge}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                          {t.totalDaysSinceBirth}{' '}
+                          {birthInsights.age.totalDays.toLocaleString(intlLocale)} {t.daysUnitLabel}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Next Birthday Card */}
+                    {birthInsights.nextBirthday && (
+                      <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                            {t.nextBirthdayLabel}
+                          </p>
+                          <Cake className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                        </div>
+                        <p className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100">
+                          {birthInsights.nextBirthday.isBirthdayToday
+                            ? t.todayIsYourBirthday
+                            : birthInsights.formattedDaysRemaining}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                          {formatTemplate(t.birthdayOnDateTurning, {
+                            date: birthInsights.formattedNextBirthday,
+                            age: birthInsights.nextBirthday.turningAge,
+                          })}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Zodiac & Gemini AI Daily Horoscope Bulletin */}
+                  {birthInsights.zodiac && birthInsights.zodiacDetails && (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      <div className="lg:col-span-5 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-100 dark:border-sky-900 flex items-center justify-center text-2xl shrink-0">
+                            {birthInsights.zodiac.symbol}
+                          </div>
+                          <div>
+                            <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                              {t.zodiacTitle}
+                            </p>
+                            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                              {birthInsights.zodiacDetails.name}
+                            </h2>
+                          </div>
+                        </div>
+                        <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                          <p>
+                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                              {t.zodiacElementLabel}
+                            </span>{' '}
+                            {birthInsights.zodiacDetails.element}
+                          </p>
+                          <p>
+                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                              {t.zodiacPeriodLabel}
+                            </span>{' '}
+                            {birthInsights.zodiacDetails.dateRange}
+                          </p>
+                          <p className="leading-relaxed pt-1 border-t border-slate-100 dark:border-slate-800">
+                            {birthInsights.zodiacDetails.traits}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div
+                        data-testid="ai-horoscope-card"
+                        className="lg:col-span-7 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Sparkles className="w-5 h-5 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+                            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
+                              {t.horoscopeAiTitlePrefix} {birthInsights.zodiacDetails.name}
+                            </h2>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 text-[#0F4C81] dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                              {t.horoscopeAiBadge}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              {t.horoscopeDailyBulletinSub} · {todayDateIso}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={aiHoroscopeLoading}
+                              onClick={() => setAiHoroscopeNonce((n) => n + 1)}
+                              className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                            >
+                              <RefreshCw
+                                className={`w-3 h-3 ${aiHoroscopeLoading ? 'animate-spin' : ''}`}
+                              />
+                              <span>{t.horoscopeRefreshBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {aiHoroscopeLoading ? (
+                          <div className="py-6 flex flex-col items-center justify-center gap-2 text-center">
+                            <RefreshCw className="w-6 h-6 text-[#0F4C81] dark:text-sky-400 animate-spin" />
+                            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              {t.horoscopeGenerating}
+                            </p>
+                          </div>
+                        ) : aiHoroscopeError ? (
+                          <div className="p-3.5 rounded-xl bg-red-50/80 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-2.5">
+                            <p className="text-xs font-semibold text-red-800 dark:text-red-200 leading-relaxed">
+                              {aiHoroscopeError}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setAiHoroscopeNonce((n) => n + 1)}
+                              className="min-h-[34px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>{t.horoscopeRetryBtn}</span>
+                            </button>
+                          </div>
+                        ) : aiHoroscope ? (
+                          <article className="space-y-3">
+                            {aiHoroscope.title && (
+                              <h3 className="text-sm font-extrabold text-[#0F4C81] dark:text-sky-300">
+                                {aiHoroscope.title}
+                              </h3>
+                            )}
+                            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">
+                              {aiHoroscope.paragraph}
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                              <div className="p-2.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/35 border border-sky-100 dark:border-sky-900/60">
+                                <p className="font-bold text-[#0F4C81] dark:text-sky-300">
+                                  {t.horoscopeStudyAdviceTitle}
+                                </p>
+                                <p className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
+                                  {aiHoroscope.studyAdvice}
+                                </p>
+                              </div>
+                              <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/60">
+                                <p className="font-bold text-amber-800 dark:text-amber-300">
+                                  {t.horoscopePositiveFocusTitle}
+                                </p>
+                                <p className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
+                                  {aiHoroscope.positiveFocus}
+                                </p>
+                              </div>
+                            </div>
+                          </article>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Owner Student Wishes Archive when Public Mode Enabled */}
+                  {portal.student.birthdayPublic && (
+                    <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
+                          {t.wishesArchiveTitle} ({ownBirthdayGreetings.length})
+                        </h2>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          {t.wishesPublicActive}
+                        </span>
+                      </div>
+                      {ownBirthdayGreetings.length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {t.wishesArchiveEmpty}
+                        </p>
+                      ) : (
+                        <div className="space-y-2 max-h-72 overflow-y-auto">
+                          {ownBirthdayGreetings.map((g) => (
+                            <div
+                              key={g.id}
+                              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 flex items-start justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                                  {g.senderName}
+                                  {g.senderGradeInfo && (
+                                    <span className="font-normal text-slate-500 dark:text-slate-400">
+                                      {' '}
+                                      · {g.senderGradeInfo}
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="mt-1 text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+                                  {g.message}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void deleteBirthdayGreetingFirestore(studentId, g.id)}
+                                aria-label={t.deleteGreetingAria}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
             </section>
           )}
 
@@ -1778,12 +2622,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   className="min-h-[36px] px-3 rounded-xl bg-[#0F4C81] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>حفظ الصورة</span>
+                  <span>{t.saveImageLabel}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCloseScheduleZoom}
-                  aria-label="إغلاق المعاينة"
+                  aria-label={t.closePreviewAria}
                   className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -1801,64 +2645,78 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         </div>
       )}
 
-      {/* Mobile Bottom 6-Tab Thumb Navigation */}
+      {/* Mobile Bottom 7-Tab Thumb Navigation (Profile FIRST) */}
       <nav
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
-        aria-label="شريط التنقل السفلي للطالب"
+        aria-label={t.tabProfile}
       >
-        <div className="grid grid-cols-6 h-16">
+        <div className="grid grid-cols-7 h-16">
+          <button
+            type="button"
+            data-testid="mobile-nav-profile"
+            onClick={() => setActiveTab('profile')}
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
+              activeTab === 'profile'
+                ? 'text-[#0F4C81] dark:text-sky-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <User className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabProfileShort}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('grades')}
-            className={`flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
               activeTab === 'grades'
                 ? 'text-[#0F4C81] dark:text-sky-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <BookOpen className="w-5 h-5" />
-            <span>الدرجات</span>
+            <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabGradesShort}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('schedule')}
-            className={`flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
               activeTab === 'schedule'
                 ? 'text-[#0F4C81] dark:text-sky-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Calendar className="w-5 h-5" />
-            <span>الجدول</span>
+            <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabScheduleShort}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('exams')}
-            className={`flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
               activeTab === 'exams'
                 ? 'text-[#0F4C81] dark:text-sky-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <ClipboardList className="w-5 h-5" />
-            <span>الامتحانات</span>
+            <ClipboardList className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabExamsShort}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('notices')}
-            className={`relative flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
               activeTab === 'notices'
                 ? 'text-[#0F4C81] dark:text-sky-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Bell className="w-5 h-5" />
-            <span>التبليغات</span>
+            <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabNoticesShort}</span>
             {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+              <span className="absolute top-1.5 right-1/4 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-white text-[9px] font-mono-num font-bold flex items-center justify-center">
                 {unreadCount}
               </span>
             )}
@@ -1867,29 +2725,29 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('files')}
-            className={`flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
               activeTab === 'files'
                 ? 'text-[#0F4C81] dark:text-sky-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <FolderOpen className="w-5 h-5" />
-            <span>الملفات</span>
+            <FolderOpen className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabFilesShort}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('messages')}
-            className={`relative flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer ${
               activeTab === 'messages'
                 ? 'text-[#0F4C81] dark:text-sky-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <MessageSquare className="w-5 h-5" />
-            <span>التواصل</span>
+            <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span>{t.tabMessagesShort}</span>
             {unreadMessagesCount > 0 && (
-              <span className="absolute top-1.5 right-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+              <span className="absolute top-1.5 right-1/4 min-w-[15px] h-[15px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-mono-num font-bold flex items-center justify-center">
                 {unreadMessagesCount}
               </span>
             )}

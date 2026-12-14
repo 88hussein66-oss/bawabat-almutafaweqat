@@ -57,6 +57,43 @@ body {
   }
 }
 
+@keyframes rosePetalDrift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) rotate(0deg) scale(0.85);
+  }
+  16% {
+    opacity: 0.9;
+  }
+  55% {
+    opacity: 0.85;
+    transform: translate3d(var(--petal-sway, 16px), 68px, 0) rotate(135deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--petal-sway, 16px) * -0.5), 148px, 0) rotate(260deg) scale(0.82);
+  }
+}
+
+@keyframes bouquetFloat {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(1.5deg);
+  }
+}
+
+.animate-rose-petal {
+  animation: rosePetalDrift var(--petal-duration, 6.2s) ease-in-out var(--petal-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-bouquet-float {
+  animation: bouquetFloat 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -69,4 +106,20 @@ body {
 @page {
   size: A4 portrait;
   margin: 8mm;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

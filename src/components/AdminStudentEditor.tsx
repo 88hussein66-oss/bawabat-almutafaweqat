@@ -39,6 +39,7 @@ import {
   isAllowedUploadFile,
   isImageMimeType,
   parseGradeNumber,
+  sanitizeUserFacingErrorMessage,
   sortExams,
   sortNotices,
   sortWeeklySchedule,
@@ -292,7 +293,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
         'تم تحديث معلومات الطالبة وبيانات الدخول ومزامنتها أونلاين فوراً مع الاحتفاظ بجميع الدرجات والجداول.'
       );
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر تحديث معلومات الطالبة.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر تحديث معلومات الطالبة.'));
     } finally {
       setBusy(false);
     }
@@ -311,7 +312,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       setShowPasswordReset(false);
       showMessage('ok', 'تم تحديث رمز دخول الطالبة فوراً أونلاين دون تغيير أي من بياناتها أو درجاتها.');
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'فشل تحديث كلمة المرور.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'فشل تحديث كلمة المرور.'));
     } finally {
       setBusy(false);
     }
@@ -323,7 +324,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       await deleteStudentFirestore(portal.student.id);
       await onDeleted();
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر حذف الحساب.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر حذف الحساب.'));
       setBusy(false);
     }
   };
@@ -340,7 +341,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
           : `تم إلغاء حظر المراسلة عن حساب "${portal.student.fullName}" بنجاح.`
       );
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر تحديث حالة حظر المراسلة.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر تحديث حالة حظر المراسلة.'));
     } finally {
       setBusy(false);
     }
@@ -379,7 +380,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       setGNote('');
       showMessage('ok', 'تمت إضافة الدرجة ومزامنتها مباشرة مع حساب الطالبة.');
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر إضافة الدرجة.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر إضافة الدرجة.'));
     } finally {
       setBusy(false);
     }
@@ -422,7 +423,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       setEditingGradeId(null);
       showMessage('ok', 'تم تعديل الدرجة وتحديثها تلقائياً في سجل الطالبة.');
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر تعديل الدرجة.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر تعديل الدرجة.'));
     } finally {
       setBusy(false);
     }
@@ -466,7 +467,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
           : 'تم إرسال صورة الجدول لهذه الطالبة مباشرة.'
       );
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر رفع صورة الجدول.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر رفع صورة الجدول.'));
     } finally {
       setBusy(false);
     }
@@ -504,7 +505,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
           : 'تمت إضافة الحصة لهذا الطالب مباشرة.'
       );
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر إضافة الحصة.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر إضافة الحصة.'));
     } finally {
       setBusy(false);
     }
@@ -531,7 +532,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       setESyllabus('');
       showMessage('ok', 'تمت إضافة موعد الامتحان ومزامنته مباشرة مع حساب الطالبة.');
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر إضافة الامتحان.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر إضافة الامتحان.'));
     } finally {
       setBusy(false);
     }
@@ -556,7 +557,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       setNPriority('normal');
       showMessage('ok', 'تم إرسال التبليغ الفوري إلى صفحة الطالبة.');
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر إرسال التبليغ.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر إرسال التبليغ.'));
     } finally {
       setBusy(false);
     }
@@ -568,7 +569,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       await action();
       showMessage('ok', okText);
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر الحذف.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر الحذف.'));
     } finally {
       setBusy(false);
     }
@@ -606,7 +607,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
       setFFile(null);
       showMessage('ok', 'تم رفع الملف وإرساله لحساب الطالبة فوراً.');
     } catch (err) {
-      showMessage('err', err instanceof Error ? err.message : 'تعذر رفع الملف.');
+      showMessage('err', sanitizeUserFacingErrorMessage(err, 'تعذر رفع الملف.'));
     } finally {
       setBusy(false);
     }
@@ -847,7 +848,7 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="edit-st-email" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                البريد الإلكتروني للطالبة — Google أو Apple (اختياري للدخول بالبريد)
+                البريد الإلكتروني للطالبة (اختياري)
               </label>
               <input
                 id="edit-st-email"

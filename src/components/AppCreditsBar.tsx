@@ -21,7 +21,7 @@ export const AppCreditsFooter: React.FC<BottomPreparerBarProps> = ({
   return (
     <footer
       data-testid="immutable-credits-footer"
-      className={`relative z-30 shrink-0 w-full bg-[#092C4C] text-slate-100 border-t border-sky-400/20 px-3 py-2 text-center select-none ${offsetClass} print:mb-0`}
+      className={`relative z-30 shrink-0 w-full bg-[#092C4C] text-slate-100 border-t border-sky-400/20 px-3 py-2 text-center select-none ${offsetClass} print:hidden`}
     >
       <div className="max-w-4xl mx-auto flex flex-col items-center justify-center gap-1">
         <p

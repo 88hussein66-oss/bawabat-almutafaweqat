@@ -117,6 +117,8 @@ export interface StudentProfile {
   parentPhone: string;
   notes: string;
   avatarUrl?: string | null;
+  birthDate?: string;
+  birthdayPublic?: boolean;
   messagingBlocked?: boolean;
   messagingBlockedReason?: string;
   createdAt: string;
@@ -1872,6 +1874,591 @@ export function countUnreadDirectMessagesForStudent(
   }
   return count;
 }
+
+const SENSITIVE_TECHNICAL_ERROR_PATTERN =
+  /(firebase|firestore|firebaseapp|\.web\.app|total-research|sha-?1|sha-?256|iq\.edu|abu_edwad|\bapk\b|\bipa\b|capacitor|google\s*cloud|github|anonymous|مجهول|origin_mismatch|developer_error|nocredential|no\s+credentials|authinfo|operationtype|getauthorizationresult|reauth\s+failed|getcredential|credentialmanager|12500|28444|\[16\]|\boauth\b|client[ _-]?id|معرف\s+عميل|قاعدة\s+البيانات|هوية\s+الحزمة|package\s*name|studentAvatars\/|studentClaims\/|adminInvites\/|directMessages\/|schoolFiles\/|scheduleImages\/|sectionSchedules\/|studentSchedules\/|schoolContacts\/|users\/|students\/|admins\/|schools\/|grades\/|exams\/|notices\/|https?:\/\/|permission[-_ ]denied|missing or insufficient permissions|the client is offline|failed to get document)/i;
+
+const CANCELLATION_ERROR_PATTERN =
+  /(popup-closed-by-user|cancelled-popup-request|\bUSER_CANCELED\b|canceled by user|cancelled by user|user canceled|user cancelled|ASAuthorizationErrorCanceled)/i;
+
+export function sanitizeUserFacingErrorMessage(
+  error: unknown,
+  fallback = 'تعذر إتمام العملية حالياً، يرجى المحاولة مرة أخرى.'
+): string {
+  let raw = '';
+  if (error instanceof Error) {
+    raw = error.message ?? '';
+  } else if (typeof error === 'string') {
+    raw = error;
+  } else if (
+    error &&
+    typeof error === 'object' &&
+    'message' in error &&
+    typeof (error as { message?: unknown }).message === 'string'
+  ) {
+    raw = (error as { message: string }).message;
+  }
+
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+
+  let candidate = trimmed;
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: unknown;
+        operationType?: unknown;
+        path?: unknown;
+        authInfo?: unknown;
+      };
+      if (parsed && typeof parsed === 'object') {
+        const errField = typeof parsed.error === 'string' ? parsed.error : '';
+        if (
+          ('operationType' in parsed || 'path' in parsed || 'authInfo' in parsed) &&
+          /permission|insufficient|denied/i.test(errField)
+        ) {
+          return 'تعذر إتمام العملية بسبب صلاحيات الحساب، يرجى التأكد من تسجيل الدخول الصحيح والمحاولة مرة أخرى.';
+        }
+        if (errField) {
+          candidate = errField.trim();
+        } else {
+          return fallback;
+        }
+      }
+    } catch {
+      // Not valid JSON; continue sanitizing raw string
+    }
+  }
+
+  if (SENSITIVE_TECHNICAL_ERROR_PATTERN.test(candidate)) {
+    if (/permission|insufficient/i.test(candidate)) {
+      return 'تعذر إتمام العملية بسبب صلاحيات الحساب، يرجى التأكد من تسجيل الدخول الصحيح والمحاولة مرة أخرى.';
+    }
+    if (/offline|failed to get document/i.test(candidate)) {
+      return 'تعذر الاتصال بالسحابة حالياً، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.';
+    }
+    return fallback;
+  }
+
+  if (CANCELLATION_ERROR_PATTERN.test(candidate)) {
+    return 'تم إلغاء نافذة تسجيل الدخول قبل إتمامها.';
+  }
+
+  // Never surface raw non-Arabic technical exception strings to users
+  if (!/[\u0600-\u06FF]/.test(candidate)) {
+    return fallback;
+  }
+
+  return candidate;
+}
+
+// ---------- Student Birthdate, Age, Next Birthday, Zodiac Sign, Daily Horoscope & Public Birthday Wishes ----------
+
+export interface BirthDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+export interface AgeDetails {
+  years: number;
+  months: number;
+  days: number;
+  totalDays: number;
+  formattedArabic: string;
+}
+
+export interface NextBirthdayInfo {
+  isBirthdayToday: boolean;
+  daysUntil: number;
+  nextBirthdayIso: string;
+  turningAge: number;
+  formattedDateArabic: string;
+}
+
+export type ZodiacElementArabic = 'ناري' | 'ترابي' | 'هوائي' | 'مائي';
+
+export type ZodiacSignKey =
+  | 'capricorn'
+  | 'aquarius'
+  | 'pisces'
+  | 'aries'
+  | 'taurus'
+  | 'gemini'
+  | 'cancer'
+  | 'leo'
+  | 'virgo'
+  | 'libra'
+  | 'scorpio'
+  | 'sagittarius';
+
+export interface ZodiacSignInfo {
+  key: ZodiacSignKey;
+  arabicName: string;
+  symbol: string;
+  element: ZodiacElementArabic;
+  dateRangeArabic: string;
+  traitsArabic: string;
+}
+
+export interface DailyHoroscopeInfo {
+  dateIso: string;
+  signKey: ZodiacSignKey;
+  signArabicName: string;
+  overview: string;
+  studyTip: string;
+  luckyVibe: string;
+}
+
+export interface BirthdayCelebrationItem {
+  id: string;
+  studentId: string;
+  schoolId: string;
+  fullName: string;
+  gradeLevel: string;
+  section: string;
+  birthMonth: number;
+  birthDay: number;
+  zodiacSign: string;
+  isPublic: boolean;
+  updatedAt: string;
+}
+
+export interface BirthdayGreetingItem {
+  id: string;
+  schoolId: string;
+  targetStudentId: string;
+  senderUid: string;
+  senderRole: 'student' | 'admin';
+  senderName: string;
+  senderGradeInfo: string;
+  message: string;
+  celebrationYear: number;
+  createdAt: string;
+}
+
+export const ARABIC_GREGORIAN_MONTHS = [
+  'كانون الثاني',
+  'شباط',
+  'آذار',
+  'نيسان',
+  'أيار',
+  'حزيران',
+  'تموز',
+  'آب',
+  'أيلول',
+  'تشرين الأول',
+  'تشرين الثاني',
+  'كانون الأول',
+] as const;
+
+export function getDaysInGregorianMonth(year: number, month: number): number {
+  if (!Number.isInteger(month) || month < 1 || month > 12) return 31;
+  const safeYear = Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : 2004;
+  return new Date(Date.UTC(safeYear, month, 0)).getUTCDate();
+}
+
+export function isValidBirthDateParts(
+  year: number,
+  month: number,
+  day: number,
+  referenceDate: Date = new Date()
+): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return false;
+  }
+  const currentYear = referenceDate.getFullYear();
+  if (year < 1970 || year > currentYear) return false;
+  if (month < 1 || month > 12) return false;
+  const maxDay = getDaysInGregorianMonth(year, month);
+  if (day < 1 || day > maxDay) return false;
+
+  const refUtc = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const birthUtc = Date.UTC(year, month - 1, day);
+  return birthUtc <= refUtc;
+}
+
+export function formatBirthDateIso(year: number, month: number, day: number): string {
+  const y = String(year).padStart(4, '0');
+  const m = String(month).padStart(2, '0');
+  const d = String(day).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseBirthDateParts(
+  birthDateIso: string | null | undefined,
+  referenceDate: Date = new Date()
+): BirthDateParts | null {
+  if (!birthDateIso || typeof birthDateIso !== 'string') return null;
+  const trimmed = birthDateIso.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!isValidBirthDateParts(year, month, day, referenceDate)) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function formatArabicCountUnit(value: number, singular: string, dual: string, plural3to10: string): string {
+  if (value === 1) return singular;
+  if (value === 2) return dual;
+  if (value >= 3 && value <= 10) return `${value} ${plural3to10}`;
+  return `${value} ${singular}`;
+}
+
+export function calculateAgeDetails(
+  birthDateIso: string,
+  referenceDate: Date = new Date()
+): AgeDetails | null {
+  const parts = parseBirthDateParts(birthDateIso, referenceDate);
+  if (!parts) return null;
+
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth() + 1;
+  const refDay = referenceDate.getDate();
+
+  let years = refYear - parts.year;
+  let months = refMonth - parts.month;
+  let days = refDay - parts.day;
+
+  if (days < 0) {
+    months -= 1;
+    const prevMonth = refMonth === 1 ? 12 : refMonth - 1;
+    const prevYear = refMonth === 1 ? refYear - 1 : refYear;
+    days += getDaysInGregorianMonth(prevYear, prevMonth);
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+
+  const birthUtc = Date.UTC(parts.year, parts.month - 1, parts.day);
+  const refUtc = Date.UTC(refYear, refMonth - 1, refDay);
+  const totalDays = Math.max(0, Math.round((refUtc - birthUtc) / (1000 * 60 * 60 * 24)));
+
+  const segments: string[] = [];
+  if (years > 0) segments.push(formatArabicCountUnit(years, 'سنة', 'سنتان', 'سنوات'));
+  if (months > 0) segments.push(formatArabicCountUnit(months, 'شهر', 'شهران', 'أشهر'));
+  if (days > 0 || segments.length === 0) {
+    segments.push(formatArabicCountUnit(days, 'يوم', 'يومان', 'أيام'));
+  }
+
+  return {
+    years,
+    months,
+    days,
+    totalDays,
+    formattedArabic: segments.join(' و '),
+  };
+}
+
+export function formatGregorianArabicDate(year: number, month: number, day: number): string {
+  const monthName = ARABIC_GREGORIAN_MONTHS[month - 1] ?? String(month);
+  return `${day} ${monthName} ${year}`;
+}
+
+function getEffectiveBirthdayDayForYear(year: number, month: number, day: number): number {
+  const maxDay = getDaysInGregorianMonth(year, month);
+  return Math.min(day, maxDay);
+}
+
+export function getNextBirthdayInfo(
+  birthDateIso: string,
+  referenceDate: Date = new Date()
+): NextBirthdayInfo | null {
+  const parts = parseBirthDateParts(birthDateIso, referenceDate);
+  if (!parts) return null;
+
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth() + 1;
+  const refDay = referenceDate.getDate();
+  const refUtc = Date.UTC(refYear, refMonth - 1, refDay);
+
+  const thisYearDay = getEffectiveBirthdayDayForYear(refYear, parts.month, parts.day);
+  const isBirthdayToday = refMonth === parts.month && refDay === thisYearDay;
+
+  if (isBirthdayToday) {
+    return {
+      isBirthdayToday: true,
+      daysUntil: 0,
+      nextBirthdayIso: formatBirthDateIso(refYear, parts.month, thisYearDay),
+      turningAge: refYear - parts.year,
+      formattedDateArabic: formatGregorianArabicDate(refYear, parts.month, thisYearDay),
+    };
+  }
+
+  let targetYear = refYear;
+  let targetDay = thisYearDay;
+  let targetUtc = Date.UTC(targetYear, parts.month - 1, targetDay);
+  if (targetUtc <= refUtc) {
+    targetYear = refYear + 1;
+    targetDay = getEffectiveBirthdayDayForYear(targetYear, parts.month, parts.day);
+    targetUtc = Date.UTC(targetYear, parts.month - 1, targetDay);
+  }
+
+  const daysUntil = Math.max(1, Math.round((targetUtc - refUtc) / (1000 * 60 * 60 * 24)));
+  return {
+    isBirthdayToday: false,
+    daysUntil,
+    nextBirthdayIso: formatBirthDateIso(targetYear, parts.month, targetDay),
+    turningAge: targetYear - parts.year,
+    formattedDateArabic: formatGregorianArabicDate(targetYear, parts.month, targetDay),
+  };
+}
+
+export function isBirthdayMatchingDate(
+  birthMonth: number,
+  birthDay: number,
+  referenceDate: Date = new Date()
+): boolean {
+  if (!Number.isInteger(birthMonth) || !Number.isInteger(birthDay)) return false;
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth() + 1;
+  const refDay = referenceDate.getDate();
+  if (birthMonth !== refMonth) return false;
+  const effectiveDay = getEffectiveBirthdayDayForYear(refYear, birthMonth, birthDay);
+  return refDay === effectiveDay;
+}
+
+const ZODIAC_CATALOG: Record<ZodiacSignKey, ZodiacSignInfo> = {
+  capricorn: {
+    key: 'capricorn',
+    arabicName: 'برج الجدي',
+    symbol: '♑',
+    element: 'ترابي',
+    dateRangeArabic: '22 كانون الأول – 19 كانون الثاني',
+    traitsArabic: 'مثابرة، تنظيم عالٍ، وطموح هادئ نحو التفوق.',
+  },
+  aquarius: {
+    key: 'aquarius',
+    arabicName: 'برج الدلو',
+    symbol: '♒',
+    element: 'هوائي',
+    dateRangeArabic: '20 كانون الثاني – 18 شباط',
+    traitsArabic: 'تفكير إبداعي، فضول معرفي، وروح تعاون جميلة.',
+  },
+  pisces: {
+    key: 'pisces',
+    arabicName: 'برج الحوت',
+    symbol: '♓',
+    element: 'مائي',
+    dateRangeArabic: '19 شباط – 20 آذار',
+    traitsArabic: 'حس فني مرهف، تعاطف صادق، وخيال واسع.',
+  },
+  aries: {
+    key: 'aries',
+    arabicName: 'برج الحمل',
+    symbol: '♈',
+    element: 'ناري',
+    dateRangeArabic: '21 آذار – 19 نيسان',
+    traitsArabic: 'حماس متجدد، مبادرة جريئة، وطاقة قيادية.',
+  },
+  taurus: {
+    key: 'taurus',
+    arabicName: 'برج الثور',
+    symbol: '♉',
+    element: 'ترابي',
+    dateRangeArabic: '20 نيسان – 20 أيار',
+    traitsArabic: 'ثبات وهدوء، صبر في المذاكرة، وإخلاص في الصداقة.',
+  },
+  gemini: {
+    key: 'gemini',
+    arabicName: 'برج الجوزاء',
+    symbol: '♊',
+    element: 'هوائي',
+    dateRangeArabic: '21 أيار – 20 حزيران',
+    traitsArabic: 'سرعة بديهة، حب القراءة، ومهارة عالية في التواصل.',
+  },
+  cancer: {
+    key: 'cancer',
+    arabicName: 'برج السرطان',
+    symbol: '♋',
+    element: 'مائي',
+    dateRangeArabic: '21 حزيران – 22 تموز',
+    traitsArabic: 'اهتمام بالآخرين، ذاكرة قوية، وإحساس بالمسؤولية.',
+  },
+  leo: {
+    key: 'leo',
+    arabicName: 'برج الأسد',
+    symbol: '♌',
+    element: 'ناري',
+    dateRangeArabic: '23 تموز – 22 آب',
+    traitsArabic: 'ثقة بالنفس، حضور مشرق، وسخاء في مساعدة الزميلات.',
+  },
+  virgo: {
+    key: 'virgo',
+    arabicName: 'برج العذراء',
+    symbol: '♍',
+    element: 'ترابي',
+    dateRangeArabic: '23 آب – 22 أيلول',
+    traitsArabic: 'دقة في التفاصيل، ترتيب الدفاتر، وحب الإتقان.',
+  },
+  libra: {
+    key: 'libra',
+    arabicName: 'برج الميزان',
+    symbol: '♎',
+    element: 'هوائي',
+    dateRangeArabic: '23 أيلول – 22 تشرين الأول',
+    traitsArabic: 'توازن واتزان، ذوق رفيع، وعدل في التعامل.',
+  },
+  scorpio: {
+    key: 'scorpio',
+    arabicName: 'برج العقرب',
+    symbol: '♏',
+    element: 'مائي',
+    dateRangeArabic: '23 تشرين الأول – 21 تشرين الثاني',
+    traitsArabic: 'تركيز عميق، عزيمة قوية، وشغف باكتشاف الحقائق.',
+  },
+  sagittarius: {
+    key: 'sagittarius',
+    arabicName: 'برج القوس',
+    symbol: '♐',
+    element: 'ناري',
+    dateRangeArabic: '22 تشرين الثاني – 21 كانون الأول',
+    traitsArabic: 'تفاؤل مشرق، حب الاستطلاع، ونظرة مستقبلية رحبة.',
+  },
+};
+
+export const ZODIAC_SIGN_KEYS: readonly ZodiacSignKey[] = [
+  'capricorn',
+  'aquarius',
+  'pisces',
+  'aries',
+  'taurus',
+  'gemini',
+  'cancer',
+  'leo',
+  'virgo',
+  'libra',
+  'scorpio',
+  'sagittarius',
+] as const;
+
+export function getZodiacSignByKey(key: string): ZodiacSignInfo | null {
+  if (!key || !(key in ZODIAC_CATALOG)) return null;
+  return ZODIAC_CATALOG[key as ZodiacSignKey];
+}
+
+export function getZodiacSignFromDayMonth(month: number, day: number): ZodiacSignInfo | null {
+  if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  if ((month === 12 && day >= 22) || (month === 1 && day <= 19)) return ZODIAC_CATALOG.capricorn;
+  if ((month === 1 && day >= 20) || (month === 2 && day <= 18)) return ZODIAC_CATALOG.aquarius;
+  if ((month === 2 && day >= 19) || (month === 3 && day <= 20)) return ZODIAC_CATALOG.pisces;
+  if ((month === 3 && day >= 21) || (month === 4 && day <= 19)) return ZODIAC_CATALOG.aries;
+  if ((month === 4 && day >= 20) || (month === 5 && day <= 20)) return ZODIAC_CATALOG.taurus;
+  if ((month === 5 && day >= 21) || (month === 6 && day <= 20)) return ZODIAC_CATALOG.gemini;
+  if ((month === 6 && day >= 21) || (month === 7 && day <= 22)) return ZODIAC_CATALOG.cancer;
+  if ((month === 7 && day >= 23) || (month === 8 && day <= 22)) return ZODIAC_CATALOG.leo;
+  if ((month === 8 && day >= 23) || (month === 9 && day <= 22)) return ZODIAC_CATALOG.virgo;
+  if ((month === 9 && day >= 23) || (month === 10 && day <= 22)) return ZODIAC_CATALOG.libra;
+  if ((month === 10 && day >= 23) || (month === 11 && day <= 21)) return ZODIAC_CATALOG.scorpio;
+  return ZODIAC_CATALOG.sagittarius;
+}
+
+const DAILY_OVERVIEWS_BY_ELEMENT: Record<ZodiacElementArabic, string[]> = {
+  ناري: [
+    'يوم مناسب لتحويل حماسكِ إلى إنجاز واضح في المواد العلمية والأدبية؛ ابدئي بالمهمة الأصعب صباحاً وستشعرين بفخر كبير.',
+    'طاقتكِ الإيجابية تلفت الأنظار اليوم، ومشاركتكِ الهادئة في الصف تفتح لكِ أبواب التميز والتشجيع.',
+    'فرصة رائعة لإنهاء واجباتكِ مبكراً والاستمتاع بوقت مريح مع العائلة أو قراءة كتاب مفيد.',
+    'خطوة صغيرة بثبات اليوم أفضل من العجلة؛ نظّمي أولوياتكِ وستجدين كل شيء يسير بسلاسة.',
+    'يوم يحمل لكِ بشائر جميلة وأفكاراً جديدة تساعدكِ على تبسيط الدروس الصعبة.',
+  ],
+  ترابي: [
+    'الهدوء والترتيب هما سر تألقكِ اليوم؛ مراجعة سريعة لملاحظات الدفتر تمنحكِ ثقة ممتازة.',
+    'ثباتكِ واجتهادكِ المستمران يبدآن بإظهار ثمارهما في فهم المواد وتنظيم وقتكِ الدراسي.',
+    'يوم مثالي لإعداد خطة أسبوعية مريحة للمذاكرة والاهتمام بصحتكِ ونومكِ الكافي.',
+    'قد تجدين اليوم حلاً واضحاً لمسألة كانت تحتاج تركيزاً، فاستثمري هدوءكِ المعتاد.',
+    'روحكِ المتعاونة تمنح زميلاتكِ طمأنينة، والالتزام بالمواعيد يزيد يومكِ بركة وإنجازاً.',
+  ],
+  هوائي: [
+    'صفاء ذهنكِ اليوم يساعدكِ على استيعاب المفاهيم الجديدة بسرعة وطرح أسئلة ذكية في الصف.',
+    'التواصل الإيجابي مع المدرسات والزميلات يضيف لنهاركِ بهجة ويجدد دافعيتكِ للتعلم.',
+    'ابتعدي عن التشتت وقسّمي وقت الدراسة إلى فترات قصيرة مع استراحات منتظمة.',
+    'أفكاركِ المبتكرة تلمع اليوم؛ دوّني ما يخطر ببالكِ من ملخصات وخرائط ذهنية.',
+    'يوم لطيف يجمع بين الحيوية الفكرية والاتزان في التعامل مع جميع المهام المدرسية.',
+  ],
+  مائي: [
+    'حدسكِ العالي وتركيزكِ الهادئ يمنحانكِ قدرة جميلة على فهم ما بين السطور في دروس اليوم.',
+    'خصّصي دقائق للراحة والتأمل بعد المذاكرة، فالمزاج المتوازن يضاعف جودة الحفظ والفهم.',
+    'لطفكِ مع زميلاتكِ ينعكس سعادة على يومكِ الدراسي ويصنع لكِ أجواءً مريحة ومشجعة.',
+    'يوم دافئ ومثمر؛ ثقي بقدراتكِ ولا تتركي القلق البسيط يقلل من قيمة ما أنجزتِه.',
+    'إبداعكِ في التعبير والكتابة يكون في أفضل حالاته اليوم، فاستمتعي بتطوير مهاراتكِ.',
+  ],
+};
+
+const DAILY_STUDY_TIPS = [
+  'راجعي ملخص الدرس خلال 15 دقيقة بعد العودة من المدرسة لترسيخ المعلومات.',
+  'استخدمي الألوان الهادئة لتمييز القوانين والتعاريف المهمة في دفتركِ.',
+  'اشربي كمية كافية من الماء وخذي استراحة 5 دقائق كل 30 دقيقة دراسة.',
+  'ابدئي بمادة تحتاج تركيزاً عالياً ثم انتقلي للمواد الأخف بالتدريج.',
+  'اشرحي الفكرة التي فهمتِها لنفسكِ أو لإحدى زميلاتكِ بصوت مسموع لتثبيتها.',
+  'جهّزي حقيبتكِ وكتب الغد قبل النوم لتبدئي صباحكِ الدراسي براحة ونشاط.',
+];
+
+const DAILY_LUCKY_VIBES = [
+  'الهدوء والثقة بالنفس',
+  'التنظيم والابتسامة الصباحية',
+  'التركيز والعمل المتقن',
+  'التفاؤل ومبادرة الخير',
+  'التوازن بين الدراسة والراحة',
+  'الإصرار على التفوق',
+];
+
+function hashDeterministicText(text: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function getDailyZodiacHoroscope(
+  sign: ZodiacSignInfo,
+  referenceDate: Date = new Date()
+): DailyHoroscopeInfo {
+  const dateIso = formatBirthDateIso(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth() + 1,
+    referenceDate.getDate()
+  );
+  const pool = DAILY_OVERVIEWS_BY_ELEMENT[sign.element];
+  const seed = hashDeterministicText(`${dateIso}::${sign.key}`);
+  const overview = pool[seed % pool.length];
+  const studyTip = DAILY_STUDY_TIPS[(seed >>> 4) % DAILY_STUDY_TIPS.length];
+  const luckyVibe = DAILY_LUCKY_VIBES[(seed >>> 8) % DAILY_LUCKY_VIBES.length];
+
+  return {
+    dateIso,
+    signKey: sign.key,
+    signArabicName: sign.arabicName,
+    overview,
+    studyTip,
+    luckyVibe,
+  };
+}
+
+export function validateBirthdayGreetingMessage(message: string): string | null {
+  const trimmed = message.trim();
+  if (trimmed.length < 2) {
+    return 'يرجى كتابة تهنئة لطيفة من حرفين على الأقل.';
+  }
+  if (trimmed.length > 300) {
+    return 'رسالة التهنئة يجب ألا تتجاوز 300 حرف.';
+  }
+  return null;
+}
+
+
 
 
 

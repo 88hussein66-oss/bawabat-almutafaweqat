@@ -112,6 +112,8 @@
         "linkedUid": { "type": "string", "maxLength": 128 },
         "claimId": { "type": "string", "maxLength": 128 },
         "hasAvatar": { "type": "boolean" },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "birthdayPublic": { "type": "boolean" },
         "messagingBlocked": { "type": "boolean" },
         "messagingBlockedReason": { "type": "string", "maxLength": 300 },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -345,6 +347,43 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "schoolId", "studentId", "studentFullName", "studentGradeLevel", "studentSection", "recipientAdminId", "recipientAdminName", "recipientAdminRole", "senderRole", "senderAdminId", "senderDisplayName", "subject", "body", "isReadByAdmin", "isReadByStudent", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "BirthdayCelebration": {
+      "title": "BirthdayCelebration",
+      "description": "Zero-PII public birthday projection (month/day/zodiac only; no birthYear or age) controlled by student opt-in.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "section": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "birthMonth": { "type": "number" },
+        "birthDay": { "type": "number" },
+        "zodiacSign": { "type": "string", "maxLength": 40 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "schoolId", "fullName", "gradeLevel", "section", "birthMonth", "birthDay", "zodiacSign", "isPublic", "updatedAt"]
+    },
+    "BirthdayGreeting": {
+      "title": "BirthdayGreeting",
+      "description": "Birthday wish message posted to a public student birthday celebration board.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetStudentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderRole": { "type": "string", "enum": ["student", "admin"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderGradeInfo": { "type": "string", "maxLength": 80 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "celebrationYear": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "targetStudentId", "senderUid", "senderRole", "senderName", "senderGradeInfo", "message", "celebrationYear", "createdAt"]
     }
   },
   "firestore": {
@@ -419,6 +458,14 @@
     "/directMessages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
       "description": "Private 1-to-1 direct messages between a student and a chosen supervisor/director."
+    },
+    "/birthdayCelebrations/{studentId}": {
+      "schema": { "$ref": "#/entities/BirthdayCelebration" },
+      "description": "Publicly visible birthday celebration markers opted in by students (no birthYear/age)."
+    },
+    "/birthdayCelebrations/{studentId}/greetings/{greetingId}": {
+      "schema": { "$ref": "#/entities/BirthdayGreeting" },
+      "description": "Birthday greetings posted by students and staff on a public celebration."
     }
   }
 }

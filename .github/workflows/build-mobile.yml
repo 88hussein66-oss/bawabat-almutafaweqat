@@ -53,7 +53,8 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
+          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          ./gradlew assembleDebug assembleRelease -PappVersionCode="$APP_VER_CODE" -PappVersionName="1.0.${APP_VER_CODE}" --no-daemon --stacktrace
 
       - name: Prepare APK artifacts
         env:

@@ -64,7 +64,43 @@ if (!source.includes(marker)) {
   }
 }
 
+const standardFallbackMarker = '// PATCHED_STANDARD_TO_BOTTOM_FALLBACK';
+const standardFallbackNeedle =
+  '            } else {\n' +
+  '                // If it\'s already standard UI, provide more detailed error message\n' +
+  '                if (filterByAuthorizedAccountsValue) {';
+const standardFallbackReplacement =
+  '            } else {\n' +
+  '                ' + standardFallbackMarker + '\n' +
+  '                boolean alreadyRetriedBottom = false;\n' +
+  '                try {\n' +
+  '                    alreadyRetriedBottom = options.has("__retriedBottom") && options.getBoolean("__retriedBottom");\n' +
+  '                } catch (JSONException ignored) {}\n' +
+  '                if (!alreadyRetriedBottom) {\n' +
+  '                    try {\n' +
+  '                        options.put("style", "bottom");\n' +
+  '                        options.put("filterByAuthorizedAccounts", false);\n' +
+  '                        options.put("forcePrompt", true);\n' +
+  '                        options.put("__retriedBottom", true);\n' +
+  '                        call.getData().put("options", options);\n' +
+  '                        login(call, config);\n' +
+  '                        return;\n' +
+  '                    } catch (JSONException ignored) {}\n' +
+  '                }\n' +
+  '                // If it\'s already standard UI, provide more detailed error message\n' +
+  '                if (filterByAuthorizedAccountsValue) {';
+
+if (!source.includes(standardFallbackMarker)) {
+  if (!source.includes(standardFallbackNeedle)) {
+    console.warn('[patch-social-login] Expected NoCredential standard branch not found in GoogleProvider.java; skipping fallback.');
+  } else {
+    source = source.replace(standardFallbackNeedle, standardFallbackReplacement);
+    changed = true;
+  }
+}
+
 if (changed) {
   fs.writeFileSync(targetPath, source, 'utf8');
   console.log('[patch-social-login] Applied Android GoogleProvider.java patches');
 }
+
