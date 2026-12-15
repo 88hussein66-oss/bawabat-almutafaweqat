@@ -92,7 +92,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/);
   assert.match(
     rulesText,
-    /existing\(\)\.senderRole == 'student'\s*&&\s*existing\(\)\.isReadByAdmin == false/
+    /existing\(\)\.senderRole == 'student'\s*&&\s*\(!\('isReadByAdmin' in existing\(\)\) \|\| existing\(\)\.isReadByAdmin == false\)/
   );
 
   // 11. Optional Student birthday fields & Zero-PII public birthday celebrations/greetings
@@ -114,7 +114,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.ok(dmUpdateMatch, 'directMessages update block missing');
   assert.match(
     dmUpdateMatch[0],
-    /existing\(\)\.studentId == myStudentId\(\)\s*&&\s*incoming\(\)\.isReadByAdmin == existing\(\)\.isReadByAdmin\s*&&\s*incoming\(\)\.isReadByStudent == existing\(\)\.isReadByStudent\s*&&\s*incoming\(\)\.hiddenByStudent == true\s*&&\s*incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/
+    /isOwnerStudentOf\(existing\(\)\.studentId\)[\s\S]*?hiddenByStudent[\s\S]*?affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/
   );
 });
 

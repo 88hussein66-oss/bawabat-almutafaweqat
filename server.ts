@@ -126,11 +126,6 @@ import {
   generateDailyZodiacBulletin,
   validateHoroscopeRequestParams,
 } from './server/geminiHoroscope';
-import {
-  GeminiHoroscopeError,
-  generateDailyZodiacBulletin,
-  validateHoroscopeRequestParams,
-} from './server/geminiHoroscope';
 
 interface AdminContext {
   id: string;
@@ -989,21 +984,6 @@ async function startServer(): Promise<void> {
       hasEnvOverride: Boolean(envPasscode),
       adminCount: totalAdmins,
     });
-  });
-
-  // Daily AI Zodiac Horoscope Bulletin via server-side Gemini API
-  app.post('/api/horoscope/daily', async (req, res) => {
-    try {
-      const params = validateHoroscopeRequestParams(req.body);
-      const bulletin = await generateDailyZodiacBulletin(params);
-      res.json(bulletin);
-    } catch (err) {
-      if (err instanceof GeminiHoroscopeError) {
-        res.status(err.status).json({ error: err.message });
-        return;
-      }
-      res.status(502).json({ error: 'تعذر توليد نشرة البرج اليومية في الوقت الحالي.' });
-    }
   });
 
   // Daily AI Zodiac Horoscope Bulletin via server-side Gemini API

@@ -2346,26 +2346,6 @@ export function getZodiacSignByKey(key: string): ZodiacSignInfo | null {
   return ZODIAC_CATALOG[key as ZodiacSignKey];
 }
 
-export const ZODIAC_SIGN_KEYS: readonly ZodiacSignKey[] = [
-  'capricorn',
-  'aquarius',
-  'pisces',
-  'aries',
-  'taurus',
-  'gemini',
-  'cancer',
-  'leo',
-  'virgo',
-  'libra',
-  'scorpio',
-  'sagittarius',
-] as const;
-
-export function getZodiacSignByKey(key: string): ZodiacSignInfo | null {
-  if (!key || !(key in ZODIAC_CATALOG)) return null;
-  return ZODIAC_CATALOG[key as ZodiacSignKey];
-}
-
 export function getZodiacSignFromDayMonth(month: number, day: number): ZodiacSignInfo | null {
   if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) {
     return null;

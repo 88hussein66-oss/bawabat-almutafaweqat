@@ -4903,7 +4903,10 @@ export async function updateOwnStudentBirthdayProfileFirestore(input: {
   }
 
   const nextPublic = Boolean(parsedParts && input.birthdayPublic);
-  const safeSchoolId = (input.schoolId || CANONICAL_SCHOOL_ID).trim().slice(0, 64) || CANONICAL_SCHOOL_ID;
+  const rawSchoolId = (input.schoolId || CANONICAL_SCHOOL_ID).trim().slice(0, 64);
+  const safeSchoolId = /^[a-zA-Z0-9_-]{1,128}$/.test(rawSchoolId)
+    ? rawSchoolId
+    : CANONICAL_SCHOOL_ID;
   const trimmedName = input.fullName.trim().slice(0, 80);
   const safeFullName = trimmedName.length >= 2 ? trimmedName : 'طالبة المتفوقات';
   const safeGradeLevel = input.gradeLevel.trim().slice(0, 60) || 'غير محدد';
@@ -4927,21 +4930,34 @@ export async function updateOwnStudentBirthdayProfileFirestore(input: {
       const existingSnap = await getDoc(celebrationRef).catch(() => null);
       if (existingSnap && existingSnap.exists()) {
         const existingSchoolId = String(existingSnap.data().schoolId || '').trim();
-        if (existingSchoolId) targetSchoolId = existingSchoolId.slice(0, 64);
+        if (existingSchoolId && /^[a-zA-Z0-9_-]{1,128}$/.test(existingSchoolId)) {
+          targetSchoolId = existingSchoolId;
+        }
+        await updateDoc(celebrationRef, {
+          fullName: safeFullName,
+          gradeLevel: safeGradeLevel,
+          section: safeSection,
+          birthMonth: parsedParts.month,
+          birthDay: parsedParts.day,
+          zodiacSign: zodiac ? zodiac.arabicName.slice(0, 40) : '',
+          isPublic: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(celebrationRef, {
+          id: input.studentId,
+          studentId: input.studentId,
+          schoolId: targetSchoolId,
+          fullName: safeFullName,
+          gradeLevel: safeGradeLevel,
+          section: safeSection,
+          birthMonth: parsedParts.month,
+          birthDay: parsedParts.day,
+          zodiacSign: zodiac ? zodiac.arabicName.slice(0, 40) : '',
+          isPublic: true,
+          updatedAt: serverTimestamp(),
+        });
       }
-      await setDoc(celebrationRef, {
-        id: input.studentId,
-        studentId: input.studentId,
-        schoolId: targetSchoolId,
-        fullName: safeFullName,
-        gradeLevel: safeGradeLevel,
-        section: safeSection,
-        birthMonth: parsedParts.month,
-        birthDay: parsedParts.day,
-        zodiacSign: zodiac ? zodiac.arabicName.slice(0, 40) : '',
-        isPublic: true,
-        updatedAt: serverTimestamp(),
-      });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `birthdayCelebrations/${input.studentId}`);
     }

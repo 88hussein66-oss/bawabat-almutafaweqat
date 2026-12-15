@@ -193,7 +193,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [gradeFilterCategory, setGradeFilterCategory] = useState<'all' | GradeTermCategory>('all');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [scheduleViewMode, setScheduleViewMode] = useState<'all' | 'text' | 'image'>('all');
   const [zoomScheduleImage, setZoomScheduleImage] = useState<{
     item: ScheduleImageItem;
     url: string;
@@ -534,20 +533,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   ) => {
     setMsgStatus(null);
     setDeletingMsgId(messageId);
-    setOptimisticHiddenMsgIds((prev) => {
-      const next = new Set(prev);
-      next.add(messageId);
-      return next;
-    });
     try {
       if (mode === 'unsend') {
         await deleteDirectMessageForeverFirestore(messageId, { isStudentUnsend: true });
+        setOptimisticHiddenMsgIds((prev) => {
+          const next = new Set(prev);
+          next.add(messageId);
+          return next;
+        });
         setMsgStatus({
           type: 'ok',
           text: t.msgUnsentOk,
         });
       } else {
         await hideDirectMessageForStudentFirestore(messageId);
+        setOptimisticHiddenMsgIds((prev) => {
+          const next = new Set(prev);
+          next.add(messageId);
+          return next;
+        });
         setMsgStatus({
           type: 'ok',
           text: t.msgDeletedSelfOk,
@@ -555,12 +559,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       }
       setConfirmDeleteMsgAction(null);
     } catch (err) {
-      setOptimisticHiddenMsgIds((prev) => {
-        if (!prev.has(messageId)) return prev;
-        const next = new Set(prev);
-        next.delete(messageId);
-        return next;
-      });
       setConfirmDeleteMsgAction(null);
       setMsgStatus({
         type: 'err',
@@ -1415,67 +1413,39 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             >
               <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
                 <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h1 id="schedule-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                        {t.weeklyScheduleHeading}
-                      </h1>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {portal.student.gradeLevel} · {portal.student.section}
-                      </span>
-                    </div>
-
-                    <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1">
-                      {(
-                        [
-                          ['all', t.scheduleViewAll],
-                          ['text', `${t.scheduleViewText} (${sortedSchedule.length})`],
-                          ['image', `${t.scheduleViewImage} (${scheduleImages.length})`],
-                        ] as const
-                      ).map(([modeKey, label]) => (
-                        <button
-                          key={modeKey}
-                          type="button"
-                          onClick={() => setScheduleViewMode(modeKey)}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                            scheduleViewMode === modeKey
-                              ? 'bg-white dark:bg-slate-900 text-[#0F4C81] dark:text-sky-400 shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
+                  <div>
+                    <h1 id="schedule-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                      {t.weeklyScheduleHeading}
+                    </h1>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {portal.student.gradeLevel} · {portal.student.section}
+                    </span>
                   </div>
 
-                  {scheduleViewMode !== 'image' && (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                      {DAYS_ORDER.map((day) => {
-                        const count = sortedSchedule.filter((i) => i.dayOfWeek === day).length;
-                        const active = selectedDay === day;
-                        return (
-                          <button
-                            key={day}
-                            type="button"
-                            onClick={() => setSelectedDay(day)}
-                            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
-                              active
-                                ? 'bg-[#0F4C81] text-white'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                            }`}
-                          >
-                            {localizeDayOfWeek(day, language)} ({count})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {DAYS_ORDER.map((day) => {
+                      const count = sortedSchedule.filter((i) => i.dayOfWeek === day).length;
+                      const active = selectedDay === day;
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => setSelectedDay(day)}
+                          className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                            active
+                              ? 'bg-[#0F4C81] text-white'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {localizeDayOfWeek(day, language)} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Schedule Image Cards */}
-                {(scheduleViewMode === 'all' || scheduleViewMode === 'image') &&
-                  scheduleImages.length > 0 && (
+                {scheduleImages.length > 0 && (
                     <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3">
                       <div className="flex items-center gap-2 text-xs font-bold text-[#0F4C81] dark:text-sky-400">
                         <ImageIcon className="w-4 h-4" />
@@ -1537,48 +1507,41 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         ))}
                       </div>
                     </div>
-                  )}
-
-                {scheduleViewMode === 'image' && scheduleImages.length === 0 && (
-                  <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    {t.noScheduleImage}
-                  </p>
                 )}
 
                 {/* Written Day Schedule */}
-                {scheduleViewMode !== 'image' &&
-                  (daySchedule.length === 0 ? (
-                    <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                      {t.noWrittenPeriodsForDay} ({localizeDayOfWeek(selectedDay, language)})
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {daySchedule.map((item) => (
-                        <div key={item.id} className="p-4 sm:px-5 flex items-center justify-between gap-4">
-                          <div>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                              <span>{t.periodLabel} {item.periodOrder}</span>
-                              <span className="mx-1.5" aria-hidden="true">·</span>
-                              <span className="font-mono-num" dir="ltr">
-                                {item.startTime} - {item.endTime}
-                              </span>
+                {daySchedule.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                    {t.noWrittenPeriodsForDay} ({localizeDayOfWeek(selectedDay, language)})
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {daySchedule.map((item) => (
+                      <div key={item.id} className="p-4 sm:px-5 flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                            <span>{t.periodLabel} {item.periodOrder}</span>
+                            <span className="mx-1.5" aria-hidden="true">·</span>
+                            <span className="font-mono-num" dir="ltr">
+                              {item.startTime} - {item.endTime}
+                            </span>
+                          </p>
+                          <p className="mt-1 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                            {item.subject}
+                          </p>
+                          {(item.teacherName || item.room) && (
+                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              {[item.teacherName, item.room].filter(Boolean).join(' · ')}
                             </p>
-                            <p className="mt-1 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                              {item.subject}
-                            </p>
-                            {(item.teacherName || item.room) && (
-                              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                {[item.teacherName, item.room].filter(Boolean).join(' · ')}
-                              </p>
-                            )}
-                          </div>
-                          <span className="text-xs font-bold font-mono-num text-[#0F4C81] dark:text-sky-400 shrink-0">
-                            #{item.periodOrder}
-                          </span>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  ))}
+                        <span className="text-xs font-bold font-mono-num text-[#0F4C81] dark:text-sky-400 shrink-0">
+                          #{item.periodOrder}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
           )}
@@ -1979,6 +1942,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     {t.messagesHistoryHeading} ({directMessages.length})
                   </h2>
                 </div>
+
+                {msgStatus && (
+                  <div className="px-4 sm:px-5 pt-3">
+                    <div
+                      role="status"
+                      className={`p-3 rounded-xl border text-xs font-semibold ${
+                        msgStatus.type === 'ok'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200'
+                      }`}
+                    >
+                      {msgStatus.text}
+                    </div>
+                  </div>
+                )}
 
                 {groupedDirectThreads.length === 0 ? (
                   <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">

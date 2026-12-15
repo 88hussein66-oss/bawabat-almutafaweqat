@@ -2649,6 +2649,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </span>
                       </div>
 
+                      {msgStatus && (
+                        <div
+                          role="status"
+                          className={`p-3 rounded-xl border text-xs font-semibold ${
+                            msgStatus.type === 'ok'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
+                              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200'
+                          }`}
+                        >
+                          {msgStatus.text}
+                        </div>
+                      )}
+
                       <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
                         {activeAdminThread.messages.map((m) => {
                           const fromStudent = m.senderRole === 'student';
