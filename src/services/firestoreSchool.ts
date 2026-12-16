@@ -75,7 +75,7 @@ import {
   filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   generateReadableStudentPassword,
-  generateUsernameSuggestions,
+  generateShortRandomStudentUsername,
   getZodiacSignFromDayMonth,
   isStudentImportHeaderName,
   normalizeImportedGradeLevel,
@@ -87,7 +87,6 @@ import {
   sortNotices,
   sortStudentsByGradeSectionName,
   sortWeeklySchedule,
-  transliterateToUsernameBase,
   validateBirthdayGreetingMessage,
   validateDirectMessageAttachment,
 } from '../utils/schoolLogic';
@@ -3282,6 +3281,7 @@ async function fetchSchoolCredentialIndexFirestore(): Promise<AccountCredentialI
 export async function createStudentsBulkFirestore(input: {
   rows: BulkStudentImportRow[];
   existingUsernames: Iterable<string>;
+  onProgress?: (done: number, total: number) => void;
 }): Promise<StudentCredentialDirectoryItem[]> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
@@ -3295,8 +3295,15 @@ export async function createStudentsBulkFirestore(input: {
     if (entry.usernameLower) taken.add(entry.usernameLower);
   }
 
-  const createdItems: StudentCredentialDirectoryItem[] = [];
-  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const prepared: Array<{
+    studentId: string;
+    claimId: string;
+    fullName: string;
+    gradeLevel: string;
+    section: string;
+    username: string;
+    accessCode: string;
+  }> = [];
 
   for (const row of input.rows) {
     const fullName = row.fullName.trim().slice(0, 80);
@@ -3304,86 +3311,117 @@ export async function createStudentsBulkFirestore(input: {
     const section = normalizeImportedSection(row.section, 'شعبة أ');
     if (fullName.length < 2) continue;
 
-    const base = transliterateToUsernameBase(fullName);
-    const suggestions = generateUsernameSuggestions(base, fullName, taken, 1);
-    let username = suggestions[0] || '';
-    if (!username || taken.has(username.toLowerCase()) || !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
-      let attempt = 100;
-      do {
-        username = `${base.slice(0, 22)}_${attempt}`;
-        attempt += 1;
-      } while (taken.has(username.toLowerCase()) || !/^[a-zA-Z0-9._-]{3,32}$/.test(username));
-    }
+    const username = generateShortRandomStudentUsername(taken);
     taken.add(username.toLowerCase());
     const accessCode = generateReadableStudentPassword(8);
     const studentId = createSafeId('st');
     const claimId = sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
 
-    ops.push((batch) => {
-      batch.set(doc(db, 'students', studentId), {
-        id: studentId,
-        schoolId: CANONICAL_SCHOOL_ID,
-        schoolName: CANONICAL_SCHOOL_NAME,
-        adminId: uid,
-        fullName,
-        gradeLevel,
-        section,
-        parentPhone: '',
-        notes: '',
-        username,
-        accessCode,
-        linkedEmail: '',
-        linkedUid: '',
-        claimId,
-        hasAvatar: false,
-        messagingBlocked: false,
-        messagingBlockedReason: '',
-        createdByUid: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'studentClaims', claimId), {
-        id: claimId,
-        studentId,
-        schoolId: CANONICAL_SCHOOL_ID,
-        claimType: 'code',
-        expectedEmail: '',
-        status: 'pending',
-        claimedByUid: '',
-        createdByUid: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-
-    createdItems.push({
+    prepared.push({
       studentId,
+      claimId,
       fullName,
       gradeLevel,
       section,
       username,
-      password: accessCode,
+      accessCode,
+    });
+  }
+
+  const createdItems: StudentCredentialDirectoryItem[] = [];
+
+  // Commit 1 student (2 writes: students + studentClaims) per writeBatch so linked/anonymous
+  // credential-authenticated admin sessions in Android & iOS stay well within Firestore's
+  // 20-doc-access rule evaluation limit per batch request.
+  for (let i = 0; i < prepared.length; i += 1) {
+    const entry = prepared[i];
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'students', entry.studentId), {
+      id: entry.studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      adminId: uid,
+      fullName: entry.fullName,
+      gradeLevel: entry.gradeLevel,
+      section: entry.section,
+      parentPhone: '',
+      notes: '',
+      username: entry.username,
+      accessCode: entry.accessCode,
+      linkedEmail: '',
+      linkedUid: '',
+      claimId: entry.claimId,
+      hasAvatar: false,
+      messagingBlocked: false,
+      messagingBlockedReason: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'studentClaims', entry.claimId), {
+      id: entry.claimId,
+      studentId: entry.studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'code',
+      expectedEmail: '',
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `students/${entry.studentId}`);
+    }
+
+    createdItems.push({
+      studentId: entry.studentId,
+      fullName: entry.fullName,
+      gradeLevel: entry.gradeLevel,
+      section: entry.section,
+      username: entry.username,
+      password: entry.accessCode,
       vaultStatus: 'available',
       messagingBlocked: false,
       avatarUrl: null,
       updatedAt: new Date().toISOString(),
     });
-  }
 
-  // Commit in small batches of 5 students (10 writes) so anonymous/username-password admin rule checks stay strictly within Firestore's 20-doc-access batch budget on Web, Android, and iOS
-  for (let i = 0; i < ops.length; i += 5) {
-    const batch = writeBatch(db);
-    for (const op of ops.slice(i, i + 5)) {
-      op(batch);
-    }
-    try {
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'students');
-    }
+    input.onProgress?.(i + 1, prepared.length);
   }
 
   return createdItems;
+}
+
+function extractSpreadsheetCellString(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val).trim();
+  }
+  if (val instanceof Date) {
+    return val.toISOString().slice(0, 10);
+  }
+  if (typeof val === 'object') {
+    if ('richText' in val && Array.isArray((val as { richText?: unknown }).richText)) {
+      return (val as { richText: Array<{ text?: unknown }> }).richText
+        .map((p) => (p && typeof p.text === 'string' ? p.text : ''))
+        .join('')
+        .trim();
+    }
+    if ('result' in val && (val as { result?: unknown }).result !== undefined && (val as { result?: unknown }).result !== null) {
+      return extractSpreadsheetCellString((val as { result: unknown }).result);
+    }
+    if ('text' in val && typeof (val as { text?: unknown }).text === 'string') {
+      return ((val as { text: string }).text).trim();
+    }
+    if ('hyperlink' in val && typeof (val as { hyperlink?: unknown }).hyperlink === 'string') {
+      return ((val as { hyperlink: string }).hyperlink).trim();
+    }
+  }
+  return String(val).trim();
 }
 
 export async function parseXlsxFileToRows(
@@ -3415,34 +3453,66 @@ export async function parseXlsxFileToRows(
   const sheet = workbook.worksheets[0];
   if (!sheet) return [];
 
-  const rows: BulkStudentImportRow[] = [];
-  let rowIndex = 0;
+  const rawMatrix: string[][] = [];
   sheet.eachRow({ includeEmpty: false }, (row) => {
+    const maxCol = Math.min(8, Math.max(3, row.cellCount));
     const cells: string[] = [];
-    for (let c = 1; c <= 3; c += 1) {
-      const val = row.getCell(c).value;
-      if (val === null || val === undefined) {
-        cells.push('');
-      } else if (typeof val === 'object' && 'richText' in val && Array.isArray(val.richText)) {
-        cells.push(val.richText.map((p) => p.text ?? '').join('').trim());
-      } else if (typeof val === 'object' && 'result' in val && val.result != null) {
-        cells.push(String(val.result).trim());
-      } else {
-        cells.push(String(val).trim());
-      }
+    for (let c = 1; c <= maxCol; c += 1) {
+      cells.push(extractSpreadsheetCellString(row.getCell(c).value));
     }
-    const fullName = (cells[0] ?? '').trim();
-    const currentIdx = rowIndex;
-    rowIndex += 1;
-    if (!fullName || fullName.length < 2) return;
-    if (currentIdx === 0 && isStudentImportHeaderName(fullName)) return;
+    if (cells.some((c) => c.length > 0)) {
+      rawMatrix.push(cells);
+    }
+  });
 
+  if (rawMatrix.length === 0) return [];
+
+  const firstRow = rawMatrix[0].map((c) => c.toLowerCase());
+  const looksLikeHeader = firstRow.some(
+    (c) =>
+      isStudentImportHeaderName(c) ||
+      c.includes('الاسم') ||
+      c.includes('اسم') ||
+      c.includes('طالبة') ||
+      c.includes('طالب') ||
+      c.includes('name') ||
+      c.includes('الصف') ||
+      c.includes('grade') ||
+      c.includes('الشعبة') ||
+      c.includes('section')
+  );
+
+  let nameCol = 0;
+  let gradeCol = 1;
+  let sectionCol = 2;
+  let startRowIdx = 0;
+
+  if (looksLikeHeader) {
+    startRowIdx = 1;
+    const foundName = firstRow.findIndex(
+      (c) => c.includes('الاسم') || c.includes('اسم') || c.includes('طالبة') || c.includes('طالب') || c.includes('name')
+    );
+    const foundGrade = firstRow.findIndex((c) => c.includes('الصف') || c.includes('صف') || c.includes('grade'));
+    const foundSection = firstRow.findIndex((c) => c.includes('الشعبة') || c.includes('شعبة') || c.includes('section'));
+    if (foundName >= 0) nameCol = foundName;
+    if (foundGrade >= 0) gradeCol = foundGrade;
+    if (foundSection >= 0) sectionCol = foundSection;
+  }
+
+  const rows: BulkStudentImportRow[] = [];
+  for (let i = startRowIdx; i < rawMatrix.length; i += 1) {
+    const row = rawMatrix[i];
+    const fullName = (row[nameCol] ?? '').trim();
+    if (!fullName || fullName.length < 2) continue;
+
+    const rawGrade = gradeCol !== nameCol ? (row[gradeCol] ?? '') : '';
+    const rawSection = sectionCol !== nameCol && sectionCol !== gradeCol ? (row[sectionCol] ?? '') : '';
     rows.push({
       fullName: fullName.slice(0, 80),
-      gradeLevel: normalizeImportedGradeLevel(cells[1] ?? '', defaultGrade),
-      section: normalizeImportedSection(cells[2] ?? '', defaultSection),
+      gradeLevel: normalizeImportedGradeLevel(rawGrade, defaultGrade),
+      section: normalizeImportedSection(rawSection, defaultSection),
     });
-  });
+  }
 
   return rows;
 }
@@ -3486,17 +3556,7 @@ export async function createSingleStudentFirestore(input: {
       throw new Error(alert?.text || 'اسم المستخدم مستخدم مسبقاً.');
     }
   } else {
-    const suggested = generateUsernameSuggestions(fullName, fullName, taken, 1)[0] || '';
-    if (suggested && !taken.has(suggested.toLowerCase())) {
-      username = suggested;
-    } else {
-      const base = transliterateToUsernameBase(fullName);
-      let attempt = 100;
-      do {
-        username = `${base.slice(0, 22)}_${attempt}`;
-        attempt += 1;
-      } while (taken.has(username.toLowerCase()));
-    }
+    username = generateShortRandomStudentUsername(taken);
   }
 
   const explicitCode = (input.accessCode ?? '').trim();
@@ -3605,10 +3665,7 @@ export async function regenerateStudentCredentialsFirestore(
   if (!username) {
     const credentialIndex = await fetchSchoolCredentialIndexFirestore();
     const taken = new Set(credentialIndex.map((entry) => entry.usernameLower).filter(Boolean));
-    const fullName = String(snapData.fullName || 'student');
-    username =
-      generateUsernameSuggestions(fullName, fullName, taken, 1)[0] ||
-      `${transliterateToUsernameBase(fullName)}_${Math.floor(Math.random() * 9000 + 1000)}`;
+    username = generateShortRandomStudentUsername(taken);
   }
   const explicitCode = (newAccessCode ?? '').trim();
   const accessCode = explicitCode || generateReadableStudentPassword(8);

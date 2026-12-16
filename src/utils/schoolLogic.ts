@@ -502,6 +502,78 @@ export function generateUsernameSuggestions(
   return candidates.slice(0, count);
 }
 
+const SHORT_USERNAME_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+function nextRandomIndex(maxExclusive: number, randomIntFn?: (maxExclusive: number) => number): number {
+  if (randomIntFn) {
+    const val = Math.abs(Math.floor(randomIntFn(maxExclusive)));
+    return val % maxExclusive;
+  }
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(arr);
+    return arr[0] % maxExclusive;
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+export function generateShortRandomStudentUsername(
+  takenUsernames: Iterable<string>,
+  randomIntFn?: (maxExclusive: number) => number
+): string {
+  const taken = new Set(Array.from(takenUsernames, (u) => u.trim().toLowerCase()).filter(Boolean));
+  const pick = (len: number) => {
+    let part = '';
+    for (let i = 0; i < len; i += 1) {
+      part += SHORT_USERNAME_ALPHABET[nextRandomIndex(SHORT_USERNAME_ALPHABET.length, randomIntFn)];
+    }
+    return part;
+  };
+
+  // Strictly 2 alphanumeric segments joined by "_" with total length 6 (<= 6 chars/digits)
+  for (let attempt = 0; attempt < 250; attempt += 1) {
+    const seg1 = pick(2);
+    const seg2 = pick(3);
+    const candidate = `${seg1}_${seg2}`;
+    if (!taken.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  // Deterministic scan fallback if a deterministic/mock RNG collided repeatedly
+  const len = SHORT_USERNAME_ALPHABET.length;
+  for (let a = 0; a < len; a += 1) {
+    for (let b = 0; b < len; b += 1) {
+      for (let c = 0; c < len; c += 1) {
+        for (let d = 0; d < len; d += 1) {
+          const candidate = `${SHORT_USERNAME_ALPHABET[a]}${SHORT_USERNAME_ALPHABET[b]}_${SHORT_USERNAME_ALPHABET[c]}${SHORT_USERNAME_ALPHABET[d]}`;
+          if (!taken.has(candidate)) {
+            return candidate;
+          }
+        }
+      }
+    }
+  }
+
+  return `${pick(2)}_${pick(3)}`;
+}
+
+export function generateShortRandomUsernameSuggestions(
+  takenUsernames: Iterable<string>,
+  count = 4,
+  randomIntFn?: (maxExclusive: number) => number
+): string[] {
+  const taken = new Set(Array.from(takenUsernames, (u) => u.trim().toLowerCase()).filter(Boolean));
+  const results: string[] = [];
+  const safeCount = Math.max(1, Math.min(12, Math.floor(count)));
+  for (let i = 0; i < safeCount; i += 1) {
+    const candidate = generateShortRandomStudentUsername(taken, randomIntFn);
+    taken.add(candidate.toLowerCase());
+    results.push(candidate);
+  }
+  return results;
+}
+
 export function validateStudentInput(input: {
   username: string;
   password?: string;
@@ -2447,6 +2519,163 @@ export function getDailyZodiacHoroscope(
     overview,
     studyTip,
     luckyVibe,
+  };
+}
+
+export interface FullDailyZodiacBulletin {
+  dateIso: string;
+  signKey: ZodiacSignKey;
+  language: 'ar' | 'en' | 'ku';
+  title: string;
+  paragraph: string;
+  compatibility: string;
+  studyAdvice: string;
+  positiveFocus: string;
+}
+
+const ZODIAC_HARMONIC_MATCHES: Record<
+  ZodiacSignKey,
+  { best: readonly [ZodiacSignKey, ZodiacSignKey]; warm: readonly [ZodiacSignKey, ZodiacSignKey]; careful: ZodiacSignKey }
+> = {
+  aries: { best: ['leo', 'sagittarius'], warm: ['gemini', 'aquarius'], careful: 'cancer' },
+  taurus: { best: ['virgo', 'capricorn'], warm: ['cancer', 'pisces'], careful: 'aquarius' },
+  gemini: { best: ['libra', 'aquarius'], warm: ['aries', 'leo'], careful: 'pisces' },
+  cancer: { best: ['scorpio', 'pisces'], warm: ['taurus', 'virgo'], careful: 'aries' },
+  leo: { best: ['aries', 'sagittarius'], warm: ['gemini', 'libra'], careful: 'taurus' },
+  virgo: { best: ['taurus', 'capricorn'], warm: ['cancer', 'scorpio'], careful: 'sagittarius' },
+  libra: { best: ['gemini', 'aquarius'], warm: ['leo', 'sagittarius'], careful: 'capricorn' },
+  scorpio: { best: ['cancer', 'pisces'], warm: ['virgo', 'capricorn'], careful: 'leo' },
+  sagittarius: { best: ['aries', 'leo'], warm: ['libra', 'aquarius'], careful: 'virgo' },
+  capricorn: { best: ['taurus', 'virgo'], warm: ['scorpio', 'pisces'], careful: 'libra' },
+  aquarius: { best: ['gemini', 'libra'], warm: ['aries', 'sagittarius'], careful: 'scorpio' },
+  pisces: { best: ['cancer', 'scorpio'], warm: ['taurus', 'capricorn'], careful: 'gemini' },
+};
+
+const SIGN_DISPLAY_BY_LANG: Record<'ar' | 'en' | 'ku', Record<ZodiacSignKey, string>> = {
+  ar: {
+    capricorn: 'الجدي',
+    aquarius: 'الدلو',
+    pisces: 'الحوت',
+    aries: 'الحمل',
+    taurus: 'الثور',
+    gemini: 'الجوزاء',
+    cancer: 'السرطان',
+    leo: 'الأسد',
+    virgo: 'العذراء',
+    libra: 'الميزان',
+    scorpio: 'العقرب',
+    sagittarius: 'القوس',
+  },
+  en: {
+    capricorn: 'Capricorn',
+    aquarius: 'Aquarius',
+    pisces: 'Pisces',
+    aries: 'Aries',
+    taurus: 'Taurus',
+    gemini: 'Gemini',
+    cancer: 'Cancer',
+    leo: 'Leo',
+    virgo: 'Virgo',
+    libra: 'Libra',
+    scorpio: 'Scorpio',
+    sagittarius: 'Sagittarius',
+  },
+  ku: {
+    capricorn: 'گیسک',
+    aquarius: 'سەتڵ',
+    pisces: 'ماسی',
+    aries: 'کاوڕ',
+    taurus: 'گا',
+    gemini: 'دووانە',
+    cancer: 'قرژاڵ',
+    leo: 'شێر',
+    virgo: 'فەریک',
+    libra: 'تەرازوو',
+    scorpio: 'دووپشک',
+    sagittarius: 'کەوان',
+  },
+};
+
+export function getFullDailyZodiacBulletin(
+  signKey: ZodiacSignKey,
+  lang: 'ar' | 'en' | 'ku',
+  referenceDate: Date = new Date()
+): FullDailyZodiacBulletin {
+  const sign = getZodiacSignByKey(signKey) ?? ZODIAC_CATALOG.aries;
+  const dateIso = formatBirthDateIso(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth() + 1,
+    referenceDate.getDate()
+  );
+  const seed = hashDeterministicText(`full::${dateIso}::${sign.key}::${lang}`);
+  const match = ZODIAC_HARMONIC_MATCHES[sign.key];
+  const names = SIGN_DISPLAY_BY_LANG[lang] ?? SIGN_DISPLAY_BY_LANG.ar;
+  const best1 = names[match.best[0]];
+  const best2 = names[match.best[1]];
+  const warm1 = names[match.warm[0]];
+  const warm2 = names[match.warm[1]];
+  const careful = names[match.careful];
+  const signName = names[sign.key];
+  const luckyNumbers = [3, 7, 9, 11, 14, 18, 21, 24, 27];
+  const luckyNum = luckyNumbers[(seed >>> 3) % luckyNumbers.length];
+
+  if (lang === 'en') {
+    const moodThemes = [
+      `Today places ${signName} under dynamic, expressive skies. Emotionally, honest conversations clear up misunderstandings and bring warmth with friends and family, while your intuition picks up subtle details others miss.`,
+      `A lively shift in energy makes today ideal for both personal expression and practical decisions for ${signName}. You may feel a strong desire to refresh your routine, share feelings openly, and pursue an idea that has been on your mind.`,
+      `Confidence and emotional depth blend smoothly for ${signName} today. In social circles, your presence draws genuine trust, though pacing yourself during busy afternoon hours helps keep stress away and protects your focus.`,
+    ];
+    const luckyColors = ['Royal Blue', 'Emerald Green', 'Warm Gold', 'Pearl White', 'Soft Violet'];
+    const color = luckyColors[seed % luckyColors.length];
+    return {
+      dateIso,
+      signKey: sign.key,
+      language: lang,
+      title: `Daily Forecast & Compatibility for ${signName}`,
+      paragraph: `${moodThemes[seed % moodThemes.length]} Financially and practically, avoid rushing into spontaneous choices and give important tasks a calm second look before evening.`,
+      compatibility: `Highest harmony today: ${best1} & ${best2}. Warm friendships and easy understanding: ${warm1} & ${warm2}. Patience advised when dealing with strong viewpoints from ${careful}.`,
+      studyAdvice: `Channel today’s mental momentum into your top priority subject first, then leave room in the evening for rest and meaningful conversation.`,
+      positiveFocus: `Lucky color: ${color} · Lucky number: ${luckyNum}`,
+    };
+  }
+
+  if (lang === 'ku') {
+    const moodThemes = [
+      `ئەمڕۆ ئاسۆی بورجی ${signName} پڕە لە جووڵە و گۆڕانکاری بەسوود لە لایەنی سۆزداری و کۆمەڵایەتیدا. گفتوگۆی ڕاستگۆیانە لەگەڵ هاوڕێ و کەسە نزیکەکان هەر ساردبوونەوەیەک لادەبات و دڵنیاییت پێدەبەخشێت.`,
+      `وزەیەکی تازە و بیرۆکەی داهێنەرانە ڕۆژەکەت بۆ ${signName} ڕووناک دەکەنەوە. لە کاتە کۆمەڵایەتییەکاندا سەرنجڕاکێشیت بەهێزە، بەڵام باشترە بڕیارە گرنگەکان بە هێمنی بدەیت و پەلە نەکەیت.`,
+      `ئەمڕۆ هەستی ناوەکی و متمانە بە خۆبوون لە ${signName} هاوسەنگ دەبن. کاتێکی گونجاوە بۆ ڕێکخستنی پلانە کەسی و داراییەکان و دوورکەوتنەوە لە فشارە بێهودەکان.`,
+    ];
+    const luckyColors = ['شینی شاهانە', 'سەوزی زمڕووت', 'زێڕینی گەرم', 'سپیی مرواری', 'بنەوشەیی نەرم'];
+    const color = luckyColors[seed % luckyColors.length];
+    return {
+      dateIso,
+      signKey: sign.key,
+      language: lang,
+      title: `پێشبینی تەواوی ئەمڕۆ و گونجانی بورجی ${signName}`,
+      paragraph: `${moodThemes[seed % moodThemes.length]} لە بواری کار و خوێندن و ژیانی ڕۆژانەدا هەنگاوەکانت بە نەرمی و لەسەرخۆیی بنێ بۆ ئەوەی باشترین ئەنجام بەدەستبهێنیت.`,
+      compatibility: `بەرزترین گونجان ئەمڕۆ لەگەڵ: ${best1} و ${best2}. پەیوەندی و هاوڕێتی گەرم لەگەڵ: ${warm1} و ${warm2}. لەگەڵ ${careful} ئارامگرتن و گوێگرتن پێویستە.`,
+      studyAdvice: `سەرەتا کاتێکی تەرکیزکراو بدە بە گرنگترین ئەرکەکانت، پاشان کات بدە بە پشوو و پەیوەندییە دڵخۆشکەرەکان.`,
+      positiveFocus: `ڕەنگی بەخت: ${color} · ژمارەی بەخت: ${luckyNum}`,
+    };
+  }
+
+  const moodThemesAr = [
+    `يحمل هذا اليوم لمواليد برج ${signName} طاقة حيوية واضحة على الصعيدين العاطفي والاجتماعي؛ الحوارات الصريحة تقرّب وجهات النظر وتمنحكِ دفئاً ملموساً في علاقاتكِ، مع فرصة لحسم أمر ظلّ معلقاً خلال الأيام الماضية.`,
+    `تتحرك الكواكب اليوم لصالح برج ${signName} في التعبير عن المشاعر والأفكار الجريئة؛ قد تتلقين خبراً ساراً أو دعوة لطيفة من شخص قريب، مع نصيحة بعدم التسرع في القرارات العملية أو المالية قبل مراجعة التفاصيل بهدوء.`,
+    `يوم يجمع بين الحدس القوي والواقعية لمواليد برج ${signName}؛ جاذبيتكِ الاجتماعية اليوم لافتة وتجذب لكِ الدعم والثقة، فاستثمري ساعات الصباح في المهام المهمة واتركي المساء للراحة وتجديد المزاج بعيداً عن الضغوط.`,
+  ];
+  const luckyColorsAr = ['الأزرق الملكي', 'الأخضر الزمردي', 'الذهبي الدافئ', 'الأبيض اللؤلؤي', 'البنفسجي الهادئ'];
+  const colorAr = luckyColorsAr[seed % luckyColorsAr.length];
+
+  return {
+    dateIso,
+    signKey: sign.key,
+    language: lang,
+    title: `التوقعات اليومية الكاملة وتوافقات برج ${signName}`,
+    paragraph: `${moodThemesAr[seed % moodThemesAr.length]} عاطفياً وشخصياً: استمعي لصوت قلبكِ مع الحفاظ على توازنكِ المعهود، فالكلمة الطيبة اليوم تفتح لكِ أبواباً كثيرة من التفاهم والمودة.`,
+    compatibility: `أعلى توافق عاطفي وودي اليوم مع: ${best1} و${best2}. انسجام جميل وتفاهم سريع مع: ${warm1} و${warm2}. يُنصح بالمرونة والصبر عند النقاش مع: ${careful}.`,
+    studyAdvice: `ابدئي بأهم التزاماتكِ الدراسية واليومية في وقت مبكر، ثم امنحي نفسكِ مساحة مريحة للرفاهية والتواصل مع من تحبين.`,
+    positiveFocus: `لون الحظ: ${colorAr} · رقم الحظ: ${luckyNum}`,
   };
 }
 

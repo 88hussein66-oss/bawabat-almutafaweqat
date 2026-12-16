@@ -12,7 +12,9 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  HeartHandshake,
   Image as ImageIcon,
+  LayoutGrid,
   Lock,
   LogOut,
   Maximize2,
@@ -56,9 +58,9 @@ import {
   countUnreadNotices,
   formatBirthDateIso,
   formatFileSize,
-  getDailyZodiacHoroscope,
   getDaysInGregorianMonth,
   getDaysUntilExam,
+  getFullDailyZodiacBulletin,
   getGradeTermCategoryLabel,
   getNextBirthdayInfo,
   getPerformanceLevelKey,
@@ -136,6 +138,7 @@ interface AiHoroscopeBulletin {
   language: AppLanguage;
   title: string;
   paragraph: string;
+  compatibility: string;
   studyAdvice: string;
   positiveFocus: string;
   model: string;
@@ -192,6 +195,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const { language, t, dir, intlLocale } = useLanguage();
   const token = studentId;
   const [activeTab, setActiveTab] = useState<StudentTab>('profile');
+  const [showMobileMoreSheet, setShowMobileMoreSheet] = useState(false);
   const [portal, setPortal] = useState<StudentPortalData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -710,42 +714,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     (signKey: ZodiacSignKey, lang: AppLanguage, dateIso: string): AiHoroscopeBulletin | null => {
       const sign = getZodiacSignByKey(signKey);
       if (!sign) return null;
-      const details = getLocalizedZodiacDetails(signKey, lang);
-      const staticBulletin = getDailyZodiacHoroscope(sign, new Date());
-
-      if (lang === 'en') {
-        return {
-          dateIso,
-          signKey,
-          language: lang,
-          title: `Bright Study Horizon for ${details.name}`,
-          paragraph: `${details.traits} Today brings steady mental clarity, uplifting energy in class, and smooth progress through your lessons. Stay confident in your preparation and enjoy warm, encouraging moments with classmates and teachers.`,
-          studyAdvice: 'Set aside 20 focused minutes to review core concepts and summarize key formulas in your notebook.',
-          positiveFocus: 'Confidence & Academic Brilliance',
-          model: 'daily-guide',
-        };
-      }
-      if (lang === 'ku') {
-        return {
-          dateIso,
-          signKey,
-          language: lang,
-          title: `ڕۆژێکی پڕ لە گەشبینی بۆ ${details.name}`,
-          paragraph: `${details.traits} ئەمڕۆ هزرت ڕوونە و وزەیەکی ئەرێنی جوانت هەیە لە وانەکاندا. بە متمانەوە هەنگاو بنێ بەرەو پێشکەوتن و کاتێکی خۆش لەگەڵ هاوپۆل و مامۆستاکانت بەسەربەرە.`,
-          studyAdvice: 'بیست خولەک تەرخان بکە بۆ پێداچوونەوەی خاڵە سەرەکییەکان و کورتکردنەوەی وانەکەی ئەمڕۆ.',
-          positiveFocus: 'گەشبینی و سەرکەوتنی خوێندن',
-          model: 'daily-guide',
-        };
-      }
-
+      const fullBulletin = getFullDailyZodiacBulletin(signKey, lang, new Date());
       return {
+        ...fullBulletin,
         dateIso,
-        signKey,
-        language: lang,
-        title: `إشراقة تفوق ونجاح لمولودة ${details.name}`,
-        paragraph: `${staticBulletin.overview} ${details.traits} يحمل لكِ هذا اليوم صفاءً ذهنياً جميلاً وحماساً متجدداً يجعل استيعاب الدروس أكثر سلاسة ومتعة، مع أجواء دراسية دافئة ومشجعة في صفكِ.`,
-        studyAdvice: staticBulletin.studyTip,
-        positiveFocus: staticBulletin.luckyVibe,
         model: 'daily-guide',
       };
     },
@@ -761,13 +733,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       return undefined;
     }
 
-    const cacheKey = `abu_edwad_ai_horoscope::${todayDateIso}::${zodiacSignKey}::${language}`;
+    const cacheKey = `abu_edwad_ai_horoscope_v2::${todayDateIso}::${zodiacSignKey}::${language}`;
     if (aiHoroscopeNonce === 0) {
       try {
         const cachedRaw = window.sessionStorage.getItem(cacheKey);
         if (cachedRaw) {
           const cached = JSON.parse(cachedRaw) as AiHoroscopeBulletin;
-          if (cached && cached.paragraph && cached.dateIso === todayDateIso) {
+          if (cached && cached.paragraph && cached.compatibility && cached.dateIso === todayDateIso) {
             setAiHoroscope(cached);
             setAiHoroscopeError(null);
             setAiHoroscopeLoading(false);
@@ -987,8 +959,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       <CrestBackground />
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <span className="hidden sm:inline-flex shrink-0">
               <SchoolCrest size="sm" />
             </span>
@@ -999,23 +971,23 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               size="sm"
             />
             <div className="min-w-0">
-              <p className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
+              <p className="text-sm sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
                 {portal.student.fullName}
               </p>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
-                {portal.student.schoolName} · {portal.student.gradeLevel} · {portal.student.section}
+              <p className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-300 truncate">
+                {portal.student.gradeLevel} · {portal.student.section}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <LanguageToggle compact />
             <ThemeToggle compact />
             <button
               type="button"
               onClick={() => void loadPortal()}
               aria-label={t.refreshData}
-              className="min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer shrink-0"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -1023,9 +995,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               type="button"
               onClick={onLogout}
               aria-label={t.logout}
-              className="min-h-[40px] px-3 sm:px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
+              data-testid="student-logout-btn"
+              className="min-w-[38px] min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">{t.logout}</span>
             </button>
           </div>
@@ -2654,7 +2627,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               </button>
                             </div>
                           ) : aiHoroscope ? (
-                            <article className="space-y-5 overflow-visible">
+                            <article className="space-y-4 overflow-visible">
                               {aiHoroscope.title && (
                                 <div className="flex items-start gap-2.5">
                                   <Sparkles className={`w-5 h-5 mt-1 shrink-0 ${seasonalTheme.accentText}`} />
@@ -2663,16 +2636,35 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                   </h3>
                                 </div>
                               )}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/75 dark:bg-slate-900/55">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/60 space-y-2">
+                                <p className={`text-xs sm:text-sm font-extrabold ${seasonalTheme.accentText}`}>
+                                  {t.horoscopeFullForecastTitle}
+                                </p>
                                 <p className="text-base sm:text-[17px] text-slate-800 dark:text-slate-100 leading-8 whitespace-pre-line">
                                   {aiHoroscope.paragraph}
                                 </p>
                               </div>
+
+                              {aiHoroscope.compatibility && (
+                                <div
+                                  data-testid="ai-horoscope-compatibility"
+                                  className="p-4 sm:p-5 rounded-2xl border border-rose-200/80 dark:border-rose-900/70 bg-rose-50/75 dark:bg-rose-950/30 space-y-2"
+                                >
+                                  <p className="text-sm sm:text-base font-extrabold text-rose-800 dark:text-rose-300 inline-flex items-center gap-1.5">
+                                    <HeartHandshake className="w-4 h-4 shrink-0" />
+                                    <span>{t.horoscopeCompatibilityTitle}</span>
+                                  </p>
+                                  <p className="text-sm sm:text-base text-slate-800 dark:text-slate-100 leading-7 whitespace-pre-line">
+                                    {aiHoroscope.compatibility}
+                                  </p>
+                                </div>
+                              )}
+
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
                                 <div className={`p-4 rounded-xl border ${seasonalTheme.softPanel}`}>
                                   <p className={`text-sm sm:text-base font-extrabold inline-flex items-center gap-1.5 ${seasonalTheme.accentText}`}>
                                     <BookOpen className="w-4 h-4 shrink-0" />
-                                    <span>{t.horoscopeStudyAdviceTitle}</span>
+                                    <span>{t.horoscopeCosmicInsightTitle}</span>
                                   </p>
                                   <p className="mt-2 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-7 whitespace-pre-line">
                                     {aiHoroscope.studyAdvice}
@@ -2681,7 +2673,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 <div className={`p-4 rounded-xl border ${seasonalTheme.secondaryPanel}`}>
                                   <p className="text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-300 inline-flex items-center gap-1.5">
                                     <Award className="w-4 h-4 shrink-0" />
-                                    <span>{t.horoscopePositiveFocusTitle}</span>
+                                    <span>{t.horoscopeLuckyFocusTitle}</span>
                                   </p>
                                   <p className="mt-2 text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-200 leading-7 whitespace-pre-line">
                                     {aiHoroscope.positiveFocus}
@@ -2977,110 +2969,181 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         </div>
       )}
 
-      {/* Mobile Bottom 7-Tab Thumb Navigation (Profile FIRST) */}
+      {/* Mobile Native Bottom Sheet Drawer for Secondary Student Sections */}
+      {showMobileMoreSheet && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/55 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.moreMenuTitle}
+          onClick={() => setShowMobileMoreSheet(false)}
+        >
+          <div
+            className="w-full rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-4 pb-safe shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                {t.moreMenuTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowMobileMoreSheet(false)}
+                aria-label={t.closeLabel}
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('exams');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  activeTab === 'exams'
+                    ? `border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 ${seasonalTheme.accentText}`
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <ClipboardList className="w-5 h-5" />
+                <span>{t.tabExamsShort}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('notices');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`relative min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  activeTab === 'notices'
+                    ? `border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 ${seasonalTheme.accentText}`
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Bell className="w-5 h-5" />
+                <span>{t.tabNoticesShort}</span>
+                {unreadCount > 0 && (
+                  <span className="absolute top-2 end-2 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('files');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  activeTab === 'files'
+                    ? `border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 ${seasonalTheme.accentText}`
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <FolderOpen className="w-5 h-5" />
+                <span>{t.tabFilesShort}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Native 5-Tab Bottom Navigation (Profile FIRST + More Sheet) */}
       <nav
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
         aria-label={t.tabProfile}
       >
-        <div className="grid grid-cols-7 h-16">
+        <div className="grid grid-cols-5 h-16">
           <button
             type="button"
             data-testid="mobile-nav-profile"
-            onClick={() => setActiveTab('profile')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+            onClick={() => {
+              setActiveTab('profile');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'profile'
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <User className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabProfileShort}</span>
+            <User className="w-5 h-5" />
+            <span className="truncate max-w-full">{t.tabProfileShort}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab('grades')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+            onClick={() => {
+              setActiveTab('grades');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'grades'
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabGradesShort}</span>
+            <BookOpen className="w-5 h-5" />
+            <span className="truncate max-w-full">{t.tabGradesShort}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab('schedule')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+            onClick={() => {
+              setActiveTab('schedule');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'schedule'
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabScheduleShort}</span>
+            <Calendar className="w-5 h-5" />
+            <span className="truncate max-w-full">{t.tabScheduleShort}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab('exams')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
-              activeTab === 'exams'
+            onClick={() => {
+              setActiveTab('messages');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+              activeTab === 'messages'
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <ClipboardList className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabExamsShort}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('notices')}
-            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
-              activeTab === 'notices'
-                ? seasonalTheme.accentText
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabNoticesShort}</span>
-            {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
-                {unreadCount}
+            <MessageSquare className="w-5 h-5" />
+            <span className="truncate max-w-full">{t.tabMessagesShort}</span>
+            {unreadMessagesCount > 0 && (
+              <span className="absolute top-1.5 end-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                {unreadMessagesCount}
               </span>
             )}
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab('files')}
-            className={`px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
-              activeTab === 'files'
+            data-testid="mobile-nav-more"
+            aria-expanded={showMobileMoreSheet}
+            onClick={() => setShowMobileMoreSheet((v) => !v)}
+            className={`px-1 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+              activeTab === 'exams' || activeTab === 'notices' || activeTab === 'files' || showMobileMoreSheet
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <FolderOpen className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabFilesShort}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('messages')}
-            className={`px-0.5 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
-              activeTab === 'messages'
-                ? seasonalTheme.accentText
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span>{t.tabMessagesShort}</span>
-            {unreadMessagesCount > 0 && (
-              <span className="absolute top-1.5 right-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
-                {unreadMessagesCount}
+            <LayoutGrid className="w-5 h-5" />
+            <span className="truncate max-w-full">{t.moreTab}</span>
+            {unreadCount > 0 && (
+              <span className="absolute top-1.5 end-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                {unreadCount}
               </span>
             )}
           </button>

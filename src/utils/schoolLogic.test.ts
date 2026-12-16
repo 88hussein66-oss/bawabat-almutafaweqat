@@ -25,9 +25,12 @@ import {
   formatBirthDateIso,
   formatFileSize,
   generateReadableStudentPassword,
+  generateShortRandomStudentUsername,
+  generateShortRandomUsernameSuggestions,
   generateUsernameSuggestions,
   getDailyZodiacHoroscope,
   getDaysUntilExam,
+  getFullDailyZodiacBulletin,
   getGradeTermCategoryLabel,
   getNextBirthdayInfo,
   getPerformanceLevelKey,
@@ -86,7 +89,7 @@ import {
 } from './i18n';
 import { verifyPackageIntegrityFromValues } from '../../server/integrity';
 import { hashUsername } from '../../server/auth';
-import { containsNegativeHoroscopeTone } from '../../server/geminiHoroscope';
+import { hasFullBulletinFields } from '../../server/geminiHoroscope';
 import { getSeasonalThemeForDate } from './seasonalTheme';
 
 test('calculateGradeSummary computes average, passed count, highest and lowest', () => {
@@ -1240,77 +1243,59 @@ test('trilingual i18n (ar/en/ku) resolves directions, HTML lang codes, zodiac tr
   assert.equal(receivedFromAdminCap.canDeleteForSelfOnly, true);
 });
 
-test('containsNegativeHoroscopeTone rejects any negative/warning phrasing and accepts 100% positive study bulletins', () => {
+test('generateShortRandomStudentUsername & generateShortRandomUsernameSuggestions enforce 2 segments <= 6 chars and avoid collisions', () => {
+  const taken = new Set<string>();
+  for (let i = 0; i < 60; i += 1) {
+    const username = generateShortRandomStudentUsername(taken);
+    assert.match(username, /^[a-z0-9]{2}_[a-z0-9]{2,3}$/, `Unexpected username shape: ${username}`);
+    assert.ok(username.length <= 6, `Username exceeds 6 chars: ${username}`);
+    assert.equal(taken.has(username), false);
+    taken.add(username);
+  }
+
+  // Deterministic constant RNG collides on attempt loop and exercises the sequential fallback scan
+  const fallbackUser1 = generateShortRandomStudentUsername([], () => 0);
+  const fallbackUser2 = generateShortRandomStudentUsername([fallbackUser1], () => 0);
+  assert.match(fallbackUser1, /^[a-z0-9]{2}_[a-z0-9]{2,3}$/);
+  assert.match(fallbackUser2, /^[a-z0-9]{2}_[a-z0-9]{2,3}$/);
+  assert.notEqual(fallbackUser1, fallbackUser2);
+  assert.ok(fallbackUser2.length <= 6);
+
+  const suggestions = generateShortRandomUsernameSuggestions(['ab_cde'], 6);
+  assert.equal(suggestions.length, 6);
+  assert.equal(new Set(suggestions).size, 6);
+  for (const s of suggestions) {
+    assert.match(s, /^[a-z0-9]{2}_[a-z0-9]{2,3}$/);
+    assert.ok(s.length <= 6);
+  }
+});
+
+test('getFullDailyZodiacBulletin & hasFullBulletinFields deliver complete unrestricted horoscopes with zodiac compatibility across all 12 signs & languages', () => {
+  for (const signKey of ZODIAC_SIGN_KEYS) {
+    for (const lang of ['ar', 'en', 'ku'] as const) {
+      const bulletin = getFullDailyZodiacBulletin(signKey, lang, new Date(2026, 11, 16));
+      assert.ok(bulletin.title.trim().length > 5);
+      assert.ok(bulletin.paragraph.trim().length > 40);
+      assert.ok(bulletin.compatibility.trim().length > 15);
+      assert.ok(bulletin.studyAdvice.trim().length > 15);
+      assert.ok(bulletin.positiveFocus.trim().length > 5);
+      assert.equal(hasFullBulletinFields(bulletin), true);
+    }
+  }
+
+  // Legacy bulletins without compatibility field must be rejected so fresh full bulletins are generated
   assert.equal(
-    containsNegativeHoroscopeTone({
-      title: 'يوم حافل بالإشراق والتفوق',
-      paragraph: 'تتمتعين اليوم بصفاء ذهني عالٍ وحماس جميل في دروسكِ، مع تعاون دافئ مع زميلاتكِ.',
-      studyAdvice: 'خصّصي عشرين دقيقة لمراجعة القوانين الأساسية بهدوء وثقة.',
-      positiveFocus: 'الإشراق والتفوق العلمي',
+    hasFullBulletinFields({
+      dateIso: '2026-12-16',
+      signKey: 'leo',
+      language: 'ar',
+      title: 'نشرة سابقة',
+      paragraph: 'نص مختصر',
+      studyAdvice: 'نصيحة',
+      positiveFocus: 'تركيز',
     }),
     false
   );
-
-  assert.equal(
-    containsNegativeHoroscopeTone({
-      title: 'حافظي على هدوئك',
-      paragraph: 'تجنبي القلق والتوتر أمام الامتحانات فقد تواجهين بعض العراقيل البسيطة.',
-      studyAdvice: 'ابتعدي عن الكسل والتشتت.',
-      positiveFocus: 'الصبر',
-    }),
-    true
-  );
-
-  assert.equal(
-    containsNegativeHoroscopeTone({
-      title: 'Bright Study Focus',
-      paragraph: 'Avoid distractions and don’t worry about difficult setbacks today.',
-      studyAdvice: 'Keep pushing through fatigue.',
-      positiveFocus: 'Resilience',
-    }),
-    true
-  );
-
-  assert.equal(
-    containsNegativeHoroscopeTone({
-      title: 'ڕۆژێکی پڕ لە هیوا',
-      paragraph: 'ئەمڕۆ بێزار و ماندوو مەبە و لە کێشە دووربە.',
-      studyAdvice: 'بە ئارامی بخوێنە.',
-      positiveFocus: 'گەشبینی',
-    }),
-    true
-  );
-
-  // Every static horoscope overview + localized zodiac trait across all 12 signs & languages must pass cleanly
-  for (const signKey of ZODIAC_SIGN_KEYS) {
-    const sign = getZodiacSignByKey(signKey)!;
-    for (let dayOffset = 0; dayOffset < 15; dayOffset += 1) {
-      const h = getDailyZodiacHoroscope(sign, new Date(2026, 11, 1 + dayOffset));
-      assert.equal(
-        containsNegativeHoroscopeTone({
-          title: h.signArabicName,
-          paragraph: h.overview,
-          studyAdvice: h.studyTip,
-          positiveFocus: h.luckyVibe,
-        }),
-        false,
-        `Negative tone detected in static horoscope for ${signKey} day ${dayOffset}`
-      );
-    }
-    for (const lang of ['ar', 'en', 'ku'] as const) {
-      const loc = getLocalizedZodiacDetails(signKey, lang);
-      assert.equal(
-        containsNegativeHoroscopeTone({
-          title: loc.name,
-          paragraph: loc.traits,
-          studyAdvice: loc.element,
-          positiveFocus: loc.dateRange,
-        }),
-        false,
-        `Negative tone detected in localized traits for ${signKey}/${lang}`
-      );
-    }
-  }
 });
 
 test('getSeasonalThemeForDate maps all 12 months and 4 seasons across ar/en/ku with Light and Dark color tokens', () => {

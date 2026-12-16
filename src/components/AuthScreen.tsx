@@ -131,14 +131,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <CrestBackground />
       {/* Start Column (Right in RTL, Left in LTR): Auth Form */}
       <div className="relative z-10 lg:col-span-6 min-w-0 flex flex-col justify-between px-4 py-4 sm:px-10 sm:py-5 lg:px-14 lg:py-5 bg-white/85 dark:bg-slate-900/86 backdrop-blur-xs border-b lg:border-b-0 lg:border-e border-slate-200 dark:border-slate-800">
-        <header className="pt-safe flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <header className="pt-safe flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <SchoolCrest size="md" />
-            <span className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 font-display whitespace-nowrap shrink-0">
+            <span className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 font-display truncate">
               {t.brandName}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <LanguageToggle compact />
             <PWAInstallButton />
             <ThemeToggle compact />

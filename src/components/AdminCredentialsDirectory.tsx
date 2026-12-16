@@ -85,6 +85,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const [manualBulkText, setManualBulkText] = useState('');
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
 
   // Single auto-generate creation
   const [singleName, setSingleName] = useState('');
@@ -221,6 +222,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     }
 
     setImporting(true);
+    setImportProgress(null);
     try {
       const rows = await parseXlsxFileToRows(
         excelFile,
@@ -231,9 +233,11 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
         setStatus({ type: 'err', text: 'لم يتم العثور على أسماء طالبات صالحة داخل الملف.' });
         return;
       }
+      setImportProgress({ done: 0, total: rows.length });
       const created = await createStudentsBulkFirestore({
         rows,
         existingUsernames: items.map((i) => i.username ?? '').filter(Boolean),
+        onProgress: (done, total) => setImportProgress({ done, total }),
       });
       setLatestGenerated(sortStudentsByGradeSectionName(created));
       setExcelFile(null);
@@ -249,6 +253,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
       });
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -261,6 +266,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
     }
 
     setImporting(true);
+    setImportProgress(null);
     try {
       const rows = parseStudentImportRowsFromText(
         manualBulkText,
@@ -271,9 +277,11 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
         setStatus({ type: 'err', text: 'لم يتم العثور على أسماء صالحة في النص المدخل.' });
         return;
       }
+      setImportProgress({ done: 0, total: rows.length });
       const created = await createStudentsBulkFirestore({
         rows,
         existingUsernames: items.map((i) => i.username ?? '').filter(Boolean),
+        onProgress: (done, total) => setImportProgress({ done, total }),
       });
       setLatestGenerated(sortStudentsByGradeSectionName(created));
       setManualBulkText('');
@@ -288,6 +296,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
       });
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -555,41 +564,41 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
 
           {/* Bulk Import / Auto-Create Tabs */}
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
-            <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1">
+            <div className="grid grid-cols-1 sm:inline-flex sm:flex-wrap p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-1 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setImportMode('excel')}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[38px] px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer ${
                   importMode === 'excel'
                     ? 'bg-white dark:bg-slate-900 text-[#0F4C81] dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 <span>رفع ملف إكسل (Excel / CSV)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setImportMode('manual_list')}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[38px] px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer ${
                   importMode === 'manual_list'
                     ? 'bg-white dark:bg-slate-900 text-[#0F4C81] dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4 shrink-0" />
                 <span>إنشاء قائمة أسماء يدوياً</span>
               </button>
               <button
                 type="button"
                 onClick={() => setImportMode('single')}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[38px] px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer ${
                   importMode === 'single'
                     ? 'bg-white dark:bg-slate-900 text-[#0F4C81] dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-4 h-4 shrink-0" />
                 <span>طالبة واحدة (توليد تلقائي)</span>
               </button>
             </div>
@@ -687,10 +696,16 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                   <button
                     type="submit"
                     disabled={importing}
-                    className="min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-2 cursor-pointer"
+                    className="w-full sm:w-auto min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Upload className="w-4 h-4" />
-                    <span>{importing ? 'جاري الاستيراد والتوليد...' : 'استيراد وتوليد اليوزرات وكلمات السر'}</span>
+                    <Upload className="w-4 h-4 shrink-0" />
+                    <span>
+                      {importing
+                        ? importProgress && importProgress.total > 0
+                          ? `جاري استيراد (${importProgress.done} / ${importProgress.total})...`
+                          : 'جاري الاستيراد والتوليد...'
+                        : 'استيراد وتوليد اليوزرات وكلمات السر'}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -767,10 +782,16 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                   <button
                     type="submit"
                     disabled={importing}
-                    className="min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center gap-2 cursor-pointer"
+                    className="w-full sm:w-auto min-h-[42px] px-5 rounded-xl bg-[#0F4C81] text-white text-xs sm:text-sm font-bold hover:bg-[#0c3e6a] disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Sparkles className="w-4 h-4" />
-                    <span>{importing ? 'جاري الإنشاء...' : 'توليد يوزرات وكلمات سر للقائمة'}</span>
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>
+                      {importing
+                        ? importProgress && importProgress.total > 0
+                          ? `جاري الإنشاء (${importProgress.done} / ${importProgress.total})...`
+                          : 'جاري الإنشاء...'
+                        : 'توليد يوزرات وكلمات سر للقائمة'}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -1009,7 +1030,78 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
+                  {/* Mobile Card List (clean on 360px phones without cramped columns) */}
+                  <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                    {group.items.map((st) => (
+                      <div key={`m-${st.studentId}`} className="p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug">
+                              {st.fullName}
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              {st.section}
+                              {st.messagingBlocked ? ' · محظورة المراسلة' : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {st.vaultStatus === 'available' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyOne(st)}
+                                title="نسخ بيانات الدخول"
+                                aria-label={`نسخ بيانات ${st.fullName}`}
+                                className="min-w-[34px] min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+                              >
+                                {copiedId === st.studentId ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={regeneratingId === st.studentId}
+                              onClick={() => void handleRegenerate(st.studentId, st.fullName)}
+                              aria-label={`تجديد كلمة مرور ${st.fullName}`}
+                              className="min-h-[34px] px-2.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 text-[11px] font-bold text-[#0F4C81] dark:text-sky-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              <span>{regeneratingId === st.studentId ? '...' : 'تجديد'}</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">اسم المستخدم</span>
+                            <span className="font-mono-num font-bold text-[#0F4C81] dark:text-sky-400" dir="ltr">
+                              {st.username ? st.username : '—'}
+                            </span>
+                          </div>
+                          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">كلمة المرور</span>
+                            {st.password ? (
+                              showPasswords ? (
+                                <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                                  {st.password}
+                                </span>
+                              ) : (
+                                <span className="font-mono-num font-bold text-slate-400">••••••••</span>
+                              )
+                            ) : (
+                              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                اضغط تجديد
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden sm:block overflow-x-auto">
                     <table className="w-full text-right text-xs sm:text-sm">
                       <thead className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                         <tr>

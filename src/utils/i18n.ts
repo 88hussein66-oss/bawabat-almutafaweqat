@@ -145,7 +145,13 @@ export interface AppTranslations {
   horoscopeStudyAdviceTitle: string;
   horoscopePositiveFocusTitle: string;
   horoscopeFullBulletinTag: string;
+  horoscopeFullForecastTitle: string;
+  horoscopeCompatibilityTitle: string;
+  horoscopeCosmicInsightTitle: string;
+  horoscopeLuckyFocusTitle: string;
   horoscopeErrorFallback: string;
+  moreTab: string;
+  moreMenuTitle: string;
   wishesArchiveTitle: string;
   wishesPublicActive: string;
   wishesArchiveEmpty: string;
@@ -263,6 +269,7 @@ export interface AppTranslations {
   adminNavStudents: string;
   adminNavGrades: string;
   adminNavCredentials: string;
+  adminNavCredentialsShort: string;
   adminNavMessages: string;
   adminNavSchedules: string;
   adminNavFiles: string;
@@ -405,7 +412,13 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     horoscopeStudyAdviceTitle: 'نصيحة دراسية لليوم',
     horoscopePositiveFocusTitle: 'طاقة اليوم الإيجابية',
     horoscopeFullBulletinTag: 'النشرة الفلكية اليومية الكاملة',
+    horoscopeFullForecastTitle: 'التوقعات اليومية الكاملة للبرج',
+    horoscopeCompatibilityTitle: 'توافقات البرج اليوم',
+    horoscopeCosmicInsightTitle: 'نصيحة يومية ودراسية',
+    horoscopeLuckyFocusTitle: 'طاقة وأرقام الحظ اليوم',
     horoscopeErrorFallback: 'تعذر تحميل نشرة البرج اليومية من الذكاء الاصطناعي حالياً، يرجى المحاولة لاحقاً.',
+    moreTab: 'المزيد',
+    moreMenuTitle: 'الأقسام الإضافية',
     wishesArchiveTitle: 'دفتر تهاني عيد ميلادكِ',
     wishesPublicActive: 'عيد الميلاد مفعّل كعلني عند قدومه',
     wishesArchiveEmpty:
@@ -534,6 +547,7 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     adminNavStudents: 'الطالبات',
     adminNavGrades: 'الدرجات',
     adminNavCredentials: 'يوزرات الصفوف',
+    adminNavCredentialsShort: 'اليوزرات',
     adminNavMessages: 'الرسائل',
     adminNavSchedules: 'الجداول',
     adminNavFiles: 'الملفات',
@@ -673,7 +687,13 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     horoscopeStudyAdviceTitle: 'Study Tip for Today',
     horoscopePositiveFocusTitle: 'Today’s Positive Focus',
     horoscopeFullBulletinTag: 'Full Daily Celestial Bulletin',
+    horoscopeFullForecastTitle: 'Full Daily Zodiac Forecast',
+    horoscopeCompatibilityTitle: 'Today’s Zodiac Compatibility',
+    horoscopeCosmicInsightTitle: 'Daily & Study Insight',
+    horoscopeLuckyFocusTitle: 'Lucky Vibes & Focus',
     horoscopeErrorFallback: 'Could not load today’s AI horoscope bulletin right now. Please try again shortly.',
+    moreTab: 'More',
+    moreMenuTitle: 'More Sections',
     wishesArchiveTitle: 'Your Birthday Wishes Book',
     wishesPublicActive: 'Public birthday celebration is enabled',
     wishesArchiveEmpty:
@@ -802,6 +822,7 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     adminNavStudents: 'Students',
     adminNavGrades: 'Grades',
     adminNavCredentials: 'Class Logins',
+    adminNavCredentialsShort: 'Logins',
     adminNavMessages: 'Messages',
     adminNavSchedules: 'Schedules',
     adminNavFiles: 'Files',
@@ -942,7 +963,13 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     horoscopeStudyAdviceTitle: 'ئامۆژگاری خوێندن بۆ ئەمڕۆ',
     horoscopePositiveFocusTitle: 'وزەی ئەرێنی ئەمڕۆ',
     horoscopeFullBulletinTag: 'بڵاوکراوەی تەواوی ڕۆژانەی بورج',
+    horoscopeFullForecastTitle: 'پێشبینی تەواوی ئەمڕۆی بورج',
+    horoscopeCompatibilityTitle: 'گونجانی بورجەکەت ئەمڕۆ',
+    horoscopeCosmicInsightTitle: 'ئامۆژگاری ڕۆژانە و خوێندن',
+    horoscopeLuckyFocusTitle: 'وزە و ژمارەی بەختی ئەمڕۆ',
     horoscopeErrorFallback: 'لەم کاتەدا نەتوانرا ڕاپۆرتی ڕۆژانەی بورج بهێنرێت، تکایە دووبارە هەوڵبدە.',
+    moreTab: 'زیاتر',
+    moreMenuTitle: 'بەشە زیادەکان',
     wishesArchiveTitle: 'دەفتەری پیرۆزباییەکانی لەدایکبوونت',
     wishesPublicActive: 'لەدایکبوون وەک گشتی چالاکە',
     wishesArchiveEmpty:
@@ -1071,6 +1098,7 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     adminNavStudents: 'قوتابیان',
     adminNavGrades: 'نمرەکان',
     adminNavCredentials: 'هەژماری پۆلەکان',
+    adminNavCredentialsShort: 'هەژمارەکان',
     adminNavMessages: 'پەیامەکان',
     adminNavSchedules: 'خشتەکان',
     adminNavFiles: 'فایلەکان',

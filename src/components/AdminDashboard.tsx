@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   KeyRound,
+  LayoutGrid,
   Lock,
   LogOut,
   Megaphone,
@@ -50,6 +51,7 @@ import {
   findUsernameConflicts,
   formatFileSize,
   generateReadableStudentPassword,
+  generateShortRandomUsernameSuggestions,
   generateUsernameSuggestions,
   getGradeEvaluationLabel,
   getGradeTermCategoryLabel,
@@ -172,6 +174,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const activeSchoolName = t.schoolName || CANONICAL_SCHOOL_NAME;
 
   const [section, setSection] = useState<AdminSection>('students');
+  const [showMobileMoreSheet, setShowMobileMoreSheet] = useState(false);
   const [students, setStudents] = useState<StudentSummary[]>([]);
   const [rawStudents, setRawStudents] = useState<
     Array<StudentProfile & { username?: string; accessCode?: string; linkedEmail?: string }>
@@ -709,10 +712,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [section, activeAdminThread]);
 
   const checkStudentUsername = useCallback(
-    (usernameToCheck: string, fullNameHint: string) => {
+    (usernameToCheck: string, _fullNameHint: string) => {
       const takenSet = new Set(existingUsernames.map((u) => u.toLowerCase()));
       const normalized = usernameToCheck.trim().toLowerCase();
-      const suggestions = generateUsernameSuggestions(normalized, fullNameHint, takenSet, 4);
+      const suggestions = generateShortRandomUsernameSuggestions(takenSet, 4);
       const conflict = findUsernameConflicts(normalized, credentialIndex);
       const alert = buildUsernameConflictAlert(conflict);
       if (normalized && alert) {
@@ -754,7 +757,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const userConflict = findUsernameConflicts(normalized, credentialIndex);
       if (userConflict.exactMatch || takenSet.has(normalized)) {
         const alert = buildUsernameConflictAlert(userConflict);
-        const suggestions = generateUsernameSuggestions(normalized, cFullName, takenSet, 4);
+        const suggestions = generateShortRandomUsernameSuggestions(takenSet, 4);
         const msg =
           alert?.text || `اسم المستخدم "${normalized}" مستخدم مسبقاً. اختر أحد المقترحات الجاهزة:`;
         setCCollisionWarning(msg);
@@ -1631,15 +1634,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   return (
     <div
       dir={dir}
-      className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-6 lg:pb-8 print:block print:overflow-visible print:bg-white print:p-0 print:pb-0"
+      className="relative flex-1 w-full max-w-full min-w-0 overflow-x-clip bg-slate-50/70 dark:bg-slate-950/80 pb-24 md:pb-8 print:block print:overflow-visible print:bg-white print:p-0 print:pb-0"
     >
       <CrestBackground />
       {/* Top Bar Contract */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 print:hidden">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2 xl:gap-3">
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial">
             <SchoolCrest size="sm" />
-            <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-display whitespace-nowrap shrink-0">
+            <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-display truncate">
               {t.brandName}
             </span>
           </div>
@@ -1756,23 +1759,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <LanguageToggle compact />
             <ThemeToggle compact />
             <button
               type="button"
+              data-testid="admin-logout-btn"
               onClick={onLogout}
               aria-label={t.logout}
-              className="min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="min-h-[38px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">{t.logout}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-6 print:max-w-none print:p-0">
+      <main className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 print:max-w-none print:p-0">
         {liveAlert && (
           <div
             role="status"
@@ -1945,17 +1949,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => setSelectedStudentId(st.id)}
-                          className="flex-1 min-w-0 text-right p-4 flex items-start justify-between gap-3 cursor-pointer"
+                          className="flex-1 min-w-0 text-start p-3.5 sm:p-4 flex items-start gap-2.5 cursor-pointer"
                         >
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <StudentAvatar
-                              avatarUrl={st.avatarUrl}
-                              fullName={st.fullName}
-                              token={token}
-                              size="sm"
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                          <StudentAvatar
+                            avatarUrl={st.avatarUrl}
+                            fullName={st.fullName}
+                            token={token}
+                            size="sm"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                                   {st.fullName}
                                 </p>
@@ -1968,21 +1972,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                                <span>{st.gradeLevel}</span>
-                                <span aria-hidden="true"> · </span>
-                                <span>{st.section}</span>
-                              </p>
-                              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                {st.gradesCount} درجات · {st.scheduleCount} حصص · {st.unreadNoticesCount} تبليغ غير مقروء
-                              </p>
+                              {st.averagePercentage !== null && (
+                                <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-[#0F4C81] dark:text-sky-300 tabular-nums whitespace-nowrap shrink-0">
+                                  {st.averagePercentage}% · {getGradeEvaluationLabel(st.averagePercentage)}
+                                </span>
+                              )}
                             </div>
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed break-words">
+                              <span>{st.gradeLevel}</span>
+                              <span aria-hidden="true"> · </span>
+                              <span>{st.section}</span>
+                            </p>
+                            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {st.gradesCount} درجات · {st.scheduleCount} حصص · {st.unreadNoticesCount} تبليغ غير مقروء
+                            </p>
                           </div>
-                          {st.averagePercentage !== null && (
-                            <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-[#0F4C81] dark:text-sky-300 tabular-nums whitespace-nowrap shrink-0">
-                              {st.averagePercentage}% · {getGradeEvaluationLabel(st.averagePercentage)}
-                            </span>
-                          )}
                         </button>
                         <button
                           type="button"
@@ -1993,7 +1997,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }}
                           title={`تغيير كلمة مرور ${st.fullName}`}
                           aria-label={`تغيير كلمة مرور ${st.fullName}`}
-                          className="ml-3 min-w-[38px] min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:border-[#0F4C81]/40 flex items-center justify-center shrink-0 cursor-pointer"
+                          className="me-3 min-w-[38px] min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:border-[#0F4C81]/40 flex items-center justify-center shrink-0 cursor-pointer"
                         >
                           <KeyRound className="w-4 h-4" />
                         </button>
@@ -5087,127 +5091,206 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Mobile Native Bottom Sheet Drawer for Secondary Admin Sections */}
+      {showMobileMoreSheet && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/55 backdrop-blur-xs print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.moreMenuTitle}
+          onClick={() => setShowMobileMoreSheet(false)}
+        >
+          <div
+            className="w-full rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-4 pb-safe shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                {t.moreMenuTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowMobileMoreSheet(false)}
+                aria-label={t.closeLabel}
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('schedules');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`min-h-[78px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  section === 'schedules'
+                    ? 'border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 text-[#0F4C81] dark:text-sky-400'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <CalendarDays className="w-5 h-5" />
+                <span>{t.adminNavSchedules}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('files');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`min-h-[78px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  section === 'files'
+                    ? 'border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 text-[#0F4C81] dark:text-sky-400'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <FolderOpen className="w-5 h-5" />
+                <span>{t.adminNavFiles}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('broadcast');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`min-h-[78px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  section === 'broadcast'
+                    ? 'border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 text-[#0F4C81] dark:text-sky-400'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Megaphone className="w-5 h-5" />
+                <span>{t.adminNavBroadcast}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('school');
+                  setShowMobileMoreSheet(false);
+                }}
+                className={`min-h-[78px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                  section === 'school'
+                    ? 'border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 text-[#0F4C81] dark:text-sky-400'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Building2 className="w-5 h-5" />
+                <span>{t.adminNavSchool}</span>
+              </button>
+              {canManageAdmins && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSection('admins');
+                    setShowMobileMoreSheet(false);
+                  }}
+                  className={`min-h-[78px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                    section === 'admins'
+                      ? 'border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 text-[#0F4C81] dark:text-sky-400'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <ShieldPlus className="w-5 h-5" />
+                  <span>{t.adminNavAdmins}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Native 5-Tab Bottom Bar */}
       <nav
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe print:hidden"
         aria-label={t.adminTitleStudents}
       >
-        <div className="flex items-stretch overflow-x-auto h-16">
+        <div className="grid grid-cols-5 h-16">
           <button
             type="button"
-            onClick={() => setSection('students')}
-            className={`min-w-[56px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
+            onClick={() => {
+              setSection('students');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               section === 'students'
                 ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <Users className="w-5 h-5" />
-            <span>{t.adminNavStudents}</span>
+            <span className="truncate max-w-full">{t.adminNavStudents}</span>
           </button>
           <button
             type="button"
-            onClick={() => setSection('grades')}
-            className={`min-w-[56px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
+            onClick={() => {
+              setSection('grades');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               section === 'grades'
                 ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <Award className="w-5 h-5" />
-            <span>{t.adminNavGrades}</span>
+            <span className="truncate max-w-full">{t.adminNavGrades}</span>
           </button>
           <button
             type="button"
-            onClick={() => setSection('credentials')}
-            className={`min-w-[60px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
+            onClick={() => {
+              setSection('credentials');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               section === 'credentials'
                 ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <KeyRound className="w-5 h-5" />
-            <span>{t.adminNavCredentials}</span>
+            <span className="truncate max-w-full">{t.adminNavCredentialsShort}</span>
           </button>
           <button
             type="button"
-            onClick={() => setSection('messages')}
-            className={`relative min-w-[56px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
+            onClick={() => {
+              setSection('messages');
+              setShowMobileMoreSheet(false);
+            }}
+            className={`px-1 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               section === 'messages'
                 ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <MessageSquare className="w-5 h-5" />
-            <span>{t.adminNavMessages}</span>
+            <span className="truncate max-w-full">{t.adminNavMessages}</span>
             {unreadAdminMessagesCount > 0 && (
-              <span className="absolute top-1.5 right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+              <span className="absolute top-1.5 end-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
                 {unreadAdminMessagesCount}
               </span>
             )}
           </button>
           <button
             type="button"
-            onClick={() => setSection('schedules')}
-            className={`min-w-[56px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
-              section === 'schedules'
+            data-testid="admin-mobile-nav-more"
+            aria-expanded={showMobileMoreSheet}
+            onClick={() => setShowMobileMoreSheet((v) => !v)}
+            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+              section === 'schedules' ||
+              section === 'files' ||
+              section === 'broadcast' ||
+              section === 'school' ||
+              section === 'admins' ||
+              showMobileMoreSheet
                 ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <CalendarDays className="w-5 h-5" />
-            <span>{t.adminNavSchedules}</span>
+            <LayoutGrid className="w-5 h-5" />
+            <span className="truncate max-w-full">{t.moreTab}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setSection('files')}
-            className={`min-w-[60px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
-              section === 'files'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <FolderOpen className="w-5 h-5" />
-            <span>{t.adminNavFiles}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('broadcast')}
-            className={`min-w-[56px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
-              section === 'broadcast'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Megaphone className="w-5 h-5" />
-            <span>{t.adminNavBroadcast}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('school')}
-            className={`min-w-[58px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
-              section === 'school'
-                ? 'text-[#0F4C81] dark:text-sky-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Building2 className="w-5 h-5" />
-            <span>{t.adminNavSchool}</span>
-          </button>
-          {canManageAdmins && (
-            <button
-              type="button"
-              onClick={() => setSection('admins')}
-              className={`min-w-[60px] flex-1 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer whitespace-nowrap px-1 ${
-                section === 'admins'
-                  ? 'text-[#0F4C81] dark:text-sky-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <ShieldPlus className="w-5 h-5" />
-              <span>{t.adminNavAdmins}</span>
-            </button>
-          )}
         </div>
       </nav>
     </div>

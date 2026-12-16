@@ -15,6 +15,7 @@ export interface DailyZodiacBulletin {
   language: AppLanguage;
   title: string;
   paragraph: string;
+  compatibility: string;
   studyAdvice: string;
   positiveFocus: string;
   model: string;
@@ -38,6 +39,24 @@ const IN_FLIGHT_BULLETINS = new Map<string, Promise<DailyZodiacBulletin>>();
 const modelCooldownUntil = new Map<HoroscopeModelId, number>();
 let cacheHydratedFromDisk = false;
 
+export function hasFullBulletinFields(v: Partial<DailyZodiacBulletin> | null | undefined): boolean {
+  return Boolean(
+    v &&
+      typeof v.dateIso === 'string' &&
+      typeof v.signKey === 'string' &&
+      typeof v.title === 'string' &&
+      v.title.trim().length > 0 &&
+      typeof v.paragraph === 'string' &&
+      v.paragraph.trim().length > 0 &&
+      typeof v.compatibility === 'string' &&
+      v.compatibility.trim().length > 0 &&
+      typeof v.studyAdvice === 'string' &&
+      v.studyAdvice.trim().length > 0 &&
+      typeof v.positiveFocus === 'string' &&
+      v.positiveFocus.trim().length > 0
+  );
+}
+
 function hydrateDiskCacheOnce(): void {
   if (cacheHydratedFromDisk) return;
   cacheHydratedFromDisk = true;
@@ -48,16 +67,7 @@ function hydrateDiskCacheOnce(): void {
     const entries = JSON.parse(raw) as Record<string, DailyZodiacBulletin>;
     if (!entries || typeof entries !== 'object') return;
     for (const [k, v] of Object.entries(entries)) {
-      if (
-        v &&
-        typeof v.dateIso === 'string' &&
-        typeof v.signKey === 'string' &&
-        typeof v.title === 'string' &&
-        typeof v.paragraph === 'string' &&
-        typeof v.studyAdvice === 'string' &&
-        typeof v.positiveFocus === 'string' &&
-        !containsNegativeHoroscopeTone(v)
-      ) {
+      if (hasFullBulletinFields(v)) {
         DAILY_BULLETIN_CACHE.set(k, v);
       }
     }
@@ -118,12 +128,15 @@ function getLocalizedErrorMessage(
   return 'تعذر توليد نشرة البرج اليومية عبر الذكاء الاصطناعي في الوقت الحالي.';
 }
 
-function parseJsonPayload(rawText: string): {
+interface ParsedBulletinPayload {
   title: string;
   paragraph: string;
+  compatibility: string;
   studyAdvice: string;
   positiveFocus: string;
-} | null {
+}
+
+function parseJsonPayload(rawText: string): ParsedBulletinPayload | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
   const cleaned = trimmed.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
@@ -140,10 +153,11 @@ function parseJsonPayload(rawText: string): {
       const parsed = JSON.parse(candidate) as Record<string, unknown>;
       const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
       const paragraph = typeof parsed.paragraph === 'string' ? parsed.paragraph.trim() : '';
+      const compatibility = typeof parsed.compatibility === 'string' ? parsed.compatibility.trim() : '';
       const studyAdvice = typeof parsed.studyAdvice === 'string' ? parsed.studyAdvice.trim() : '';
       const positiveFocus = typeof parsed.positiveFocus === 'string' ? parsed.positiveFocus.trim() : '';
-      if (title && paragraph && studyAdvice && positiveFocus) {
-        return { title, paragraph, studyAdvice, positiveFocus };
+      if (title && paragraph && compatibility && studyAdvice && positiveFocus) {
+        return { title, paragraph, compatibility, studyAdvice, positiveFocus };
       }
     } catch {
       // try next candidate
@@ -176,65 +190,39 @@ export function validateHoroscopeRequestParams(body: unknown): {
   return { signKey: sign.key, language, dateIso, forceRefresh };
 }
 
-const NEGATIVE_HOROSCOPE_PATTERNS: readonly RegExp[] = [
-  // Arabic negative, warning, worry, stress, obstacle, or failure terms (bounded at word edges)
-  /(?:^|[^\u0600-\u06FF])(?:ال|و|ب|ف|ل)?(?:قلق|توتر|متوتر(?:ة)?|حزن|حزين(?:ة)?|خوف|خائف(?:ة)?|صعب(?:ة)?|صعوب(?:ة|ات)|عراقيل|عقبة|عوائق|تعب|متعب(?:ة)?|إرهاق|ارهاق|فشل|إحباط|احباط|تحذير|احذر|احذري|تجنب|تجنبي|ابتعد|ابتعدي|مشكلة|مشاكل|سلبي(?:ة)?|كسل|ضغط|ضغوط|تشتت|خطأ|أخطاء|اخطاء|ندم|غضب|عناد|متاعب|أزمة|ازمة|تراجع|تشاؤم|هموم|ضياع|عجلة)(?=$|[^\u0600-\u06FF])/i,
-  // English negative, warning, worry, stress, obstacle, or avoidance terms
-  /\b(?:stress\w*|anxi\w*|worr\w*|fear\w*|sad\w*|tired\w*|exhaust\w*|fatigu\w*|fail\w*|frustrat\w*|warn\w*|caution\w*|avoid\w*|danger\w*|obstacle\w*|difficult\w*|problem\w*|negative\w*|procrastinat\w*|distract\w*|mistake\w*|conflict\w*|regret\w*|anger|angry|overwhelm\w*|burnout|hurdle\w*|setback\w*|struggl\w*)\b/i,
-  // Kurdish Sorani negative, warning, worry, or difficulty terms (bounded at word edges)
-  /(?:^|[^\u0600-\u06FF])(?:دڵەڕاوکێ|سترێس|ماندوو(?:ی|بوون)?|ترس(?:ان|ناک)?|خەم(?:بار|ناک)?|ناخۆش(?:ی)?|کێشە(?:کان)?|ئاگادار(?:ی|بە)?|دووربە|سەخت(?:ی)?|شڵەژان|هەڵە(?:کان)?|تووڕە(?:بوون|یی)?|بێزار(?:ی)?|شکست|سستی)(?=$|[^\u0600-\u06FF])/i,
-];
-
-export function containsNegativeHoroscopeTone(bulletin: {
-  title: string;
-  paragraph: string;
-  studyAdvice: string;
-  positiveFocus: string;
-}): boolean {
-  const combined = `${bulletin.title} ${bulletin.paragraph} ${bulletin.studyAdvice} ${bulletin.positiveFocus}`;
-  return NEGATIVE_HOROSCOPE_PATTERNS.some((pattern) => pattern.test(combined));
-}
-
-function buildPositiveHoroscopePrompt(params: {
+function buildFullHoroscopePrompt(params: {
   enSignName: string;
   arSignName: string;
   enElement: string;
   targetLanguage: string;
   dateIso: string;
-  strictRetry?: boolean;
 }): string {
-  const { enSignName, arSignName, enElement, targetLanguage, dateIso, strictRetry = false } = params;
-  const lines = [
-    `Write a cohesive, joyful, 100% uplifting daily zodiac bulletin for an ambitious high school student born under ${enSignName} (${arSignName}, element: ${enElement}) for the date ${dateIso}.`,
+  const { enSignName, arSignName, enElement, targetLanguage, dateIso } = params;
+  return [
+    `Write a complete, rich, authentic daily astrology horoscope bulletin for ${enSignName} (${arSignName}, element: ${enElement}) for the date ${dateIso}.`,
     `Write EVERY JSON field strictly in ${targetLanguage}.`,
     `Style guidelines:`,
-    `- Share only bright, optimistic, reassuring words celebrating academic curiosity, mental clarity, warm friendships, confidence, and joyful progress.`,
-    `- Phrase every sentence purely in warm affirmative language focused on brilliance, creativity, enthusiasm, kindness, and success.`,
+    `- Give a full, candid, unrestrained daily horoscope reading covering overall energy, emotions & relationships/love, social interactions, daily work/finances/study, opportunities and practical cautions, plus zodiac compatibilities.`,
+    `- Do not limit the forecast to school/study only; speak about all life aspects naturally like an authentic daily astrology column.`,
     `JSON fields:`,
-    `- "title": A bright, inspiring headline for today's bulletin (5-9 words).`,
-    `- "paragraph": ONE rich, complete, flowing paragraph (4-5 well-crafted sentences) covering intellectual clarity, joy in learning, warm harmony with classmates, bright self-confidence, and rewarding moments throughout the day—no bullet points or emojis inside the paragraph.`,
-    `- "studyAdvice": One concrete, upbeat, empowering study habit or learning tip for today (1-2 clear sentences).`,
-    `- "positiveFocus": A radiant daily affirmation or uplifting theme (3-6 words).`,
-  ];
-
-  if (strictRetry) {
-    lines.push(
-      `Important: Keep every single word purely joyful, radiant, calm, and encouraging for study and life.`
-    );
-  }
-
-  return lines.join('\n');
+    `- "title": Expressive daily horoscope headline naming the sign or energy of the day (5-10 words).`,
+    `- "paragraph": ONE rich, flowing, complete daily forecast paragraph (5-6 sentences) covering general mood, emotional/personal life, relationships, work/finances/daily focus, and honest guidance for the day (no bullet lists).`,
+    `- "compatibility": A dedicated paragraph detailing today's best compatible zodiac signs (emotional, friendship, and teamwork harmony) as well as signs needing extra patience today (2-3 clear sentences naming specific zodiac signs).`,
+    `- "studyAdvice": Practical daily advice covering focus, productivity, and study rhythm for today (1-2 clear sentences).`,
+    `- "positiveFocus": Daily lucky vibe, color, and lucky number (4-8 words).`,
+  ].join('\n');
 }
 
 const HOROSCOPE_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Bright uplifting daily bulletin headline.' },
-    paragraph: { type: 'string', description: 'Rich 3-4 sentence optimistic daily paragraph.' },
-    studyAdvice: { type: 'string', description: 'Positive empowering study habit for today.' },
-    positiveFocus: { type: 'string', description: 'Short inspiring daily theme or affirmation.' },
+    title: { type: 'string', description: 'Expressive daily horoscope headline.' },
+    paragraph: { type: 'string', description: 'Complete multi-aspect daily horoscope paragraph (mood, emotions, relationships, life, opportunities, cautions).' },
+    compatibility: { type: 'string', description: 'Zodiac sign compatibilities for today (best matches and signs needing patience).' },
+    studyAdvice: { type: 'string', description: 'Practical daily productivity and study advice.' },
+    positiveFocus: { type: 'string', description: 'Lucky vibe, lucky color, and lucky number for today.' },
   },
-  required: ['title', 'paragraph', 'studyAdvice', 'positiveFocus'],
+  required: ['title', 'paragraph', 'compatibility', 'studyAdvice', 'positiveFocus'],
 } as const;
 
 function isQuotaOrRateError(err: unknown): boolean {
@@ -249,17 +237,12 @@ async function requestBulletinFromGemini(
   ai: GoogleGenAI,
   model: HoroscopeModelId,
   prompt: string
-): Promise<{
-  title: string;
-  paragraph: string;
-  studyAdvice: string;
-  positiveFocus: string;
-} | null> {
+): Promise<ParsedBulletinPayload | null> {
   const interaction = await ai.interactions.create({
     model,
     input: prompt,
     system_instruction:
-      'You are an inspiring school counselor writing bright, encouraging, purely optimistic daily zodiac bulletins for top female high school students. Return valid JSON only matching the requested schema.',
+      'You are a knowledgeable, engaging daily astrologer writing complete, candid daily zodiac horoscopes including emotional/relationship outlook, practical opportunities and cautions, daily work/study rhythm, and zodiac sign compatibilities. Return valid JSON only matching the requested schema.',
     generation_config: {
       thinking_level: model === 'gemini-4-hydrogen' ? 'low' : 'minimal',
     },
@@ -274,7 +257,7 @@ async function requestBulletinFromGemini(
   return parseJsonPayload(interaction.output_text ?? '');
 }
 
-async function fetchPositiveBulletinWithModelFallback(
+async function fetchFullBulletinWithModelFallback(
   ai: GoogleGenAI,
   promptParams: {
     enSignName: string;
@@ -284,12 +267,7 @@ async function fetchPositiveBulletinWithModelFallback(
     dateIso: string;
   }
 ): Promise<{
-  parsed: {
-    title: string;
-    paragraph: string;
-    studyAdvice: string;
-    positiveFocus: string;
-  };
+  parsed: ParsedBulletinPayload;
   usedModel: HoroscopeModelId;
 }> {
   const now = Date.now();
@@ -304,24 +282,15 @@ async function fetchPositiveBulletinWithModelFallback(
 
   for (const model of modelsToTry) {
     try {
-      let parsed = await requestBulletinFromGemini(
+      const parsed = await requestBulletinFromGemini(
         ai,
         model,
-        buildPositiveHoroscopePrompt(promptParams)
+        buildFullHoroscopePrompt(promptParams)
       );
-
-      if (!parsed || containsNegativeHoroscopeTone(parsed)) {
-        parsed = await requestBulletinFromGemini(
-          ai,
-          model,
-          buildPositiveHoroscopePrompt({ ...promptParams, strictRetry: true })
-        );
-      }
-
-      if (parsed && !containsNegativeHoroscopeTone(parsed)) {
+      if (parsed) {
         return { parsed, usedModel: model };
       }
-      lastErr = new Error('Incomplete or filtered JSON bulletin');
+      lastErr = new Error('Incomplete JSON bulletin');
     } catch (err) {
       lastErr = err;
       if (isQuotaOrRateError(err)) {
@@ -347,9 +316,9 @@ export async function generateDailyZodiacBulletin(params: {
     throw new GeminiHoroscopeError(400, getLocalizedErrorMessage('invalid_input', language));
   }
 
-  const cacheKey = `${dateIso}::${signKey}::${language}`;
+  const cacheKey = `${dateIso}::${signKey}::${language}::v2`;
   const cached = DAILY_BULLETIN_CACHE.get(cacheKey);
-  if (!forceRefresh && cached && !containsNegativeHoroscopeTone(cached)) {
+  if (!forceRefresh && hasFullBulletinFields(cached) && cached) {
     return cached;
   }
 
@@ -378,7 +347,7 @@ export async function generateDailyZodiacBulletin(params: {
     const enZodiac = getLocalizedZodiacDetails(sign.key, 'en');
 
     try {
-      const { parsed, usedModel } = await fetchPositiveBulletinWithModelFallback(ai, {
+      const { parsed, usedModel } = await fetchFullBulletinWithModelFallback(ai, {
         enSignName: enZodiac.name,
         arSignName: sign.arabicName,
         enElement: enZodiac.element,
@@ -392,6 +361,7 @@ export async function generateDailyZodiacBulletin(params: {
         language,
         title: parsed.title,
         paragraph: parsed.paragraph,
+        compatibility: parsed.compatibility,
         studyAdvice: parsed.studyAdvice,
         positiveFocus: parsed.positiveFocus,
         model: usedModel,
@@ -400,7 +370,7 @@ export async function generateDailyZodiacBulletin(params: {
       storeCachedBulletin(cacheKey, result);
       return result;
     } catch (err) {
-      if (forceRefresh && cached && !containsNegativeHoroscopeTone(cached)) {
+      if (forceRefresh && hasFullBulletinFields(cached) && cached) {
         return cached;
       }
       if (err instanceof GeminiHoroscopeError) throw err;
