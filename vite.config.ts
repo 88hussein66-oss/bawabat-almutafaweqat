@@ -4,11 +4,18 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {normalizeEndpointOriginUrl, sealEndpointUrl} from './src/utils/schoolLogic';
 
 const EXPECTED_PACKAGE_NAME = 'abu_edwad_baneen';
 
 export default defineConfig(() => {
+  const rawAppOrigin = normalizeEndpointOriginUrl(process.env.APP_URL ?? '');
+  const sealedApiOrigin = rawAppOrigin ? sealEndpointUrl(rawAppOrigin) : '';
+
   return {
+    define: {
+      __MTF_SEALED_API_ORIGIN__: JSON.stringify(sealedApiOrigin),
+    },
     plugins: [
       {
         name: 'verify-canonical-package-build',

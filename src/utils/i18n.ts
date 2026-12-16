@@ -144,11 +144,19 @@ export interface AppTranslations {
   horoscopeRetryBtn: string;
   horoscopeStudyAdviceTitle: string;
   horoscopePositiveFocusTitle: string;
+  horoscopeFullBulletinTag: string;
   horoscopeErrorFallback: string;
   wishesArchiveTitle: string;
   wishesPublicActive: string;
   wishesArchiveEmpty: string;
   deleteGreetingAria: string;
+  replyWishBtn: string;
+  replyingToWishLabel: string;
+  replyWishPlaceholder: string;
+  sendReplyBtn: string;
+  replySentOk: string;
+  repliesCountLabel: string;
+  replyPresets: readonly string[];
   boardTitle: string;
   boardSubtitle: string;
   boardRoseBadge: string;
@@ -396,12 +404,23 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     horoscopeRetryBtn: 'إعادة المحاولة',
     horoscopeStudyAdviceTitle: 'نصيحة دراسية لليوم',
     horoscopePositiveFocusTitle: 'طاقة اليوم الإيجابية',
+    horoscopeFullBulletinTag: 'النشرة الفلكية اليومية الكاملة',
     horoscopeErrorFallback: 'تعذر تحميل نشرة البرج اليومية من الذكاء الاصطناعي حالياً، يرجى المحاولة لاحقاً.',
     wishesArchiveTitle: 'دفتر تهاني عيد ميلادكِ',
     wishesPublicActive: 'عيد الميلاد مفعّل كعلني عند قدومه',
     wishesArchiveEmpty:
       'لا توجد رسائل تهنئة مسجلة حتى الآن؛ عند قدوم يوم ميلادكِ ستصل الورود وإشعار التهنئة للجميع تلقائياً.',
     deleteGreetingAria: 'حذف التهنئة',
+    replyWishBtn: 'رد',
+    replyingToWishLabel: 'الرد على {name}',
+    replyWishPlaceholder: 'اكتبي رداً لطيفاً على تهنئة {name}...',
+    sendReplyBtn: 'إرسال الرد',
+    replySentOk: 'تم إرسال ردكِ على التهنئة بنجاح.',
+    repliesCountLabel: 'الردود ({count})',
+    replyPresets: [
+      'شكراً جزيلاً على هذه التهنئة الجميلة وباقة الورد!',
+      'أفرحتني كلماتكِ كثيراً، كل التوفيق والنجاح لكِ!',
+    ],
     boardTitle: 'باقات ورد ومباركات أعياد ميلاد اليوم',
     boardSubtitle: 'تصل اليوم باقات ورد وتهاني لطيفة — شاركي زميلاتكِ فرحة عيد ميلادهنّ',
     boardRoseBadge: 'ورد وتهنئة تصل الآن',
@@ -653,12 +672,23 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     horoscopeRetryBtn: 'Retry',
     horoscopeStudyAdviceTitle: 'Study Tip for Today',
     horoscopePositiveFocusTitle: 'Today’s Positive Focus',
+    horoscopeFullBulletinTag: 'Full Daily Celestial Bulletin',
     horoscopeErrorFallback: 'Could not load today’s AI horoscope bulletin right now. Please try again shortly.',
     wishesArchiveTitle: 'Your Birthday Wishes Book',
     wishesPublicActive: 'Public birthday celebration is enabled',
     wishesArchiveEmpty:
       'No birthday wishes yet; when your birthday arrives, floral greetings from classmates and teachers will appear here.',
     deleteGreetingAria: 'Delete greeting',
+    replyWishBtn: 'Reply',
+    replyingToWishLabel: 'Replying to {name}',
+    replyWishPlaceholder: 'Write a warm reply to {name}...',
+    sendReplyBtn: 'Send Reply',
+    replySentOk: 'Your reply was sent.',
+    repliesCountLabel: 'Replies ({count})',
+    replyPresets: [
+      'Thank you so much for the lovely roses and wishes!',
+      'Your kind words made my day—wishing you every success!',
+    ],
     boardTitle: 'Today’s Floral Birthday Celebrations',
     boardSubtitle: 'Fresh bouquets of roses & wishes are arriving — celebrate your classmates today',
     boardRoseBadge: 'Roses Arriving Today',
@@ -911,12 +941,23 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     horoscopeRetryBtn: 'هەوڵدانەوە',
     horoscopeStudyAdviceTitle: 'ئامۆژگاری خوێندن بۆ ئەمڕۆ',
     horoscopePositiveFocusTitle: 'وزەی ئەرێنی ئەمڕۆ',
+    horoscopeFullBulletinTag: 'بڵاوکراوەی تەواوی ڕۆژانەی بورج',
     horoscopeErrorFallback: 'لەم کاتەدا نەتوانرا ڕاپۆرتی ڕۆژانەی بورج بهێنرێت، تکایە دووبارە هەوڵبدە.',
     wishesArchiveTitle: 'دەفتەری پیرۆزباییەکانی لەدایکبوونت',
     wishesPublicActive: 'لەدایکبوون وەک گشتی چالاکە',
     wishesArchiveEmpty:
       'هێشتا هیچ پیرۆزباییەک تۆمار نەکراوە؛ لە ڕۆژی لەدایکبوونتدا گوڵ و پیرۆزبایی هاوپۆل و مامۆستاکان دەگەن.',
     deleteGreetingAria: 'سڕینەوەی پیرۆزبایی',
+    replyWishBtn: 'وەڵامدانەوە',
+    replyingToWishLabel: 'وەڵامدانەوە بۆ {name}',
+    replyWishPlaceholder: 'وەڵامێکی جوان بۆ {name} بنووسە...',
+    sendReplyBtn: 'ناردنی وەڵام',
+    replySentOk: 'وەڵامەکەت بە سەرکەوتوویی نێردرا.',
+    repliesCountLabel: 'وەڵامەکان ({count})',
+    replyPresets: [
+      'زۆر سوپاس بۆ ئەم پیرۆزباییە جوانە و چەپکە گوڵەکە!',
+      'قسە جوانەکانت دڵخۆشی کردم، هیوای سەرکەوتنت بۆ دەخوازم!',
+    ],
     boardTitle: 'چەپکە گوڵ و پیرۆزبایی لەدایکبووانی ئەمڕۆ',
     boardSubtitle: 'چەپکە گوڵ و پیرۆزبایی جوان دەگەن — هاوبەشی خۆشی هاوپۆلەکانت بکە',
     boardRoseBadge: 'گوڵ و پیرۆزبایی دەگات',

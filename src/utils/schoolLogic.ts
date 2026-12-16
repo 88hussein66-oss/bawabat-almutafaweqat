@@ -2028,6 +2028,9 @@ export interface BirthdayGreetingItem {
   id: string;
   schoolId: string;
   targetStudentId: string;
+  parentGreetingId?: string;
+  replyToSenderName?: string;
+  replyToMessage?: string;
   senderUid: string;
   senderRole: 'student' | 'admin';
   senderName: string;
@@ -2457,6 +2460,70 @@ export function validateBirthdayGreetingMessage(message: string): string | null 
   }
   return null;
 }
+
+export interface BirthdayGreetingThread {
+  root: BirthdayGreetingItem;
+  replies: BirthdayGreetingItem[];
+}
+
+export function groupBirthdayGreetingsIntoThreads(
+  items: readonly BirthdayGreetingItem[]
+): BirthdayGreetingThread[] {
+  const roots: BirthdayGreetingItem[] = [];
+  const repliesByParent = new Map<string, BirthdayGreetingItem[]>();
+  const knownIds = new Set(items.map((item) => item.id));
+
+  for (const item of items) {
+    const parentId = (item.parentGreetingId ?? '').trim();
+    if (parentId && parentId !== item.id && knownIds.has(parentId)) {
+      const bucket = repliesByParent.get(parentId);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        repliesByParent.set(parentId, [item]);
+      }
+    } else {
+      roots.push(item);
+    }
+  }
+
+  roots.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  return roots.map((root) => {
+    const replies = (repliesByParent.get(root.id) ?? []).slice().sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt)
+    );
+    return { root, replies };
+  });
+}
+
+export function decodeSpreadsheetTextBuffer(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    try {
+      return new TextDecoder('utf-16le').decode(bytes);
+    } catch {
+      // fall through
+    }
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    try {
+      return new TextDecoder('utf-16be').decode(bytes);
+    } catch {
+      // fall through
+    }
+  }
+
+  const utf8Text = new TextDecoder('utf-8').decode(bytes);
+  if (utf8Text.includes('\uFFFD')) {
+    try {
+      return new TextDecoder('windows-1256').decode(bytes);
+    } catch {
+      return utf8Text;
+    }
+  }
+  return utf8Text;
+}
+
 
 
 

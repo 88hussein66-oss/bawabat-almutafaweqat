@@ -369,12 +369,15 @@
     },
     "BirthdayGreeting": {
       "title": "BirthdayGreeting",
-      "description": "Birthday wish message posted to a public student birthday celebration board.",
+      "description": "Birthday wish message or reply posted to a public student birthday celebration board.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetStudentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentGreetingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "replyToSenderName": { "type": "string", "maxLength": 80 },
+        "replyToMessage": { "type": "string", "maxLength": 140 },
         "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderRole": { "type": "string", "enum": ["student", "admin"] },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },

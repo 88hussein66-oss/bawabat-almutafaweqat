@@ -16,6 +16,7 @@ import {
   countUnreadDirectMessagesForAdmin,
   countUnreadDirectMessagesForStudent,
   countUnreadNotices,
+  decodeSpreadsheetTextBuffer,
   doesFileApplyToStudent,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
@@ -34,6 +35,7 @@ import {
   getStudentDirectMessageDeleteCapability,
   getZodiacSignByKey,
   getZodiacSignFromDayMonth,
+  groupBirthdayGreetingsIntoThreads,
   groupStudentsByGradeAndSection,
   isAllowedAvatarImageFile,
   isAllowedUploadFile,
@@ -67,6 +69,7 @@ import {
   validateStudentInput,
   ZODIAC_SIGN_KEYS,
   type AccountCredentialIndexEntry,
+  type BirthdayGreetingItem,
   type DirectMessageItem,
   type ExamScheduleItem,
   type GradeRecord,
@@ -1335,4 +1338,106 @@ test('getSeasonalThemeForDate maps all 12 months and 4 seasons across ar/en/ku w
   }
   assert.equal(uniqueHeroCards.size, 12);
 });
+
+test('groupBirthdayGreetingsIntoThreads orders newest parent wishes first and groups replies chronologically', () => {
+  const items: BirthdayGreetingItem[] = [
+    {
+      id: 'g_old',
+      targetStudentId: 'st_1',
+      schoolId: 'main_school',
+      senderUid: 'u1',
+      senderRole: 'student',
+      senderName: 'مريم حسن',
+      senderGradeInfo: 'الأول المتوسط · أ',
+      message: 'عيد ميلاد سعيد!',
+      celebrationYear: 2026,
+      createdAt: '2026-12-16T08:00:00.000Z',
+    },
+    {
+      id: 'g_new',
+      targetStudentId: 'st_1',
+      schoolId: 'main_school',
+      senderUid: 'u2',
+      senderRole: 'admin',
+      senderName: 'إدارة المدرسة',
+      senderGradeInfo: 'مديرة المدرسة',
+      message: 'ألف مبروك التفوق وعيد ميلاد سعيد!',
+      celebrationYear: 2026,
+      createdAt: '2026-12-16T10:00:00.000Z',
+    },
+    {
+      id: 'r_second',
+      targetStudentId: 'st_1',
+      schoolId: 'main_school',
+      senderUid: 'u1',
+      senderRole: 'student',
+      senderName: 'مريم حسن',
+      senderGradeInfo: 'الأول المتوسط · أ',
+      message: 'تدللين تستاهلين!',
+      celebrationYear: 2026,
+      parentGreetingId: 'g_old',
+      replyToSenderName: 'فاطمة علي',
+      createdAt: '2026-12-16T09:15:00.000Z',
+    },
+    {
+      id: 'r_first',
+      targetStudentId: 'st_1',
+      schoolId: 'main_school',
+      senderUid: 'st_1',
+      senderRole: 'student',
+      senderName: 'فاطمة علي',
+      senderGradeInfo: 'الأول المتوسط · أ',
+      message: 'شكراً جزيلاً مريم!',
+      celebrationYear: 2026,
+      parentGreetingId: 'g_old',
+      replyToSenderName: 'مريم حسن',
+      createdAt: '2026-12-16T08:30:00.000Z',
+    },
+    {
+      id: 'g_orphan_reply',
+      targetStudentId: 'st_1',
+      schoolId: 'main_school',
+      senderUid: 'u3',
+      senderRole: 'student',
+      senderName: 'زهراء عادل',
+      senderGradeInfo: 'الأول المتوسط · ب',
+      message: 'كل عام وأنتِ بخير',
+      celebrationYear: 2026,
+      parentGreetingId: 'missing_parent',
+      createdAt: '2026-12-16T07:00:00.000Z',
+    },
+  ];
+
+  const threads = groupBirthdayGreetingsIntoThreads(items);
+  assert.equal(threads.length, 3);
+  assert.equal(threads[0].root.id, 'g_new');
+  assert.equal(threads[0].replies.length, 0);
+
+  assert.equal(threads[1].root.id, 'g_old');
+  assert.deepEqual(
+    threads[1].replies.map((r) => r.id),
+    ['r_first', 'r_second']
+  );
+
+  // Orphaned reply becomes visible standalone card instead of silently disappearing
+  assert.equal(threads[2].root.id, 'g_orphan_reply');
+  assert.equal(threads[2].replies.length, 0);
+});
+
+test('decodeSpreadsheetTextBuffer decodes UTF-8, UTF-16LE BOM Excel CSV, and windows-1256 Arabic CSV', () => {
+  const sampleCsv = 'الاسم,الصف,الشعبة\nفاطمة علي,الأول المتوسط,أ';
+
+  // UTF-8 with BOM
+  const utf8Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(sampleCsv, 'utf8')]);
+  assert.equal(decodeSpreadsheetTextBuffer(utf8Bom), sampleCsv);
+
+  // UTF-16LE with BOM (Excel "Unicode Text")
+  const utf16Le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(sampleCsv, 'utf16le')]);
+  assert.equal(decodeSpreadsheetTextBuffer(utf16Le), sampleCsv);
+
+  // Legacy Arabic Windows-1256 bytes (e.g. "فاطمة" = 0xDD 0xC7 0xD8 0xE3 0xC9)
+  const win1256Sample = new Uint8Array([0xdd, 0xc7, 0xd8, 0xe3, 0xc9]);
+  assert.equal(decodeSpreadsheetTextBuffer(win1256Sample), 'فاطمة');
+});
+
 

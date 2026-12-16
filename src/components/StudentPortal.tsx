@@ -19,6 +19,7 @@ import {
   MessageSquare,
   MessageSquareOff,
   RefreshCw,
+  Reply,
   Send,
   Sparkles,
   Trash2,
@@ -34,6 +35,7 @@ import {
   markNoticeReadFirestore,
   markStudentMessagesReadFirestore,
   removeStudentAvatarFirestore,
+  sendBirthdayGreetingFirestore,
   sendStudentDirectMessageFirestore,
   subscribeBirthdayGreetingsFirestore,
   subscribeStudentLivePortal,
@@ -54,13 +56,16 @@ import {
   countUnreadNotices,
   formatBirthDateIso,
   formatFileSize,
+  getDailyZodiacHoroscope,
   getDaysInGregorianMonth,
   getDaysUntilExam,
   getGradeTermCategoryLabel,
   getNextBirthdayInfo,
   getPerformanceLevelKey,
   getStudentDirectMessageDeleteCapability,
+  getZodiacSignByKey,
   getZodiacSignFromDayMonth,
+  groupBirthdayGreetingsIntoThreads,
   isAllowedAvatarImageFile,
   isImageMimeType,
   isValidBirthDateParts,
@@ -69,6 +74,7 @@ import {
   sortExams,
   sortNotices,
   sortWeeklySchedule,
+  validateBirthdayGreetingMessage,
   validateDirectMessageInput,
   type AdminRoleLevel,
   type BirthdayGreetingItem,
@@ -234,6 +240,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     text: string;
   } | null>(null);
   const [ownBirthdayGreetings, setOwnBirthdayGreetings] = useState<BirthdayGreetingItem[]>([]);
+  const [archiveReplyTarget, setArchiveReplyTarget] = useState<{
+    threadRootId: string;
+    senderName: string;
+    message: string;
+  } | null>(null);
+  const [archiveReplyText, setArchiveReplyText] = useState('');
+  const [archiveReplySending, setArchiveReplySending] = useState(false);
+  const [archiveReplyFeedback, setArchiveReplyFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   const [aiHoroscope, setAiHoroscope] = useState<AiHoroscopeBulletin | null>(null);
   const [aiHoroscopeLoading, setAiHoroscopeLoading] = useState(false);
   const [aiHoroscopeError, setAiHoroscopeError] = useState<string | null>(null);
@@ -684,6 +701,57 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     [language]
   );
 
+  const ownGreetingThreads = useMemo(
+    () => groupBirthdayGreetingsIntoThreads(ownBirthdayGreetings),
+    [ownBirthdayGreetings]
+  );
+
+  const buildOfflineHoroscopeFallback = useCallback(
+    (signKey: ZodiacSignKey, lang: AppLanguage, dateIso: string): AiHoroscopeBulletin | null => {
+      const sign = getZodiacSignByKey(signKey);
+      if (!sign) return null;
+      const details = getLocalizedZodiacDetails(signKey, lang);
+      const staticBulletin = getDailyZodiacHoroscope(sign, new Date());
+
+      if (lang === 'en') {
+        return {
+          dateIso,
+          signKey,
+          language: lang,
+          title: `Bright Study Horizon for ${details.name}`,
+          paragraph: `${details.traits} Today brings steady mental clarity, uplifting energy in class, and smooth progress through your lessons. Stay confident in your preparation and enjoy warm, encouraging moments with classmates and teachers.`,
+          studyAdvice: 'Set aside 20 focused minutes to review core concepts and summarize key formulas in your notebook.',
+          positiveFocus: 'Confidence & Academic Brilliance',
+          model: 'daily-guide',
+        };
+      }
+      if (lang === 'ku') {
+        return {
+          dateIso,
+          signKey,
+          language: lang,
+          title: `ڕۆژێکی پڕ لە گەشبینی بۆ ${details.name}`,
+          paragraph: `${details.traits} ئەمڕۆ هزرت ڕوونە و وزەیەکی ئەرێنی جوانت هەیە لە وانەکاندا. بە متمانەوە هەنگاو بنێ بەرەو پێشکەوتن و کاتێکی خۆش لەگەڵ هاوپۆل و مامۆستاکانت بەسەربەرە.`,
+          studyAdvice: 'بیست خولەک تەرخان بکە بۆ پێداچوونەوەی خاڵە سەرەکییەکان و کورتکردنەوەی وانەکەی ئەمڕۆ.',
+          positiveFocus: 'گەشبینی و سەرکەوتنی خوێندن',
+          model: 'daily-guide',
+        };
+      }
+
+      return {
+        dateIso,
+        signKey,
+        language: lang,
+        title: `إشراقة تفوق ونجاح لمولودة ${details.name}`,
+        paragraph: `${staticBulletin.overview} ${details.traits} يحمل لكِ هذا اليوم صفاءً ذهنياً جميلاً وحماساً متجدداً يجعل استيعاب الدروس أكثر سلاسة ومتعة، مع أجواء دراسية دافئة ومشجعة في صفكِ.`,
+        studyAdvice: staticBulletin.studyTip,
+        positiveFocus: staticBulletin.luckyVibe,
+        model: 'daily-guide',
+      };
+    },
+    []
+  );
+
   useEffect(() => {
     if (activeTab !== 'profile' || !zodiacSignKey) {
       if (!zodiacSignKey) {
@@ -736,8 +804,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       })
       .catch((err) => {
         if (cancelled) return;
-        setAiHoroscope(null);
-        setAiHoroscopeError(sanitizeUserFacingErrorMessage(err, t.horoscopeErrorFallback));
+        const offlineFallback = buildOfflineHoroscopeFallback(zodiacSignKey, language, todayDateIso);
+        if (offlineFallback) {
+          setAiHoroscope(offlineFallback);
+          setAiHoroscopeError(null);
+        } else {
+          setAiHoroscope(null);
+          setAiHoroscopeError(sanitizeUserFacingErrorMessage(err, t.horoscopeErrorFallback));
+        }
       })
       .finally(() => {
         if (!cancelled) setAiHoroscopeLoading(false);
@@ -746,7 +820,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, zodiacSignKey, language, todayDateIso, aiHoroscopeNonce, t.horoscopeErrorFallback]);
+  }, [
+    activeTab,
+    zodiacSignKey,
+    language,
+    todayDateIso,
+    aiHoroscopeNonce,
+    t.horoscopeErrorFallback,
+    buildOfflineHoroscopeFallback,
+  ]);
 
   const handleSaveBirthProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -832,6 +914,42 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       });
     } finally {
       setSavingBirthProfile(false);
+    }
+  };
+
+  const handleSubmitArchiveReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!portal?.student || !archiveReplyTarget) return;
+    setArchiveReplyFeedback(null);
+    const valErr = validateBirthdayGreetingMessage(archiveReplyText);
+    if (valErr) {
+      setArchiveReplyFeedback({ type: 'err', text: valErr });
+      return;
+    }
+    setArchiveReplySending(true);
+    try {
+      await sendBirthdayGreetingFirestore({
+        targetStudentId: portal.student.id,
+        schoolId: portal.student.schoolId,
+        senderRole: 'student',
+        senderName: portal.student.fullName,
+        senderGradeInfo: `${portal.student.gradeLevel} · ${portal.student.section}`,
+        message: archiveReplyText.trim(),
+        celebrationYear: new Date().getFullYear(),
+        parentGreetingId: archiveReplyTarget.threadRootId,
+        replyToSenderName: archiveReplyTarget.senderName,
+        replyToMessage: archiveReplyTarget.message,
+      });
+      setArchiveReplyText('');
+      setArchiveReplyTarget(null);
+      setArchiveReplyFeedback({ type: 'ok', text: t.replySentOk });
+    } catch (err) {
+      setArchiveReplyFeedback({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(err, t.horoscopeErrorFallback),
+      });
+    } finally {
+      setArchiveReplySending(false);
     }
   };
 
@@ -2148,11 +2266,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 className={`backdrop-blur-xs border rounded-2xl p-5 sm:p-6 space-y-5 transition-colors ${seasonalTheme.heroCard}`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    <div className={`w-14 h-14 rounded-2xl border flex items-center justify-center shrink-0 ${seasonalTheme.heroIconBox}`}>
-                      <User className="w-7 h-7" />
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 min-w-0">
+                    <div className="relative shrink-0">
+                      <StudentAvatar
+                        avatarUrl={effectiveAvatarUrl}
+                        fullName={portal.student.fullName}
+                        token={token}
+                        size="lg"
+                      />
+                      <button
+                        type="button"
+                        disabled={avatarBusy}
+                        onClick={() => avatarInputRef.current?.click()}
+                        aria-label={effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
+                        title={effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
+                        className={`absolute -bottom-1 -end-1 w-8 h-8 rounded-full border-2 border-white dark:border-slate-900 shadow-sm flex items-center justify-center cursor-pointer disabled:opacity-60 transition ${seasonalTheme.primaryBtn}`}
+                      >
+                        <Camera className="w-4 h-4" />
+                      </button>
                     </div>
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0">
                       <p className={`text-sm font-bold ${seasonalTheme.heroKicker}`}>
                         {seasonalTheme.seasonLabel} · {seasonalTheme.monthLabel}
                       </p>
@@ -2165,6 +2298,42 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300">
                         {portal.student.fullName} · {portal.student.gradeLevel} · {portal.student.section}
                       </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={avatarBusy}
+                          onClick={() => avatarInputRef.current?.click()}
+                          className={`min-h-[34px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition ${seasonalTheme.primaryBtn}`}
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>
+                            {avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
+                          </span>
+                        </button>
+                        {effectiveAvatarUrl && (
+                          <button
+                            type="button"
+                            disabled={avatarBusy}
+                            onClick={() => void handleRemoveAvatar()}
+                            aria-label={t.avatarRemoveAria}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white/80 dark:bg-slate-800/80 text-xs font-bold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {avatarFeedback && (
+                        <p
+                          role="status"
+                          className={`text-xs sm:text-sm font-semibold ${
+                            avatarFeedback.type === 'ok'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-red-700 dark:text-red-400'
+                          }`}
+                        >
+                          {avatarFeedback.text}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300">
@@ -2428,92 +2597,108 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                       <div
                         data-testid="ai-horoscope-card"
-                        className={`lg:col-span-7 border rounded-2xl p-5 sm:p-6 space-y-4 ${seasonalTheme.cardSurface}`}
+                        className={`lg:col-span-7 border rounded-2xl overflow-hidden shadow-xs ${seasonalTheme.cardSurface}`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200/80 dark:border-slate-700/70">
-                          <div className="flex items-center gap-3">
-                            <ZodiacArtIcon signKey={birthInsights.zodiac.key} size="md" />
-                            <div className="space-y-0.5">
-                              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 [text-wrap:balance]">
-                                {t.horoscopeAiTitlePrefix} {birthInsights.zodiacDetails.name}
-                              </h2>
-                              <p className={`text-sm font-semibold ${seasonalTheme.accentText}`}>
-                                {t.horoscopeAiBadge} · {t.horoscopeDailyBulletinSub} · <span className="font-mono-num">{todayDateIso}</span>
-                              </p>
+                        <div className={`p-5 sm:p-6 border-b border-slate-200/80 dark:border-slate-700/70 ${seasonalTheme.softPanel}`}>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <ZodiacArtIcon signKey={birthInsights.zodiac.key} size="md" />
+                              <div className="space-y-1 min-w-0">
+                                <span className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide ${seasonalTheme.accentText}`}>
+                                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{t.horoscopeFullBulletinTag}</span>
+                                </span>
+                                <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 [text-wrap:balance]">
+                                  {t.horoscopeAiTitlePrefix} {birthInsights.zodiacDetails.name}
+                                </h2>
+                                <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
+                                  {t.horoscopeAiBadge} · {t.horoscopeDailyBulletinSub} ·{' '}
+                                  <span className="font-mono-num">{todayDateIso}</span>
+                                </p>
+                              </div>
                             </div>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={aiHoroscopeLoading}
-                            onClick={() => setAiHoroscopeNonce((n) => n + 1)}
-                            className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
-                          >
-                            <RefreshCw
-                              className={`w-4 h-4 ${aiHoroscopeLoading ? 'animate-spin' : ''}`}
-                            />
-                            <span>{t.horoscopeRefreshBtn}</span>
-                          </button>
-                        </div>
-
-                        {aiHoroscopeLoading ? (
-                          <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
-                            <RefreshCw className={`w-7 h-7 animate-spin ${seasonalTheme.accentText}`} />
-                            <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
-                              {t.horoscopeGenerating}
-                            </p>
-                          </div>
-                        ) : aiHoroscopeError ? (
-                          <div className="p-4 rounded-xl bg-red-50/85 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-3">
-                            <p className="text-sm sm:text-base font-semibold text-red-800 dark:text-red-200 leading-relaxed">
-                              {aiHoroscopeError}
-                            </p>
                             <button
                               type="button"
+                              disabled={aiHoroscopeLoading}
                               onClick={() => setAiHoroscopeNonce((n) => n + 1)}
-                              className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-sm font-bold text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0 transition"
                             >
-                              <RefreshCw className="w-4 h-4" />
-                              <span>{t.horoscopeRetryBtn}</span>
+                              <RefreshCw
+                                className={`w-4 h-4 ${aiHoroscopeLoading ? 'animate-spin' : ''}`}
+                              />
+                              <span>{t.horoscopeRefreshBtn}</span>
                             </button>
                           </div>
-                        ) : aiHoroscope ? (
-                          <article className="space-y-4">
-                            {aiHoroscope.title && (
-                              <h3 className={`text-lg font-extrabold [text-wrap:balance] ${seasonalTheme.accentText}`}>
-                                {aiHoroscope.title}
-                              </h3>
-                            )}
-                            <p className="text-base sm:text-[17px] text-slate-800 dark:text-slate-100 leading-8 whitespace-pre-line">
-                              {aiHoroscope.paragraph}
-                            </p>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-700/70">
-                              <div className={`p-3.5 rounded-xl border ${seasonalTheme.softPanel}`}>
-                                <p className={`text-sm sm:text-base font-extrabold ${seasonalTheme.accentText}`}>
-                                  {t.horoscopeStudyAdviceTitle}
-                                </p>
-                                <p className="mt-1.5 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-7">
-                                  {aiHoroscope.studyAdvice}
-                                </p>
-                              </div>
-                              <div className={`p-3.5 rounded-xl border ${seasonalTheme.secondaryPanel}`}>
-                                <p className="text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-300">
-                                  {t.horoscopePositiveFocusTitle}
-                                </p>
-                                <p className="mt-1.5 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-7">
-                                  {aiHoroscope.positiveFocus}
-                                </p>
-                              </div>
+                        </div>
+
+                        <div className="p-5 sm:p-6">
+                          {aiHoroscopeLoading ? (
+                            <div className="py-10 flex flex-col items-center justify-center gap-3 text-center">
+                              <RefreshCw className={`w-7 h-7 animate-spin ${seasonalTheme.accentText}`} />
+                              <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
+                                {t.horoscopeGenerating}
+                              </p>
                             </div>
-                          </article>
-                        ) : null}
+                          ) : aiHoroscopeError ? (
+                            <div className="p-4 rounded-xl bg-red-50/85 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-3">
+                              <p className="text-sm sm:text-base font-semibold text-red-800 dark:text-red-200 leading-relaxed">
+                                {aiHoroscopeError}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setAiHoroscopeNonce((n) => n + 1)}
+                                className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <RefreshCw className="w-4 h-4" />
+                                <span>{t.horoscopeRetryBtn}</span>
+                              </button>
+                            </div>
+                          ) : aiHoroscope ? (
+                            <article className="space-y-5 overflow-visible">
+                              {aiHoroscope.title && (
+                                <div className="flex items-start gap-2.5">
+                                  <Sparkles className={`w-5 h-5 mt-1 shrink-0 ${seasonalTheme.accentText}`} />
+                                  <h3 className={`text-lg sm:text-xl font-extrabold leading-snug [text-wrap:balance] ${seasonalTheme.accentText}`}>
+                                    {aiHoroscope.title}
+                                  </h3>
+                                </div>
+                              )}
+                              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/75 dark:bg-slate-900/55">
+                                <p className="text-base sm:text-[17px] text-slate-800 dark:text-slate-100 leading-8 whitespace-pre-line">
+                                  {aiHoroscope.paragraph}
+                                </p>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+                                <div className={`p-4 rounded-xl border ${seasonalTheme.softPanel}`}>
+                                  <p className={`text-sm sm:text-base font-extrabold inline-flex items-center gap-1.5 ${seasonalTheme.accentText}`}>
+                                    <BookOpen className="w-4 h-4 shrink-0" />
+                                    <span>{t.horoscopeStudyAdviceTitle}</span>
+                                  </p>
+                                  <p className="mt-2 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-7 whitespace-pre-line">
+                                    {aiHoroscope.studyAdvice}
+                                  </p>
+                                </div>
+                                <div className={`p-4 rounded-xl border ${seasonalTheme.secondaryPanel}`}>
+                                  <p className="text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-300 inline-flex items-center gap-1.5">
+                                    <Award className="w-4 h-4 shrink-0" />
+                                    <span>{t.horoscopePositiveFocusTitle}</span>
+                                  </p>
+                                  <p className="mt-2 text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-200 leading-7 whitespace-pre-line">
+                                    {aiHoroscope.positiveFocus}
+                                  </p>
+                                </div>
+                              </div>
+                            </article>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
                   )}
 
                   {/* Owner Student Wishes Archive when Public Mode Enabled */}
                   {portal.student.birthdayPublic && (
-                    <div className={`border rounded-2xl p-5 space-y-3 ${seasonalTheme.cardSurface}`}>
-                      <div className="flex items-center justify-between gap-2">
+                    <div className={`border rounded-2xl p-5 space-y-3.5 ${seasonalTheme.cardSurface}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                           {t.wishesArchiveTitle} ({ownBirthdayGreetings.length})
                         </h2>
@@ -2521,41 +2706,211 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           {t.wishesPublicActive}
                         </span>
                       </div>
-                      {ownBirthdayGreetings.length === 0 ? (
+
+                      {archiveReplyFeedback && (
+                        <p
+                          role="status"
+                          className={`text-xs sm:text-sm font-semibold ${
+                            archiveReplyFeedback.type === 'ok'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-red-700 dark:text-red-400'
+                          }`}
+                        >
+                          {archiveReplyFeedback.text}
+                        </p>
+                      )}
+
+                      {ownGreetingThreads.length === 0 ? (
                         <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300">
                           {t.wishesArchiveEmpty}
                         </p>
                       ) : (
-                        <div className="space-y-2.5 max-h-72 overflow-y-auto">
-                          {ownBirthdayGreetings.map((g) => (
-                            <div
-                              key={g.id}
-                              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 flex items-start justify-between gap-3"
-                            >
-                              <div className="min-w-0">
-                                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-                                  {g.senderName}
-                                  {g.senderGradeInfo && (
-                                    <span className="font-normal text-slate-600 dark:text-slate-400">
-                                      {' '}
-                                      · {g.senderGradeInfo}
-                                    </span>
-                                  )}
-                                </p>
-                                <p className="mt-1 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
-                                  {g.message}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => void deleteBirthdayGreetingFirestore(studentId, g.id)}
-                                aria-label={t.deleteGreetingAria}
-                                className="p-2 rounded-lg text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                        <div className="space-y-3">
+                          {ownGreetingThreads.map(({ root: g, replies }) => {
+                            const isReplyingHere = archiveReplyTarget?.threadRootId === g.id;
+                            return (
+                              <div
+                                key={g.id}
+                                className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 space-y-2.5"
                               >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          ))}
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
+                                      {g.senderName}
+                                      {g.senderGradeInfo && (
+                                        <span className="font-normal text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                                          {' '}
+                                          · {g.senderGradeInfo}
+                                        </span>
+                                      )}
+                                    </p>
+                                    <p className="mt-1 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                                      {g.message}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setArchiveReplyFeedback(null);
+                                        if (isReplyingHere && archiveReplyTarget.senderName === g.senderName) {
+                                          setArchiveReplyTarget(null);
+                                          setArchiveReplyText('');
+                                        } else {
+                                          setArchiveReplyTarget({
+                                            threadRootId: g.id,
+                                            senderName: g.senderName,
+                                            message: g.message,
+                                          });
+                                          setArchiveReplyText('');
+                                        }
+                                      }}
+                                      className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Reply className="w-3.5 h-3.5" />
+                                      <span>{t.replyWishBtn}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void deleteBirthdayGreetingFirestore(studentId, g.id)}
+                                      aria-label={t.deleteGreetingAria}
+                                      className="p-2 rounded-lg text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {replies.length > 0 && (
+                                  <div className="ms-3 sm:ms-5 ps-3 border-s-2 border-rose-200 dark:border-rose-800/70 space-y-2 pt-1">
+                                    <p className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                                      {formatTemplate(t.repliesCountLabel, { count: replies.length })}
+                                    </p>
+                                    {replies.map((reply) => (
+                                      <div
+                                        key={reply.id}
+                                        className="p-3 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/90 dark:border-slate-700 flex items-start justify-between gap-2.5"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                            <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                                              {reply.senderName}
+                                              {reply.senderGradeInfo && (
+                                                <span className="font-normal text-slate-600 dark:text-slate-400">
+                                                  {' '}
+                                                  · {reply.senderGradeInfo}
+                                                </span>
+                                              )}
+                                            </p>
+                                            {reply.replyToSenderName && (
+                                              <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                                {formatTemplate(t.replyingToWishLabel, {
+                                                  name: reply.replyToSenderName,
+                                                })}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <p className="mt-1 text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+                                            {reply.message}
+                                          </p>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setArchiveReplyFeedback(null);
+                                              setArchiveReplyTarget({
+                                                threadRootId: g.id,
+                                                senderName: reply.senderName,
+                                                message: reply.message,
+                                              });
+                                              setArchiveReplyText('');
+                                            }}
+                                            aria-label={formatTemplate(t.replyingToWishLabel, {
+                                              name: reply.senderName,
+                                            })}
+                                            className="p-1.5 rounded-lg text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                                          >
+                                            <Reply className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void deleteBirthdayGreetingFirestore(studentId, reply.id)
+                                            }
+                                            aria-label={t.deleteGreetingAria}
+                                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {isReplyingHere && archiveReplyTarget && (
+                                  <form
+                                    onSubmit={(e) => void handleSubmitArchiveReply(e)}
+                                    className="ms-3 sm:ms-5 ps-3 border-s-2 border-rose-400 dark:border-rose-500 space-y-2 pt-1"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                                        {formatTemplate(t.replyingToWishLabel, {
+                                          name: archiveReplyTarget.senderName,
+                                        })}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setArchiveReplyTarget(null);
+                                          setArchiveReplyText('');
+                                        }}
+                                        className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                                      >
+                                        {t.cancelBtn}
+                                      </button>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {t.replyPresets.map((preset) => (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          onClick={() => setArchiveReplyText(preset)}
+                                          className="px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:border-rose-400 cursor-pointer text-start"
+                                        >
+                                          {preset}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row gap-2">
+                                      <input
+                                        type="text"
+                                        maxLength={300}
+                                        value={archiveReplyText}
+                                        onChange={(e) => setArchiveReplyText(e.target.value)}
+                                        placeholder={formatTemplate(t.replyWishPlaceholder, {
+                                          name: archiveReplyTarget.senderName,
+                                        })}
+                                        aria-label={formatTemplate(t.replyWishPlaceholder, {
+                                          name: archiveReplyTarget.senderName,
+                                        })}
+                                        className="flex-1 min-h-[40px] rounded-xl border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-rose-500 focus:outline-none"
+                                      />
+                                      <button
+                                        type="submit"
+                                        disabled={archiveReplySending}
+                                        className="min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition"
+                                      >
+                                        <Send className="w-3.5 h-3.5" />
+                                        <span>{archiveReplySending ? t.boardSendingWish : t.sendReplyBtn}</span>
+                                      </button>
+                                    </div>
+                                  </form>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

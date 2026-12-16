@@ -71,6 +71,7 @@ import {
   calculateGradeSummary,
   checkLoginRoleTabAccess,
   countUnreadDirectMessagesForStudent,
+  decodeSpreadsheetTextBuffer,
   filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   generateReadableStudentPassword,
@@ -3306,12 +3307,12 @@ export async function createStudentsBulkFirestore(input: {
     const base = transliterateToUsernameBase(fullName);
     const suggestions = generateUsernameSuggestions(base, fullName, taken, 1);
     let username = suggestions[0] || '';
-    if (!username || taken.has(username.toLowerCase())) {
+    if (!username || taken.has(username.toLowerCase()) || !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
       let attempt = 100;
       do {
         username = `${base.slice(0, 22)}_${attempt}`;
         attempt += 1;
-      } while (taken.has(username.toLowerCase()));
+      } while (taken.has(username.toLowerCase()) || !/^[a-zA-Z0-9._-]{3,32}$/.test(username));
     }
     taken.add(username.toLowerCase());
     const accessCode = generateReadableStudentPassword(8);
@@ -3369,10 +3370,10 @@ export async function createStudentsBulkFirestore(input: {
     });
   }
 
-  // Commit in batches of max 150 students (300 writes < 500 Firestore batch limit)
-  for (let i = 0; i < ops.length; i += 150) {
+  // Commit in small batches of 5 students (10 writes) so anonymous/username-password admin rule checks stay strictly within Firestore's 20-doc-access batch budget on Web, Android, and iOS
+  for (let i = 0; i < ops.length; i += 5) {
     const batch = writeBatch(db);
-    for (const op of ops.slice(i, i + 150)) {
+    for (const op of ops.slice(i, i + 5)) {
       op(batch);
     }
     try {
@@ -3390,13 +3391,25 @@ export async function parseXlsxFileToRows(
   defaultGrade: string,
   defaultSection: string
 ): Promise<BulkStudentImportRow[]> {
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
-    const text = await file.text();
-    return parseStudentImportRowsFromText(text, defaultGrade, defaultSection);
+  const lower = (file.name || '').toLowerCase();
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const isLegacyXlsMagic =
+    bytes.length >= 4 &&
+    bytes[0] === 0xd0 &&
+    bytes[1] === 0xcf &&
+    bytes[2] === 0x11 &&
+    bytes[3] === 0xe0;
+  if (isLegacyXlsMagic || (lower.endsWith('.xls') && !(bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b))) {
+    throw new Error('يرجى حفظ ملف الإكسل بصيغة .xlsx الحديثة أو .csv بدلاً من صيغة .xls القديمة.');
   }
 
-  const buf = await file.arrayBuffer();
+  const isZipXlsxMagic = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+  if (!isZipXlsxMagic || lower.endsWith('.csv') || lower.endsWith('.txt')) {
+    const decodedText = decodeSpreadsheetTextBuffer(bytes);
+    return parseStudentImportRowsFromText(decodedText, defaultGrade, defaultSection);
+  }
+
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buf);
   const sheet = workbook.worksheets[0];
@@ -4867,10 +4880,25 @@ function mapBirthdayCelebrationDoc(id: string, d: DocumentData): BirthdayCelebra
 }
 
 function mapBirthdayGreetingDoc(id: string, d: DocumentData): BirthdayGreetingItem {
+  const parentGreetingId =
+    typeof d.parentGreetingId === 'string' && d.parentGreetingId.trim()
+      ? d.parentGreetingId.trim()
+      : undefined;
+  const replyToSenderName =
+    typeof d.replyToSenderName === 'string' && d.replyToSenderName.trim()
+      ? d.replyToSenderName.trim()
+      : undefined;
+  const replyToMessage =
+    typeof d.replyToMessage === 'string' && d.replyToMessage.trim()
+      ? d.replyToMessage.trim()
+      : undefined;
   return {
     id,
     schoolId: String(d.schoolId || CANONICAL_SCHOOL_ID),
     targetStudentId: String(d.targetStudentId || ''),
+    parentGreetingId,
+    replyToSenderName,
+    replyToMessage,
     senderUid: String(d.senderUid || ''),
     senderRole: d.senderRole === 'admin' ? 'admin' : 'student',
     senderName: String(d.senderName || ''),
@@ -5031,6 +5059,9 @@ export async function sendBirthdayGreetingFirestore(input: {
   senderGradeInfo: string;
   message: string;
   celebrationYear?: number;
+  parentGreetingId?: string;
+  replyToSenderName?: string;
+  replyToMessage?: string;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
@@ -5043,6 +5074,15 @@ export async function sendBirthdayGreetingFirestore(input: {
       ? Math.min(2100, Math.max(2020, input.celebrationYear))
       : new Date().getFullYear();
 
+  const parentGreetingId = (input.parentGreetingId ?? '').trim().slice(0, 128);
+  const replyPayload: Record<string, unknown> = parentGreetingId
+    ? {
+        parentGreetingId,
+        replyToSenderName: (input.replyToSenderName ?? '').trim().slice(0, 80),
+        replyToMessage: (input.replyToMessage ?? '').trim().slice(0, 140),
+      }
+    : {};
+
   try {
     await setDoc(
       doc(db, 'birthdayCelebrations', input.targetStudentId, 'greetings', greetingId),
@@ -5050,6 +5090,7 @@ export async function sendBirthdayGreetingFirestore(input: {
         id: greetingId,
         schoolId: (input.schoolId || CANONICAL_SCHOOL_ID).slice(0, 64),
         targetStudentId: input.targetStudentId,
+        ...replyPayload,
         senderUid: uid,
         senderRole: input.senderRole,
         senderName: input.senderName.trim().slice(0, 80) || 'مستخدم البوابة',

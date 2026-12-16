@@ -1,8 +1,53 @@
-import { sealTransportEnvelope, unsealTransportEnvelope } from './schoolLogic';
+import { Capacitor } from '@capacitor/core';
+import { sealTransportEnvelope, unsealEndpointUrl, unsealTransportEnvelope } from './schoolLogic';
+
+declare const __MTF_SEALED_API_ORIGIN__: string | undefined;
 
 // Volatile in-memory transport key only (never persisted to localStorage or sessionStorage)
 let volatileGatewayKey: string | null = null;
 let gatewayKeyPromise: Promise<string | null> | null = null;
+
+function isNativeCapacitorRuntime(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore outside Capacitor webview
+  }
+  if (typeof window !== 'undefined') {
+    const winCap = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (typeof winCap?.isNativePlatform === 'function' && winCap.isNativePlatform()) {
+      return true;
+    }
+    const origin = window.location?.origin ?? '';
+    if (origin.startsWith('capacitor://') || origin.startsWith('ionic://')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveApiEndpointUrl(url: string): {
+  targetUrl: string;
+  isCrossOriginNative: boolean;
+} {
+  if (!url.startsWith('/api/')) {
+    return { targetUrl: url, isCrossOriginNative: false };
+  }
+
+  if (isNativeCapacitorRuntime()) {
+    const sealed =
+      typeof __MTF_SEALED_API_ORIGIN__ === 'string' ? __MTF_SEALED_API_ORIGIN__ : '';
+    const remoteOrigin = sealed ? unsealEndpointUrl(sealed) : null;
+    if (remoteOrigin) {
+      return {
+        targetUrl: `${remoteOrigin}${url}`,
+        isCrossOriginNative: true,
+      };
+    }
+  }
+
+  return { targetUrl: url, isCrossOriginNative: false };
+}
 
 export function setVolatileGatewayKey(key: string | null | undefined): void {
   if (typeof key === 'string' && key.trim().length >= 32) {
@@ -17,9 +62,10 @@ async function resolveGatewayKey(forceRefresh = false): Promise<string | null> {
   if (!forceRefresh && gatewayKeyPromise) {
     return gatewayKeyPromise;
   }
-  gatewayKeyPromise = fetch('/api/integrity/status', {
+  const { targetUrl, isCrossOriginNative } = resolveApiEndpointUrl('/api/integrity/status');
+  gatewayKeyPromise = fetch(targetUrl, {
     cache: 'no-store',
-    credentials: 'include',
+    credentials: isCrossOriginNative ? 'omit' : 'include',
   })
     .then(async (res) => {
       if (!res.ok) return null;
@@ -52,6 +98,7 @@ export async function apiFetch<T>(
     (options.body === undefined || typeof options.body === 'string');
 
   if (canUseGateway) {
+    const { targetUrl: gwTargetUrl, isCrossOriginNative } = resolveApiEndpointUrl('/api/gw');
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const gwKey = await resolveGatewayKey(attempt > 0);
       if (!gwKey) break;
@@ -81,14 +128,19 @@ export async function apiFetch<T>(
         headers.set('Authorization', `Bearer ${token}`);
       }
 
-      const res = await fetch('/api/gw', {
-        method: 'POST',
-        cache: 'no-store',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({ envelope: sealedRequest }),
-        signal: options.signal,
-      });
+      let res: Response;
+      try {
+        res = await fetch(gwTargetUrl, {
+          method: 'POST',
+          cache: 'no-store',
+          headers,
+          credentials: isCrossOriginNative ? 'omit' : 'include',
+          body: JSON.stringify({ envelope: sealedRequest }),
+          signal: options.signal,
+        });
+      } catch {
+        break;
+      }
 
       const text = await res.text();
       let wrapper: Record<string, unknown> = {};
@@ -135,6 +187,7 @@ export async function apiFetch<T>(
     }
   }
 
+  const { targetUrl, isCrossOriginNative } = resolveApiEndpointUrl(url);
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
@@ -144,11 +197,11 @@ export async function apiFetch<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(targetUrl, {
     ...options,
     cache: options.cache ?? 'no-store',
     headers,
-    credentials: 'include',
+    credentials: isCrossOriginNative ? 'omit' : 'include',
   });
   const text = await res.text();
   let data: Record<string, unknown> = {};

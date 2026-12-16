@@ -212,9 +212,9 @@ function buildPositiveHoroscopePrompt(params: {
     `- Phrase every sentence purely in warm affirmative language focused on brilliance, creativity, enthusiasm, kindness, and success.`,
     `JSON fields:`,
     `- "title": A bright, inspiring headline for today's bulletin (5-9 words).`,
-    `- "paragraph": ONE rich, flowing paragraph (3-4 complete sentences) highlighting academic clarity, joyful confidence, smooth teamwork, and rewarding study moments today—no bullet points or emojis inside the paragraph.`,
-    `- "studyAdvice": One concrete, upbeat, empowering study habit or learning tip for today (1 sentence).`,
-    `- "positiveFocus": A radiant daily affirmation or uplifting theme (2-5 words).`,
+    `- "paragraph": ONE rich, complete, flowing paragraph (4-5 well-crafted sentences) covering intellectual clarity, joy in learning, warm harmony with classmates, bright self-confidence, and rewarding moments throughout the day—no bullet points or emojis inside the paragraph.`,
+    `- "studyAdvice": One concrete, upbeat, empowering study habit or learning tip for today (1-2 clear sentences).`,
+    `- "positiveFocus": A radiant daily affirmation or uplifting theme (3-6 words).`,
   ];
 
   if (strictRetry) {

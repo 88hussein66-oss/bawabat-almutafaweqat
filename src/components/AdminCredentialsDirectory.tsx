@@ -608,7 +608,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                       ref={excelInputRef}
                       id="cred-excel-file"
                       type="file"
-                      accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                      accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/comma-separated-values,text/plain,application/csv,application/octet-stream"
                       onChange={(e) => setExcelFile(e.target.files?.[0] ?? null)}
                       className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 file:ml-3 file:rounded-lg file:border-0 file:bg-sky-50 dark:file:bg-sky-950 file:px-3 file:py-1 file:text-xs file:font-bold file:text-[#0F4C81] dark:file:text-sky-300 cursor-pointer"
                     />

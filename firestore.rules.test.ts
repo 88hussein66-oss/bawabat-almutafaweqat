@@ -116,6 +116,13 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
     dmUpdateMatch[0],
     /isOwnerStudentOf\(existing\(\)\.studentId\)[\s\S]*?hiddenByStudent[\s\S]*?affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/
   );
+
+  // 13. Optimized linked-admin doc-passing rule (prevents batch permission limits for username/password sessions) & replyable greetings
+  assert.ok(rulesText.includes('function isLinkedAdminWithUser(u)'));
+  assert.ok(rulesText.includes("'parentGreetingId'"));
+  assert.ok(rulesText.includes("'replyToSenderName'"));
+  assert.ok(rulesText.includes("'replyToMessage'"));
 });
+
 
 

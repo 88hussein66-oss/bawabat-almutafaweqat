@@ -1,1 +1,181 @@
-if(!self.define){let e,s={};const _=(_,i)=>(_=new URL(_+".js",i).href,s[_]||new Promise(s=>{if("document"in self){const e=document.createElement("script");e.src=_,e.onload=s,document.head.appendChild(e)}else e=_,importScripts(_),s()}).then(()=>{let e=s[_];if(!e)throw new Error(`Module ${_} didn’t register its module`);return e}));self.define=(i,n)=>{const a=e||("document"in self?document.currentScript.src:"")||location.href;if(s[a])return;let o={};const t=e=>_(e,a),r={module:{uri:a},exports:o,require:t};s[a]=Promise.all(i.map(e=>r[e]||t(e))).then(e=>(n(...e),o))}}define(["./workbox-8b1f5376"],function(e){"use strict";self.skipWaiting(),e.clientsClaim(),e.precacheAndRoute([{url:"index.html",revision:"4d2b74a14afc03e961fd9e07eefa9cfd"},{url:"src/assets/images/school_campus_editorial_1796047577226.jpg",revision:"9d3a37a01d0a94fa226803eaa7a0ef08"},{url:"assets/workbox-window.prod.es5-CzJxx9q2.js",revision:null},{url:"assets/web-CmWXNvoG.js",revision:null},{url:"assets/web-Bv6rJfzc.js",revision:null},{url:"assets/web-BB1xzhpY.js",revision:null},{url:"assets/index-BVsxOrIA.css",revision:null},{url:"assets/index-BKedXPoL.js",revision:null},{url:"assets/aistudio/Screenshot_____-__-__-__-__-__-____iq.edu.abu_edwad_baneen_e1b84b94.jpg",revision:null},{url:"assets/aistudio/Screenshot_____-__-__-__-__-__-____iq.edu.abu_edwad_baneen_13d337ec.jpg",revision:null},{url:"assets/aistudio/Screenshot_____-__-__-__-__-__-____com.google.android.gms_a58bfd2d.jpg",revision:null},{url:"assets/aistudio/Screenshot_____-__-__-__-__-__-____com.android.chrome_7c768571.jpg",revision:null},{url:"assets/aistudio/Screenshot_____-__-__-__-__-__-____com.android.chrome_311c324b.jpg",revision:null},{url:"assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg",revision:null},{url:"assets/aistudio/617085792_122118054087076491_147900909974958678_n_d5c36dd2.jpg",revision:null},{url:"pwa-192x192.png",revision:"506dfca005087e5e713b7d80c51a1a2f"},{url:"pwa-512x512.png",revision:"b68a8d4a09182d0c4b1a464035808e31"},{url:"pwa-maskable-512x512.png",revision:"8b7b92a2b84404284fa8d8a64802be7a"},{url:"assets/aistudio/617085792_122118054087076491_147900909974958678_n_d5c36dd2.jpg",revision:"c2a7a66db95e4cb838a4295394846331"},{url:"assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg",revision:"11c3a1152afd2ae0435afe0db54de443"},{url:"assets/aistudio/Glossy_Blue_Education_Emblem_Icon_4a6938b3.png",revision:"1f4380f03251f229ef09bb5bb48764f9"},{url:"manifest.webmanifest",revision:"c7825c8bfdcce1099dc030521bf4fc6f"}],{}),e.cleanupOutdatedCaches(),e.registerRoute(new e.NavigationRoute(e.createHandlerBoundToURL("index.html"),{denylist:[/^\/api\//,/^\/\.well-known\//,/^\/__\//]})),e.registerRoute(/^https?:\/\/[^/]+\/__\/.*/i,new e.NetworkOnly,"GET"),e.registerRoute(/^https?:\/\/[^/]+\/api\/.*/i,new e.NetworkOnly,"GET"),e.registerRoute(/^https?:\/\/[^/]+\/(manifest\.webmanifest|manifest\.json|favicon\.ico|apple-touch-icon\.png|pwa-.*\.png)(\?.*)?$/i,new e.NetworkFirst({cacheName:"app-identity-assets",networkTimeoutSeconds:3,plugins:[new e.ExpirationPlugin({maxEntries:20,maxAgeSeconds:86400}),new e.CacheableResponsePlugin({statuses:[0,200]})]}),"GET"),e.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i,new e.CacheFirst({cacheName:"google-fonts-cache",plugins:[new e.ExpirationPlugin({maxEntries:10,maxAgeSeconds:31536e3}),new e.CacheableResponsePlugin({statuses:[0,200]})]}),"GET"),e.registerRoute(/^https:\/\/fonts\.gstatic\.com\/.*/i,new e.CacheFirst({cacheName:"gstatic-fonts-cache",plugins:[new e.ExpirationPlugin({maxEntries:10,maxAgeSeconds:31536e3}),new e.CacheableResponsePlugin({statuses:[0,200]})]}),"GET")});
+/**
+ * Copyright 2018 Google Inc. All Rights Reserved.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// If the loader is already loaded, just stop.
+if (!self.define) {
+  let registry = {};
+
+  // Used for `eval` and `importScripts` where we can't get script URL by other means.
+  // In both cases, it's safe to use a global var because those functions are synchronous.
+  let nextDefineUri;
+
+  const singleRequire = (uri, parentUri) => {
+    uri = new URL(uri + ".js", parentUri).href;
+    return registry[uri] || (
+      
+        new Promise(resolve => {
+          if ("document" in self) {
+            const script = document.createElement("script");
+            script.src = uri;
+            script.onload = resolve;
+            document.head.appendChild(script);
+          } else {
+            nextDefineUri = uri;
+            importScripts(uri);
+            resolve();
+          }
+        })
+      
+      .then(() => {
+        let promise = registry[uri];
+        if (!promise) {
+          throw new Error(`Module ${uri} didn’t register its module`);
+        }
+        return promise;
+      })
+    );
+  };
+
+  self.define = (depsNames, factory) => {
+    const uri = nextDefineUri || ("document" in self ? document.currentScript.src : "") || location.href;
+    if (registry[uri]) {
+      // Module is already loading or loaded.
+      return;
+    }
+    let exports = {};
+    const require = depUri => singleRequire(depUri, uri);
+    const specialDeps = {
+      module: { uri },
+      exports,
+      require
+    };
+    registry[uri] = Promise.all(depsNames.map(
+      depName => specialDeps[depName] || require(depName)
+    )).then(deps => {
+      factory(...deps);
+      return exports;
+    });
+  };
+}
+define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
+
+  self.skipWaiting();
+  workbox.clientsClaim();
+  /**
+   * The precacheAndRoute() method efficiently caches and responds to
+   * requests for URLs in the manifest.
+   * See https://goo.gl/S9QRab
+   */
+  workbox.precacheAndRoute([{
+    "url": "index.html",
+    "revision": "57fa96301b75140738ba425e0a92a831"
+  }, {
+    "url": "src/assets/images/school_campus_editorial_1796047577226.jpg",
+    "revision": "9d3a37a01d0a94fa226803eaa7a0ef08"
+  }, {
+    "url": "assets/workbox-window.prod.es5-Dxeuga9-.js",
+    "revision": null
+  }, {
+    "url": "assets/web-DgQ6ECJR.js",
+    "revision": null
+  }, {
+    "url": "assets/web-DdELgy7T.js",
+    "revision": null
+  }, {
+    "url": "assets/web-D6zU-34l.js",
+    "revision": null
+  }, {
+    "url": "assets/index-DbmELcwp.js",
+    "revision": null
+  }, {
+    "url": "assets/index-B1P-mPDx.css",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____iq.edu.abu_edwad_baneen_e1b84b94.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____iq.edu.abu_edwad_baneen_13d337ec.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____com.google.android.gms_a58bfd2d.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____com.android.chrome_7c768571.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____com.android.chrome_311c324b.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/617085792_122118054087076491_147900909974958678_n_d5c36dd2.jpg",
+    "revision": null
+  }, {
+    "url": "pwa-192x192.png",
+    "revision": "506dfca005087e5e713b7d80c51a1a2f"
+  }, {
+    "url": "pwa-512x512.png",
+    "revision": "b68a8d4a09182d0c4b1a464035808e31"
+  }, {
+    "url": "pwa-maskable-512x512.png",
+    "revision": "8b7b92a2b84404284fa8d8a64802be7a"
+  }, {
+    "url": "assets/aistudio/617085792_122118054087076491_147900909974958678_n_d5c36dd2.jpg",
+    "revision": "c2a7a66db95e4cb838a4295394846331"
+  }, {
+    "url": "assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg",
+    "revision": "11c3a1152afd2ae0435afe0db54de443"
+  }, {
+    "url": "assets/aistudio/Glossy_Blue_Education_Emblem_Icon_4a6938b3.png",
+    "revision": "1f4380f03251f229ef09bb5bb48764f9"
+  }, {
+    "url": "manifest.webmanifest",
+    "revision": "c7825c8bfdcce1099dc030521bf4fc6f"
+  }], {});
+  workbox.cleanupOutdatedCaches();
+  workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
+    denylist: [/^\/api\//, /^\/\.well-known\//, /^\/__\//]
+  }));
+  workbox.registerRoute(/^https?:\/\/[^/]+\/__\/.*/i, new workbox.NetworkOnly(), 'GET');
+  workbox.registerRoute(/^https?:\/\/[^/]+\/api\/.*/i, new workbox.NetworkOnly(), 'GET');
+  workbox.registerRoute(/^https?:\/\/[^/]+\/(manifest\.webmanifest|manifest\.json|favicon\.ico|apple-touch-icon\.png|pwa-.*\.png)(\?.*)?$/i, new workbox.NetworkFirst({
+    "cacheName": "app-identity-assets",
+    "networkTimeoutSeconds": 3,
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 20,
+      maxAgeSeconds: 86400
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
+    "cacheName": "google-fonts-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 10,
+      maxAgeSeconds: 31536000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(/^https:\/\/fonts\.gstatic\.com\/.*/i, new workbox.CacheFirst({
+    "cacheName": "gstatic-fonts-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 10,
+      maxAgeSeconds: 31536000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+
+}));

@@ -58,15 +58,18 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/schools/main_school).data;
     }
 
+    function isBootstrappedAdminWithSchool(sc) {
+      return ('primaryAdminEmail' in sc)
+        && sc.primaryAdminEmail is string
+        && sc.primaryAdminEmail.size() >= 3
+        ? request.auth.token.email == sc.primaryAdminEmail
+        : request.auth.token.email == '88hussein66@gmail.com';
+    }
+
     function isBootstrappedAdmin() {
       return isVerifiedUser() && (
-        (
-          schoolDocExists()
-          && ('primaryAdminEmail' in schoolDocData())
-          && schoolDocData().primaryAdminEmail is string
-          && schoolDocData().primaryAdminEmail.size() >= 3
-        )
-          ? request.auth.token.email == schoolDocData().primaryAdminEmail
+        schoolDocExists()
+          ? isBootstrappedAdminWithSchool(schoolDocData())
           : request.auth.token.email == '88hussein66@gmail.com'
       );
     }
@@ -79,33 +82,45 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
     }
 
+    function hasLinkedAdminDoc(u) {
+      return ('role' in u)
+        && u.role == 'admin'
+        && ('linkedAdminId' in u)
+        && isValidId(u.linkedAdminId);
+    }
+
     function hasLinkedAdminId() {
-      return hasUserDoc()
-        && ('role' in userDocData())
-        && userDocData().role == 'admin'
-        && ('linkedAdminId' in userDocData())
-        && isValidId(userDocData().linkedAdminId);
+      return hasUserDoc() && hasLinkedAdminDoc(userDocData());
     }
 
     function myAdminId() {
       return hasLinkedAdminId() ? userDocData().linkedAdminId : request.auth.uid;
     }
 
-    function isLinkedAdminSession() {
-      return isActiveAuthSession()
-        && hasLinkedAdminId()
-        && exists(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId))
-        && ('active' in get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data)
-        && get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data.active == true
+    function isLinkedAdminDataValid(u, adm) {
+      return ('active' in adm)
+        && adm.active == true
         && (
           isVerifiedUser()
           || (
-            ('claimId' in userDocData())
-            && isValidId(userDocData().claimId)
-            && ('claimId' in get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data)
-            && get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data.claimId == userDocData().claimId
+            ('claimId' in u)
+            && isValidId(u.claimId)
+            && ('claimId' in adm)
+            && adm.claimId == u.claimId
           )
         );
+    }
+
+    function isLinkedAdminWithUser(u) {
+      return hasLinkedAdminDoc(u)
+        && exists(/databases/$(database)/documents/admins/$(u.linkedAdminId))
+        && isLinkedAdminDataValid(u, get(/databases/$(database)/documents/admins/$(u.linkedAdminId)).data);
+    }
+
+    function isLinkedAdminSession() {
+      return isActiveAuthSession()
+        && hasUserDoc()
+        && isLinkedAdminWithUser(userDocData());
     }
 
     function isAdmin() {
@@ -114,42 +129,58 @@ service cloud.firestore {
         || isLinkedAdminSession();
     }
 
+    function isDirectDirectorOrPrimary(adm) {
+      return ('active' in adm)
+        && adm.active == true
+        && ('roleLevel' in adm)
+        && adm.roleLevel in ['primary', 'director'];
+    }
+
+    function isLinkedDirectorOrPrimaryData(u, adm) {
+      return isLinkedAdminDataValid(u, adm)
+        && ('roleLevel' in adm)
+        && adm.roleLevel in ['primary', 'director'];
+    }
+
+    function isLinkedDirectorOrPrimaryWithUser(u) {
+      return hasLinkedAdminDoc(u)
+        && exists(/databases/$(database)/documents/admins/$(u.linkedAdminId))
+        && isLinkedDirectorOrPrimaryData(u, get(/databases/$(database)/documents/admins/$(u.linkedAdminId)).data);
+    }
+
     function isDirectorOrPrimary() {
       return isBootstrappedAdmin()
-        || (
-          isVerifiedUser()
-          && hasAdminDoc()
-          && ('active' in adminDocData())
-          && adminDocData().active == true
-          && ('roleLevel' in adminDocData())
-          && adminDocData().roleLevel in ['primary', 'director']
-        )
-        || (
-          isLinkedAdminSession()
-          && ('roleLevel' in get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data)
-          && get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data.roleLevel in ['primary', 'director']
-        );
+        || (isVerifiedUser() && hasAdminDoc() && isDirectDirectorOrPrimary(adminDocData()))
+        || (isActiveAuthSession() && hasUserDoc() && isLinkedDirectorOrPrimaryWithUser(userDocData()));
+    }
+
+    function isDirectPrimary(adm) {
+      return ('active' in adm)
+        && adm.active == true
+        && ('isPrimary' in adm)
+        && adm.isPrimary == true
+        && ('roleLevel' in adm)
+        && adm.roleLevel == 'primary';
+    }
+
+    function isLinkedPrimaryData(u, adm) {
+      return isLinkedAdminDataValid(u, adm)
+        && ('isPrimary' in adm)
+        && adm.isPrimary == true
+        && ('roleLevel' in adm)
+        && adm.roleLevel == 'primary';
+    }
+
+    function isLinkedPrimaryWithUser(u) {
+      return hasLinkedAdminDoc(u)
+        && exists(/databases/$(database)/documents/admins/$(u.linkedAdminId))
+        && isLinkedPrimaryData(u, get(/databases/$(database)/documents/admins/$(u.linkedAdminId)).data);
     }
 
     function isPrimaryAdmin() {
       return isBootstrappedAdmin()
-        || (
-          isVerifiedUser()
-          && hasAdminDoc()
-          && ('active' in adminDocData())
-          && adminDocData().active == true
-          && ('isPrimary' in adminDocData())
-          && adminDocData().isPrimary == true
-          && ('roleLevel' in adminDocData())
-          && adminDocData().roleLevel == 'primary'
-        )
-        || (
-          isLinkedAdminSession()
-          && ('isPrimary' in get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data)
-          && get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data.isPrimary == true
-          && ('roleLevel' in get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data)
-          && get(/databases/$(database)/documents/admins/$(userDocData().linkedAdminId)).data.roleLevel == 'primary'
-        );
+        || (isVerifiedUser() && hasAdminDoc() && isDirectPrimary(adminDocData()))
+        || (isActiveAuthSession() && hasUserDoc() && isLinkedPrimaryWithUser(userDocData()));
     }
 
     function matchesLinkedStudentDoc(u, st) {
@@ -187,14 +218,17 @@ service cloud.firestore {
       return userDocData().linkedStudentId;
     }
 
+    function isVerifiedStudentOwnerDoc(st) {
+      return ('linkedUid' in st) && st.linkedUid == request.auth.uid;
+    }
+
     function isOwnerStudentOf(studentId) {
       return isValidId(studentId) && (
         (isLinkedStudentUser() && myStudentId() == studentId)
         || (
           isVerifiedUser()
           && exists(/databases/$(database)/documents/students/$(studentId))
-          && ('linkedUid' in get(/databases/$(database)/documents/students/$(studentId)).data)
-          && get(/databases/$(database)/documents/students/$(studentId)).data.linkedUid == request.auth.uid
+          && isVerifiedStudentOwnerDoc(get(/databases/$(database)/documents/students/$(studentId)).data)
         )
       );
     }
@@ -568,10 +602,13 @@ service cloud.firestore {
 
     function isValidBirthdayGreeting(data) {
       return data.keys().hasAll(['id', 'schoolId', 'targetStudentId', 'senderUid', 'senderRole', 'senderName', 'senderGradeInfo', 'message', 'celebrationYear', 'createdAt'])
-        && data.keys().hasOnly(['id', 'schoolId', 'targetStudentId', 'senderUid', 'senderRole', 'senderName', 'senderGradeInfo', 'message', 'celebrationYear', 'createdAt'])
+        && data.keys().hasOnly(['id', 'schoolId', 'targetStudentId', 'parentGreetingId', 'replyToSenderName', 'replyToMessage', 'senderUid', 'senderRole', 'senderName', 'senderGradeInfo', 'message', 'celebrationYear', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isValidId(data.targetStudentId)
+        && (!('parentGreetingId' in data) || data.parentGreetingId == null || data.parentGreetingId == '' || isValidId(data.parentGreetingId))
+        && (!('replyToSenderName' in data) || data.replyToSenderName == null || isReqStr(data, 'replyToSenderName', 0, 80))
+        && (!('replyToMessage' in data) || data.replyToMessage == null || isReqStr(data, 'replyToMessage', 0, 140))
         && isValidId(data.senderUid)
         && data.senderRole in ['student', 'admin']
         && isReqStr(data, 'senderName', 1, 80)
