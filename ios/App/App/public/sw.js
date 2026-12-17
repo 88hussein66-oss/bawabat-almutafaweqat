@@ -78,7 +78,7 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "86b38a48db73cd661e627ba300bff110"
+    "revision": "9d750021fd97e8243b56cfd720840796"
   }, {
     "url": "src/assets/images/school_campus_editorial_1796047577226.jpg",
     "revision": "9d3a37a01d0a94fa226803eaa7a0ef08"
@@ -86,19 +86,19 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Dxeuga9-.js",
     "revision": null
   }, {
-    "url": "assets/web-rvKDmnq0.js",
+    "url": "assets/web-C_OTQvTv.js",
     "revision": null
   }, {
-    "url": "assets/web-h6fWu93Q.js",
+    "url": "assets/web-CWqixpdD.js",
     "revision": null
   }, {
-    "url": "assets/web-DNax4pQN.js",
+    "url": "assets/web-BRCUCReU.js",
     "revision": null
   }, {
-    "url": "assets/index-fU3nF2z-.css",
+    "url": "assets/index-DpXOKwu6.css",
     "revision": null
   }, {
-    "url": "assets/index-BgUBbUhh.js",
+    "url": "assets/index-BhkFEYcm.js",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____iq.edu.abu_edwad_baneen_e1b84b94.jpg",

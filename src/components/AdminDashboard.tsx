@@ -43,9 +43,11 @@ import {
   CANONICAL_SCHOOL_NAME,
   DAYS_ORDER,
   GRADE_TERM_PRESETS,
+  buildGithubReleaseAssetUrls,
   buildUsernameConflictAlert,
   classifyGradeTermCategory,
   countUnreadDirectMessagesForAdmin,
+  extractGithubRepoFromUrls,
   findUsernameConflicts,
   formatFileSize,
   generateReadableStudentPassword,
@@ -86,6 +88,7 @@ import {
   type StudentProfile,
   type StudentSummary,
 } from '../utils/schoolLogic';
+import { getBakedGithubRepoSlug } from '../plugins/nativeUpdater';
 import {
   type AdminLiveSnapshotState,
   type DirectMessageAttachmentPayload,
@@ -198,6 +201,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [otaNotes, setOtaNotes] = useState(publicConfig.releaseNotes || '');
   const [otaApkUrl, setOtaApkUrl] = useState(publicConfig.apkDownloadUrl || '');
   const [otaIosUrl, setOtaIosUrl] = useState(publicConfig.iosDownloadUrl || '');
+  const [otaGithubRepo, setOtaGithubRepo] = useState(
+    () =>
+      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
+      getBakedGithubRepoSlug() ||
+      ''
+  );
   const [publishingOta, setPublishingOta] = useState(false);
   const [otaStatus, setOtaStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [students, setStudents] = useState<StudentSummary[]>([]);
@@ -481,6 +490,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (publicConfig.releaseNotes) setOtaNotes(publicConfig.releaseNotes);
     if (publicConfig.apkDownloadUrl) setOtaApkUrl(publicConfig.apkDownloadUrl);
     if (publicConfig.iosDownloadUrl) setOtaIosUrl(publicConfig.iosDownloadUrl);
+    const detectedRepo =
+      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
+      getBakedGithubRepoSlug();
+    if (detectedRepo) setOtaGithubRepo(detectedRepo);
   }, [publicConfig]);
 
   const handleAddContactLinkDraft = (platform: SocialContactPlatform, defaultLabel: string, placeholderUrl: string) => {
@@ -4596,10 +4609,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
 
+                  <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-sky-200/80 dark:border-sky-800/60 space-y-2">
+                    <label
+                      htmlFor="ota-github-repo"
+                      className="block text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                    >
+                      ربط مستودع GitHub للتنزيل والتحديث المباشر داخل التطبيق (APK و IPA)
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        id="ota-github-repo"
+                        type="text"
+                        dir="ltr"
+                        value={otaGithubRepo}
+                        onChange={(e) => setOtaGithubRepo(e.target.value)}
+                        placeholder="owner/repo أو رابط المستودع على GitHub"
+                        className={`${inputClass} text-left font-mono-num flex-1`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const generated = buildGithubReleaseAssetUrls(otaGithubRepo);
+                          if (!generated) {
+                            setOtaStatus({
+                              type: 'err',
+                              text: 'يرجى إدخال اسم المستودع بصيغة owner/repo أو رابط GitHub الصحيح.',
+                            });
+                            return;
+                          }
+                          setOtaGithubRepo(generated.repoSlug);
+                          setOtaApkUrl(generated.apkUrl);
+                          setOtaIosUrl(generated.ipaUrl);
+                          setOtaStatus({
+                            type: 'ok',
+                            text: 'تم تعبئة روابط التنزيل المباشر لأحدث إصدار APK و IPA تلقائياً. اضغط «إرسال التحديث للمستخدمين الآن» لنشره.',
+                          });
+                        }}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#0F4C81] hover:bg-sky-900 text-white text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        توليد روابط GitHub المباشرة
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label htmlFor="ota-apk-url" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        رابط حزمة APK للأندرويد (اختياري)
+                        رابط حزمة APK المباشر للأندرويد
                       </label>
                       <input
                         id="ota-apk-url"
@@ -4607,13 +4663,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         dir="ltr"
                         value={otaApkUrl}
                         onChange={(e) => setOtaApkUrl(e.target.value)}
-                        placeholder="https://..."
+                        placeholder="https://github.com/owner/repo/releases/latest/download/BawabatAlMutafaweqat-android.apk"
                         className={`${inputClass} text-left font-mono-num`}
                       />
                     </div>
                     <div>
                       <label htmlFor="ota-ios-url" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        رابط حزمة iOS للآيفون (اختياري)
+                        رابط حزمة IPA المباشر للآيفون
                       </label>
                       <input
                         id="ota-ios-url"
@@ -4621,7 +4677,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         dir="ltr"
                         value={otaIosUrl}
                         onChange={(e) => setOtaIosUrl(e.target.value)}
-                        placeholder="https://..."
+                        placeholder="https://github.com/owner/repo/releases/latest/download/BawabatAlMutafaweqat-ios.ipa"
                         className={`${inputClass} text-left font-mono-num`}
                       />
                     </div>

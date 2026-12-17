@@ -5,6 +5,7 @@ import {
   APP_PREPARED_BY_EN,
   APP_PREPARED_BY_STUDENT_EN,
   APP_SUPERVISOR_EN,
+  buildGithubReleaseAssetUrls,
   buildUsernameConflictAlert,
   buildVersionedAssetUrl,
   buildWebAppManifestPayload,
@@ -21,6 +22,7 @@ import {
   enforceImmutableCredits,
   evaluateInstantAutoSync,
   evaluatePublicReleaseUpdate,
+  extractGithubRepoFromUrls,
   filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   formatBirthDateIso,
@@ -50,12 +52,15 @@ import {
   isBirthdayMatchingDate,
   isImageMimeType,
   isValidBirthDateParts,
+  normalizeGithubRepoSlug,
   normalizeImportedGradeLevel,
   normalizeUploadMimeType,
   parseBirthDateParts,
+  parseGithubReleasePayload,
   parseGradeNumber,
   parseStudentImportRowsFromText,
   reconcileOnlineReleaseState,
+  resolveEffectiveReleaseUpdate,
   resolveRealtimeSyncPlan,
   sanitizeContactLinks,
   sanitizeUserFacingErrorMessage,
@@ -1506,6 +1511,146 @@ test('formatStudentFacingContactLabel and formatStudentFacingThreadLabel hide ad
   const arLabel = formatStudentFacingContactLabel({ subjects: [] }, 'ar');
   assert.equal(/مشرف رئيسي|الأدمن الرئيسي/.test(arLabel), false);
 });
+
+test('normalizeGithubRepoSlug, buildGithubReleaseAssetUrls & extractGithubRepoFromUrls resolve direct APK/IPA GitHub URLs', () => {
+  assert.equal(normalizeGithubRepoSlug('school/mutafawiqat-app'), 'school/mutafawiqat-app');
+  assert.equal(
+    normalizeGithubRepoSlug('https://github.com/school/mutafawiqat-app/releases/latest/download/BawabatAlMutafaweqat-android.apk'),
+    'school/mutafawiqat-app'
+  );
+  assert.equal(
+    normalizeGithubRepoSlug('git@github.com:school/mutafawiqat-app.git'),
+    'school/mutafawiqat-app'
+  );
+  assert.equal(normalizeGithubRepoSlug('https://evil.com/owner/repo'), null);
+  assert.equal(normalizeGithubRepoSlug('../bad'), null);
+
+  const urls = buildGithubReleaseAssetUrls('https://github.com/school/mutafawiqat-app');
+  assert.ok(urls);
+  assert.equal(
+    urls.apkUrl,
+    'https://github.com/school/mutafawiqat-app/releases/latest/download/BawabatAlMutafaweqat-android.apk'
+  );
+  assert.equal(
+    urls.ipaUrl,
+    'https://github.com/school/mutafawiqat-app/releases/latest/download/BawabatAlMutafaweqat-ios.ipa'
+  );
+  assert.equal(
+    urls.iosPlistUrl,
+    'https://github.com/school/mutafawiqat-app/releases/latest/download/ios-manifest.plist'
+  );
+  assert.equal(
+    extractGithubRepoFromUrls('', urls.apkUrl, null),
+    'school/mutafawiqat-app'
+  );
+});
+
+test('parseGithubReleasePayload supports app-release.json and GitHub REST API releases/latest payloads', () => {
+  const manifest = parseGithubReleasePayload({
+    versionCode: 14,
+    versionName: '1.0.14',
+    releaseTitle: 'إصدار جديد',
+    releaseNotes: 'تحسينات الأداء',
+    apkUrl: 'https://github.com/org/app/releases/latest/download/BawabatAlMutafaweqat-android.apk',
+    ipaUrl: 'https://github.com/org/app/releases/latest/download/BawabatAlMutafaweqat-ios.ipa',
+    iosPlistUrl: 'https://github.com/org/app/releases/latest/download/ios-manifest.plist',
+    iosSigned: true,
+  });
+  assert.ok(manifest);
+  assert.equal(manifest.versionCode, 14);
+  assert.equal(manifest.versionName, '1.0.14');
+  assert.equal(manifest.iosSigned, true);
+
+  const apiRelease = parseGithubReleasePayload({
+    tag_name: 'v1.0.18',
+    name: 'Release 1.0.18',
+    body: 'إصلاح شامل للتحديث',
+    published_at: '2026-12-17T08:00:00Z',
+    assets: [
+      {
+        name: 'BawabatAlMutafaweqat-android.apk',
+        browser_download_url: 'https://github.com/org/app/releases/download/v1.0.18/BawabatAlMutafaweqat-android.apk',
+      },
+      {
+        name: 'BawabatAlMutafaweqat-ios.ipa',
+        browser_download_url: 'https://github.com/org/app/releases/download/v1.0.18/BawabatAlMutafaweqat-ios.ipa',
+      },
+    ],
+  });
+  assert.ok(apiRelease);
+  assert.equal(apiRelease.versionCode, 18);
+  assert.match(apiRelease.apkUrl, /\.apk$/);
+  assert.match(apiRelease.ipaUrl, /\.ipa$/);
+  assert.equal(apiRelease.iosSigned, false);
+});
+
+test('resolveEffectiveReleaseUpdate detects newer GitHub APK/IPA builds on native even without manual Firestore bump', () => {
+  const repoUrls = buildGithubReleaseAssetUrls('school/portal')!;
+  const resolution = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 5,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 1,
+    publicConfig: {
+      releaseVersionCode: 1,
+      releaseVersionLabel: '1.0.0',
+      releaseTitle: '',
+      releaseNotes: '',
+      apkDownloadUrl: '',
+      iosDownloadUrl: '',
+    },
+    githubRelease: {
+      versionCode: 6,
+      versionName: '1.0.6',
+      releaseTitle: 'تحديث مباشر للأندرويد',
+      releaseNotes: 'ميزات جديدة',
+      apkUrl: repoUrls.apkUrl,
+      ipaUrl: repoUrls.ipaUrl,
+      iosPlistUrl: repoUrls.iosPlistUrl,
+      iosSigned: false,
+      publishedAt: '2026-12-17T08:00:00Z',
+    },
+    repoUrls,
+  });
+
+  assert.equal(resolution.hasUpdate, true);
+  assert.equal(resolution.hasBinaryUpdate, true);
+  assert.equal(resolution.hasDataUpdate, false);
+  assert.equal(resolution.nextVersionLabel, '1.0.6');
+  assert.equal(resolution.apkUrl, repoUrls.apkUrl);
+  assert.equal(resolution.targetNativeVersionCode, 6);
+
+  // Once the APK v6 is installed on device, the prompt disappears cleanly
+  const upToDate = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 6,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 1,
+    publicConfig: {
+      releaseVersionCode: 1,
+      releaseVersionLabel: '1.0.0',
+      releaseTitle: '',
+      releaseNotes: '',
+      apkDownloadUrl: '',
+      iosDownloadUrl: '',
+    },
+    githubRelease: {
+      versionCode: 6,
+      versionName: '1.0.6',
+      releaseTitle: 'تحديث مباشر للأندرويد',
+      releaseNotes: 'ميزات جديدة',
+      apkUrl: repoUrls.apkUrl,
+      ipaUrl: repoUrls.ipaUrl,
+      iosPlistUrl: repoUrls.iosPlistUrl,
+      iosSigned: false,
+      publishedAt: '2026-12-17T08:00:00Z',
+    },
+    repoUrls,
+  });
+  assert.equal(upToDate.hasUpdate, false);
+  assert.equal(upToDate.hasBinaryUpdate, false);
+});
+
 
 
 

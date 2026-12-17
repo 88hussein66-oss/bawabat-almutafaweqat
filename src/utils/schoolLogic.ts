@@ -2998,6 +2998,310 @@ export function formatStudentFacingThreadLabel(
   return formatStudentFacingContactLabel({ subjects: [] }, lang);
 }
 
+// ---------- Direct In-App APK / IPA & GitHub Releases OTA Helpers ----------
+
+export const CANONICAL_ANDROID_APK_ASSET = 'BawabatAlMutafaweqat-android.apk';
+export const CANONICAL_IOS_IPA_ASSET = 'BawabatAlMutafaweqat-ios.ipa';
+export const CANONICAL_RELEASE_MANIFEST_ASSET = 'app-release.json';
+export const CANONICAL_IOS_PLIST_ASSET = 'ios-manifest.plist';
+
+export interface GithubReleaseAssetUrls {
+  repoSlug: string;
+  apiLatestUrl: string;
+  releaseJsonUrl: string;
+  apkUrl: string;
+  ipaUrl: string;
+  iosPlistUrl: string;
+  releasesPageUrl: string;
+}
+
+export interface GithubReleaseMetadata {
+  versionCode: number;
+  versionName: string;
+  releaseTitle: string;
+  releaseNotes: string;
+  apkUrl: string;
+  ipaUrl: string;
+  iosPlistUrl: string;
+  iosSigned: boolean;
+  publishedAt: string;
+}
+
+export function normalizeGithubRepoSlug(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let cleaned = raw.trim();
+  if (!cleaned || cleaned.length > 240) return null;
+
+  // Accept "https://github.com/owner/repo/..." or "git@github.com:owner/repo.git"
+  const httpsMatch = /^https?:\/\/(?:api\.)?github\.com\/(?:repos\/)?([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/?#].*)?$/i.exec(cleaned);
+  if (httpsMatch) {
+    cleaned = `${httpsMatch[1]}/${httpsMatch[2]}`;
+  } else {
+    const sshMatch = /^git@github\.com:([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/i.exec(cleaned);
+    if (sshMatch) {
+      cleaned = `${sshMatch[1]}/${sshMatch[2]}`;
+    }
+  }
+
+  cleaned = cleaned.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+  const parts = cleaned.split('/');
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  if (
+    !/^[A-Za-z0-9._-]{1,100}$/.test(owner) ||
+    !/^[A-Za-z0-9._-]{1,100}$/.test(repo) ||
+    owner === '.' ||
+    owner === '..' ||
+    repo === '.' ||
+    repo === '..'
+  ) {
+    return null;
+  }
+  return `${owner}/${repo}`;
+}
+
+export function buildGithubReleaseAssetUrls(
+  rawRepoSlug: string | null | undefined
+): GithubReleaseAssetUrls | null {
+  const repoSlug = normalizeGithubRepoSlug(rawRepoSlug);
+  if (!repoSlug) return null;
+  const baseDownload = `https://github.com/${repoSlug}/releases/latest/download`;
+  return {
+    repoSlug,
+    apiLatestUrl: `https://api.github.com/repos/${repoSlug}/releases/latest`,
+    releaseJsonUrl: `${baseDownload}/${CANONICAL_RELEASE_MANIFEST_ASSET}`,
+    apkUrl: `${baseDownload}/${CANONICAL_ANDROID_APK_ASSET}`,
+    ipaUrl: `${baseDownload}/${CANONICAL_IOS_IPA_ASSET}`,
+    iosPlistUrl: `${baseDownload}/${CANONICAL_IOS_PLIST_ASSET}`,
+    releasesPageUrl: `https://github.com/${repoSlug}/releases/latest`,
+  };
+}
+
+export function extractGithubRepoFromUrls(
+  ...urls: Array<string | null | undefined>
+): string | null {
+  for (const candidate of urls) {
+    if (!candidate || typeof candidate !== 'string') continue;
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    if (/^(https?:\/\/(?:api\.)?github\.com\/|git@github\.com:)/i.test(trimmed) || /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(trimmed)) {
+      const slug = normalizeGithubRepoSlug(trimmed);
+      if (slug) return slug;
+    }
+  }
+  return null;
+}
+
+export function parseVersionCodeFromString(raw: string | null | undefined): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const dotted = /(\d+)\.(\d+)\.(\d+)/.exec(trimmed);
+  if (dotted) {
+    const patch = Number(dotted[3]);
+    if (Number.isInteger(patch) && patch >= 1) return patch;
+  }
+  const trailing = /(\d+)(?!.*\d)/.exec(trimmed);
+  if (trailing) {
+    const num = Number(trailing[1]);
+    if (Number.isInteger(num) && num >= 1) return num;
+  }
+  return null;
+}
+
+export function parseGithubReleasePayload(raw: unknown): GithubReleaseMetadata | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  // Case 1: app-release.json manifest published by GitHub Actions
+  if (typeof obj.versionCode === 'number' && Number.isFinite(obj.versionCode) && obj.versionCode >= 1) {
+    const versionCode = Math.floor(obj.versionCode);
+    const versionName =
+      typeof obj.versionName === 'string' && obj.versionName.trim()
+        ? obj.versionName.trim().slice(0, 40)
+        : `1.0.${versionCode}`;
+    const apkUrl =
+      typeof obj.apkUrl === 'string' ? sanitizeHttpsSocialUrl(obj.apkUrl) ?? '' : '';
+    const ipaUrl =
+      typeof obj.ipaUrl === 'string' ? sanitizeHttpsSocialUrl(obj.ipaUrl) ?? '' : '';
+    const iosPlistUrl =
+      typeof obj.iosPlistUrl === 'string' ? sanitizeHttpsSocialUrl(obj.iosPlistUrl) ?? '' : '';
+    return {
+      versionCode,
+      versionName,
+      releaseTitle:
+        typeof obj.releaseTitle === 'string' ? obj.releaseTitle.trim().slice(0, 120) : '',
+      releaseNotes:
+        typeof obj.releaseNotes === 'string' ? obj.releaseNotes.trim().slice(0, 600) : '',
+      apkUrl,
+      ipaUrl,
+      iosPlistUrl,
+      iosSigned: Boolean(obj.iosSigned),
+      publishedAt: typeof obj.publishedAt === 'string' ? obj.publishedAt : '',
+    };
+  }
+
+  // Case 2: GitHub REST API /releases/latest JSON
+  const tagName = typeof obj.tag_name === 'string' ? obj.tag_name.trim() : '';
+  const releaseName = typeof obj.name === 'string' ? obj.name.trim() : '';
+  const assetsRaw = Array.isArray(obj.assets) ? obj.assets : [];
+  let apkUrl = '';
+  let ipaUrl = '';
+  let iosPlistUrl = '';
+  for (const item of assetsRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const asset = item as Record<string, unknown>;
+    const name = typeof asset.name === 'string' ? asset.name.toLowerCase() : '';
+    const dlUrl =
+      typeof asset.browser_download_url === 'string'
+        ? sanitizeHttpsSocialUrl(asset.browser_download_url) ?? ''
+        : '';
+    if (!dlUrl) continue;
+    if (name.endsWith('.apk') && !apkUrl) {
+      apkUrl = dlUrl;
+    } else if (name.endsWith('.ipa') && !ipaUrl) {
+      ipaUrl = dlUrl;
+    } else if (name.endsWith('.plist') && !iosPlistUrl) {
+      iosPlistUrl = dlUrl;
+    }
+  }
+
+  const parsedCode =
+    parseVersionCodeFromString(tagName) ??
+    parseVersionCodeFromString(releaseName) ??
+    (apkUrl || ipaUrl ? 1 : null);
+
+  if (!parsedCode || (!apkUrl && !ipaUrl)) return null;
+
+  return {
+    versionCode: parsedCode,
+    versionName: releaseName || tagName.replace(/^v/i, '') || `1.0.${parsedCode}`,
+    releaseTitle: releaseName.slice(0, 120),
+    releaseNotes: typeof obj.body === 'string' ? obj.body.trim().slice(0, 600) : '',
+    apkUrl,
+    ipaUrl,
+    iosPlistUrl,
+    iosSigned: Boolean(iosPlistUrl),
+    publishedAt: typeof obj.published_at === 'string' ? obj.published_at : '',
+  };
+}
+
+export interface EffectiveReleaseResolutionInput {
+  platform: 'android' | 'ios' | 'web';
+  installedNativeVersionCode: number | null;
+  bundledReleaseCode: number;
+  seenReleaseCode: number | null;
+  publicConfig: Pick<
+    PublicSchoolConfig,
+    | 'releaseVersionCode'
+    | 'releaseVersionLabel'
+    | 'releaseTitle'
+    | 'releaseNotes'
+    | 'apkDownloadUrl'
+    | 'iosDownloadUrl'
+  >;
+  githubRelease: GithubReleaseMetadata | null;
+  repoUrls: GithubReleaseAssetUrls | null;
+}
+
+export interface EffectiveReleaseResolution {
+  hasUpdate: boolean;
+  hasBinaryUpdate: boolean;
+  hasDataUpdate: boolean;
+  nextVersionLabel: string | null;
+  releaseTitle: string | null;
+  releaseNotes: string | null;
+  apkUrl: string | null;
+  ipaUrl: string | null;
+  iosPlistUrl: string | null;
+  iosSigned: boolean;
+  nextBaselineCodeToPersist: number | null;
+  targetNativeVersionCode: number | null;
+}
+
+export function resolveEffectiveReleaseUpdate(
+  input: EffectiveReleaseResolutionInput
+): EffectiveReleaseResolution {
+  const cloudEval = evaluatePublicReleaseUpdate({
+    bundledReleaseCode: input.bundledReleaseCode,
+    seenReleaseCode: input.seenReleaseCode,
+    remoteReleaseCode: input.publicConfig.releaseVersionCode,
+  });
+
+  const installedCode =
+    input.installedNativeVersionCode !== null &&
+    Number.isFinite(input.installedNativeVersionCode) &&
+    input.installedNativeVersionCode >= 1
+      ? Math.floor(input.installedNativeVersionCode)
+      : input.bundledReleaseCode;
+
+  const gh = input.githubRelease;
+  const apkUrl =
+    sanitizeHttpsSocialUrl(input.publicConfig.apkDownloadUrl) ||
+    gh?.apkUrl ||
+    input.repoUrls?.apkUrl ||
+    null;
+  const ipaUrl =
+    sanitizeHttpsSocialUrl(input.publicConfig.iosDownloadUrl) ||
+    gh?.ipaUrl ||
+    input.repoUrls?.ipaUrl ||
+    null;
+  const iosPlistUrl = gh?.iosPlistUrl || input.repoUrls?.iosPlistUrl || null;
+  const iosSigned = Boolean(gh?.iosSigned);
+
+  const platformPkgUrl = input.platform === 'ios' ? ipaUrl || iosPlistUrl : apkUrl;
+
+  const githubHasNewerBinary =
+    input.platform !== 'web' &&
+    Boolean(gh) &&
+    (gh?.versionCode ?? 0) > installedCode &&
+    Boolean(platformPkgUrl);
+
+  const cloudHasPackageUpdate =
+    input.platform !== 'web' && cloudEval.hasUpdate && Boolean(platformPkgUrl);
+
+  const hasBinaryUpdate = githubHasNewerBinary || cloudHasPackageUpdate;
+  const hasDataUpdate = cloudEval.hasUpdate;
+  const hasUpdate = hasBinaryUpdate || hasDataUpdate;
+
+  let nextVersionLabel: string | null = null;
+  if (githubHasNewerBinary && gh?.versionName) {
+    nextVersionLabel = gh.versionName;
+  } else if (cloudEval.hasUpdate && input.publicConfig.releaseVersionLabel) {
+    nextVersionLabel = input.publicConfig.releaseVersionLabel;
+  } else if (gh?.versionName && hasUpdate) {
+    nextVersionLabel = gh.versionName;
+  }
+
+  const releaseTitle =
+    (cloudEval.hasUpdate ? input.publicConfig.releaseTitle : '') ||
+    gh?.releaseTitle ||
+    input.publicConfig.releaseTitle ||
+    null;
+
+  const releaseNotes =
+    (cloudEval.hasUpdate ? input.publicConfig.releaseNotes : '') ||
+    gh?.releaseNotes ||
+    input.publicConfig.releaseNotes ||
+    null;
+
+  return {
+    hasUpdate,
+    hasBinaryUpdate,
+    hasDataUpdate,
+    nextVersionLabel,
+    releaseTitle,
+    releaseNotes,
+    apkUrl,
+    ipaUrl,
+    iosPlistUrl,
+    iosSigned,
+    nextBaselineCodeToPersist: cloudEval.nextBaselineCodeToPersist,
+    targetNativeVersionCode: githubHasNewerBinary ? gh?.versionCode ?? null : null,
+  };
+}
+
+
 
 
 

@@ -149,61 +149,120 @@ export default function App() {
           data-testid="ota-update-banner"
           className="relative z-50 bg-[#0F4C81] text-white px-3 py-2.5 border-b border-sky-400/30 shadow-md print:hidden"
         >
-          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-xs sm:text-sm font-extrabold leading-snug">
-                    {autoUpdate.releaseTitle || t.updateAvailableTitle}
-                  </p>
-                  {autoUpdate.nextVersion && (
-                    <span className="text-[11px] font-mono-num font-bold bg-white/15 px-2 py-0.5 rounded-md">
-                      {t.updateVersionPrefix} {autoUpdate.nextVersion}
-                    </span>
+          <div className="max-w-5xl mx-auto flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs sm:text-sm font-extrabold leading-snug">
+                      {autoUpdate.releaseTitle || t.updateAvailableTitle}
+                    </p>
+                    {autoUpdate.nextVersion && (
+                      <span className="text-[11px] font-mono-num font-bold bg-white/15 px-2 py-0.5 rounded-md">
+                        {t.updateVersionPrefix} {autoUpdate.nextVersion}
+                      </span>
+                    )}
+                  </div>
+                  {autoUpdate.releaseNotes && (
+                    <p className="text-[11px] sm:text-xs text-sky-100 leading-relaxed line-clamp-2">
+                      {autoUpdate.releaseNotes}
+                    </p>
                   )}
                 </div>
-                {autoUpdate.releaseNotes && (
-                  <p className="text-[11px] sm:text-xs text-sky-100 leading-relaxed line-clamp-2">
-                    {autoUpdate.releaseNotes}
-                  </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {autoUpdate.needsInstallPermission ? (
+                  <button
+                    type="button"
+                    disabled={autoUpdate.installing}
+                    onClick={() => void autoUpdate.resumeCachedInstall()}
+                    data-testid="ota-update-install-cached-btn"
+                    className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.installDownloadedBtn}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={autoUpdate.installing}
+                    onClick={() => void autoUpdate.applyUpdateNow()}
+                    data-testid="ota-update-apply-btn"
+                    className="min-h-[36px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${autoUpdate.installing ? 'animate-spin' : ''}`} />
+                    <span>
+                      {autoUpdate.installing
+                        ? t.updatingNowLabel
+                        : autoUpdate.isNativePlatform && autoUpdate.hasBinaryUpdate
+                        ? t.updateNativeAutoBtn
+                        : t.updateNowBtn}
+                    </span>
+                  </button>
                 )}
+
+                {!autoUpdate.isNativePlatform && autoUpdate.packageDownloadUrl && (
+                  <a
+                    href={autoUpdate.packageDownloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[36px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.downloadPackageBtn}</span>
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={autoUpdate.dismissPrompt}
+                  aria-label={t.laterBtn}
+                  className="min-w-[34px] min-h-[34px] rounded-lg hover:bg-white/15 text-sky-100 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={autoUpdate.installing}
-                onClick={() => void autoUpdate.applyUpdateNow()}
-                data-testid="ota-update-apply-btn"
-                className="min-h-[36px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${autoUpdate.installing ? 'animate-spin' : ''}`} />
-                <span>{autoUpdate.installing ? t.updatingNowLabel : t.updateNowBtn}</span>
-              </button>
+            {autoUpdate.installing && autoUpdate.downloadProgress && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-sky-100">
+                  <span>
+                    {autoUpdate.downloadProgress.stage === 'verifying' ||
+                    autoUpdate.downloadProgress.stage === 'ready_to_install'
+                      ? t.updatePreparingInstallLabel
+                      : t.updateDownloadingLabel}
+                  </span>
+                  {autoUpdate.downloadProgress.percent > 0 && (
+                    <span className="font-mono-num font-bold">
+                      {autoUpdate.downloadProgress.percent}%
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/20 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-300 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(8, Math.min(100, autoUpdate.downloadProgress.percent || 12))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
-              {autoUpdate.packageDownloadUrl && (
-                <a
-                  href={autoUpdate.packageDownloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[36px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t.downloadPackageBtn}</span>
-                </a>
-              )}
+            {autoUpdate.needsInstallPermission && (
+              <p className="text-[11px] text-amber-100 bg-white/10 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                {t.updatePermissionPrompt}
+              </p>
+            )}
 
-              <button
-                type="button"
-                onClick={autoUpdate.dismissPrompt}
-                aria-label={t.laterBtn}
-                className="min-w-[34px] min-h-[34px] rounded-lg hover:bg-white/15 text-sky-100 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            {autoUpdate.updateError && (
+              <p className="text-[11px] text-rose-100 bg-rose-900/50 border border-rose-400/40 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                {autoUpdate.updateError}
+              </p>
+            )}
           </div>
         </div>
       )}

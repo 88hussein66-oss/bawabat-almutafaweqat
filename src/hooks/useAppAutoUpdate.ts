@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import {
@@ -8,11 +8,24 @@ import {
   APP_SEEN_ICON_STORAGE_KEY,
   APP_SEEN_RELEASE_CODE_STORAGE_KEY,
   type AppReleaseConfig,
+  type GithubReleaseMetadata,
+  buildGithubReleaseAssetUrls,
   buildVersionedAssetUrl,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
-  evaluatePublicReleaseUpdate,
+  extractGithubRepoFromUrls,
+  resolveEffectiveReleaseUpdate,
+  sanitizeUserFacingErrorMessage,
 } from '../utils/schoolLogic';
+import {
+  NativeUpdater,
+  fetchLatestGithubRelease,
+  getBakedGithubRepoSlug,
+  getBakedNativeVersionCode,
+  getNativeUpdaterInfo,
+  type NativeAppInfo,
+  type NativeDownloadProgress,
+} from '../plugins/nativeUpdater';
 import { usePublicSchoolConfig } from './usePublicSchoolConfig';
 
 interface AppVersionPayload {
@@ -39,6 +52,7 @@ export interface ReleaseBroadcastPayload {
 
 export const APP_UPDATES_CHANNEL = 'mutafawiqat_app_updates';
 const AUTO_RELOAD_THROTTLE_KEY = 'abu_edwad_baneen_last_auto_reload';
+const GITHUB_CHECK_MIN_INTERVAL_MS = 60_000;
 
 function checkIsNativeCapacitor(): boolean {
   try {
@@ -136,16 +150,37 @@ async function clearStaticAssetCaches(): Promise<void> {
 
 export function useAppAutoUpdate() {
   const publicConfig = usePublicSchoolConfig();
+  const isNativePlatform = checkIsNativeCapacitor();
+  const nativePlatform = getNativeOsPlatform();
+
   const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [hasBinaryUpdate, setHasBinaryUpdate] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [justUpdated, setJustUpdated] = useState(false);
+  const [needsInstallPermission, setNeedsInstallPermission] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<NativeDownloadProgress | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [nextVersion, setNextVersion] = useState<string | null>(null);
   const [releaseTitle, setReleaseTitle] = useState<string | null>(null);
   const [releaseNotes, setReleaseNotes] = useState<string | null>(null);
   const [releaseConfig, setReleaseConfig] = useState<AppReleaseConfig | null>(null);
   const [packageDownloadUrl, setPackageDownloadUrl] = useState<string | null>(null);
+
+  const [nativeAppInfo, setNativeAppInfo] = useState<NativeAppInfo | null>(() =>
+    isNativePlatform
+      ? {
+          versionCode: getBakedNativeVersionCode(),
+          versionName: '1.0.0',
+          packageName: 'iq.edu.abu_edwad_baneen',
+          platform: nativePlatform,
+          canRequestPackageInstalls: true,
+          cachedApkReady: false,
+        }
+      : null
+  );
+  const [githubRelease, setGithubRelease] = useState<GithubReleaseMetadata | null>(null);
 
   const latestBuildIdRef = useRef<string | null>(null);
   const latestAssetsIdRef = useRef<string | null>(null);
@@ -155,6 +190,34 @@ export function useAppAutoUpdate() {
   const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const updateSwFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const reloadingRef = useRef(false);
+  const lastGithubCheckAtRef = useRef<number>(0);
+  const waitingInstallPermissionRef = useRef(false);
+
+  const resolvedRepoSlug = useMemo(() => {
+    return (
+      getBakedGithubRepoSlug() ||
+      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl)
+    );
+  }, [publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl]);
+
+  const repoUrls = useMemo(
+    () => buildGithubReleaseAssetUrls(resolvedRepoSlug),
+    [resolvedRepoSlug]
+  );
+
+  const effectiveResolution = useMemo(
+    () =>
+      resolveEffectiveReleaseUpdate({
+        platform: nativePlatform,
+        installedNativeVersionCode: nativeAppInfo?.versionCode ?? getBakedNativeVersionCode(),
+        bundledReleaseCode: APP_BUNDLED_RELEASE_CODE,
+        seenReleaseCode: readNumberStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY),
+        publicConfig,
+        githubRelease,
+        repoUrls,
+      }),
+    [nativePlatform, nativeAppInfo?.versionCode, publicConfig, githubRelease, repoUrls]
+  );
 
   const performSilentReload = useCallback(async () => {
     if (reloadingRef.current || checkIsNativeCapacitor()) return;
@@ -174,40 +237,247 @@ export function useAppAutoUpdate() {
     window.location.reload();
   }, []);
 
-  // Monitor cloud PublicSchoolConfig OTA updates across Web, PWA, Android & iOS
+  // Load native installed package version + listen to in-app APK/IPA download progress
+  useEffect(() => {
+    if (!isNativePlatform) return;
+    let active = true;
+
+    const refreshNativeInfoAndResume = async () => {
+      const info = await getNativeUpdaterInfo();
+      if (!active) return;
+      setNativeAppInfo(info);
+      setAppVersion(info.versionName);
+
+      if (
+        waitingInstallPermissionRef.current &&
+        info.platform === 'android' &&
+        info.canRequestPackageInstalls &&
+        info.cachedApkReady
+      ) {
+        waitingInstallPermissionRef.current = false;
+        setNeedsInstallPermission(false);
+        try {
+          await NativeUpdater.installCachedApk();
+        } catch {
+          // user can retry via install button
+        }
+      }
+    };
+
+    void refreshNativeInfoAndResume();
+
+    let progressHandle: { remove: () => Promise<void> } | null = null;
+    void NativeUpdater.addListener('downloadProgress', (progress) => {
+      if (!active) return;
+      setDownloadProgress(progress);
+      if (progress.stage === 'needs_permission') {
+        setNeedsInstallPermission(true);
+        waitingInstallPermissionRef.current = true;
+      }
+    })
+      .then((handle) => {
+        if (!active) {
+          void handle.remove();
+        } else {
+          progressHandle = handle;
+        }
+      })
+      .catch(() => {
+        // ignore if plugin event bridge unavailable
+      });
+
+    const onResumeCheck = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshNativeInfoAndResume();
+      }
+    };
+    const onFocusCheck = () => {
+      void refreshNativeInfoAndResume();
+    };
+
+    document.addEventListener('visibilitychange', onResumeCheck);
+    window.addEventListener('focus', onFocusCheck);
+
+    return () => {
+      active = false;
+      void progressHandle?.remove();
+      document.removeEventListener('visibilitychange', onResumeCheck);
+      window.removeEventListener('focus', onFocusCheck);
+    };
+  }, [isNativePlatform]);
+
+  // Periodically check GitHub Releases for newer APK / IPA builds when repo is known
+  useEffect(() => {
+    if (!repoUrls) return;
+    let active = true;
+
+    const checkGithubRelease = async (force = false) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastGithubCheckAtRef.current < GITHUB_CHECK_MIN_INTERVAL_MS) {
+        return;
+      }
+      lastGithubCheckAtRef.current = now;
+      const fetched = await fetchLatestGithubRelease(repoUrls);
+      if (active && fetched) {
+        setGithubRelease(fetched);
+      }
+    };
+
+    void checkGithubRelease(true);
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkGithubRelease(false);
+      }
+    }, 300_000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void checkGithubRelease(false);
+      }
+    };
+    const onOnline = () => {
+      void checkGithubRelease(true);
+    };
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [repoUrls]);
+
+  // Combine cloud PublicSchoolConfig + GitHub Release metadata into update prompt state
   useEffect(() => {
     latestReleaseCodeRef.current = publicConfig.releaseVersionCode;
-    const seenCode = readNumberStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY);
-    const decision = evaluatePublicReleaseUpdate({
-      bundledReleaseCode: APP_BUNDLED_RELEASE_CODE,
-      seenReleaseCode: seenCode,
-      remoteReleaseCode: publicConfig.releaseVersionCode,
-    });
 
-    if (decision.nextBaselineCodeToPersist !== null) {
-      writeStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY, String(decision.nextBaselineCodeToPersist));
+    if (effectiveResolution.nextBaselineCodeToPersist !== null) {
+      writeStorage(
+        APP_SEEN_RELEASE_CODE_STORAGE_KEY,
+        String(effectiveResolution.nextBaselineCodeToPersist)
+      );
     }
 
-    if (decision.hasUpdate) {
-      setNextVersion(publicConfig.releaseVersionLabel || null);
-      setReleaseTitle(publicConfig.releaseTitle || null);
-      setReleaseNotes(publicConfig.releaseNotes || null);
-      const platform = getNativeOsPlatform();
+    setHasBinaryUpdate(effectiveResolution.hasBinaryUpdate);
+
+    if (effectiveResolution.hasUpdate) {
+      setNextVersion(effectiveResolution.nextVersionLabel);
+      setReleaseTitle(effectiveResolution.releaseTitle);
+      setReleaseNotes(effectiveResolution.releaseNotes);
       const pkgUrl =
-        platform === 'ios'
-          ? publicConfig.iosDownloadUrl || publicConfig.apkDownloadUrl || null
-          : publicConfig.apkDownloadUrl || null;
+        nativePlatform === 'ios'
+          ? effectiveResolution.ipaUrl || effectiveResolution.apkUrl
+          : effectiveResolution.apkUrl;
       setPackageDownloadUrl(pkgUrl);
       setDismissed(false);
       setUpdateAvailable(true);
+    } else if (!swNeedRefreshRef.current) {
+      setUpdateAvailable(false);
+      setPackageDownloadUrl(null);
     }
-  }, [publicConfig]);
+  }, [effectiveResolution, nativePlatform, publicConfig.releaseVersionCode]);
+
+  const resumeCachedInstall = useCallback(async () => {
+    if (!isNativePlatform || nativePlatform !== 'android') return;
+    setUpdateError(null);
+    setInstalling(true);
+    try {
+      const result = await NativeUpdater.installCachedApk();
+      if (result.status === 'needs_install_permission') {
+        setNeedsInstallPermission(true);
+        waitingInstallPermissionRef.current = true;
+      } else if (result.status === 'installer_launched') {
+        setNeedsInstallPermission(false);
+        waitingInstallPermissionRef.current = false;
+      } else if (result.status === 'missing_cached_file' && effectiveResolution.apkUrl) {
+        const dlRes = await NativeUpdater.downloadAndInstallApk({
+          url: effectiveResolution.apkUrl,
+        });
+        if (dlRes.status === 'needs_install_permission') {
+          setNeedsInstallPermission(true);
+          waitingInstallPermissionRef.current = true;
+        }
+      }
+    } catch (err) {
+      setUpdateError(
+        sanitizeUserFacingErrorMessage(
+          err,
+          'تعذر تشغيل مثبت التحديث حالياً، يرجى المحاولة مرة أخرى.'
+        )
+      );
+    } finally {
+      setInstalling(false);
+    }
+  }, [effectiveResolution.apkUrl, isNativePlatform, nativePlatform]);
 
   const applyUpdateNow = useCallback(async () => {
     if (installing) return;
+    setUpdateError(null);
     setInstalling(true);
     const isNative = checkIsNativeCapacitor();
+
     try {
+      if (isNative && effectiveResolution.hasBinaryUpdate) {
+        if (nativePlatform === 'android' && effectiveResolution.apkUrl) {
+          setDownloadProgress({
+            stage: 'connecting',
+            percent: 0,
+            bytesRead: 0,
+            totalBytes: -1,
+          });
+          const res = await NativeUpdater.downloadAndInstallApk({
+            url: effectiveResolution.apkUrl,
+          });
+          if (res.status === 'needs_install_permission') {
+            setNeedsInstallPermission(true);
+            waitingInstallPermissionRef.current = true;
+          } else if (res.status === 'installer_launched') {
+            setNeedsInstallPermission(false);
+            waitingInstallPermissionRef.current = false;
+            if (latestReleaseCodeRef.current > 0) {
+              writeStorage(
+                APP_SEEN_RELEASE_CODE_STORAGE_KEY,
+                String(latestReleaseCodeRef.current)
+              );
+            }
+            window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
+          }
+          return;
+        }
+
+        if (
+          nativePlatform === 'ios' &&
+          (effectiveResolution.iosPlistUrl || effectiveResolution.ipaUrl)
+        ) {
+          setDownloadProgress({
+            stage: 'connecting',
+            percent: 0,
+            bytesRead: 0,
+            totalBytes: -1,
+          });
+          const res = await NativeUpdater.installIpaUpdate({
+            ipaUrl: effectiveResolution.ipaUrl ?? '',
+            plistUrl: effectiveResolution.iosPlistUrl ?? '',
+            preferOtaManifest: effectiveResolution.iosSigned,
+          });
+          if (res.status === 'ota_manifest_launched' || res.status === 'ipa_share_opened') {
+            if (latestReleaseCodeRef.current > 0) {
+              writeStorage(
+                APP_SEEN_RELEASE_CODE_STORAGE_KEY,
+                String(latestReleaseCodeRef.current)
+              );
+            }
+            window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
+          }
+          return;
+        }
+      }
+
       if (latestReleaseCodeRef.current > 0) {
         writeStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY, String(latestReleaseCodeRef.current));
       }
@@ -269,14 +539,24 @@ export function useAppAutoUpdate() {
       if (!isNative && swNeedRefreshRef.current) {
         window.location.reload();
       }
-    } catch {
-      window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
-      setUpdateAvailable(false);
-      setJustUpdated(true);
+    } catch (err) {
+      if (isNative && effectiveResolution.hasBinaryUpdate) {
+        setDownloadProgress(null);
+        setUpdateError(
+          sanitizeUserFacingErrorMessage(
+            err,
+            'تعذر تنزيل التحديث حالياً، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.'
+          )
+        );
+      } else {
+        window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
+        setUpdateAvailable(false);
+        setJustUpdated(true);
+      }
     } finally {
       setInstalling(false);
     }
-  }, [installing]);
+  }, [effectiveResolution, installing, nativePlatform]);
 
   const dismissPrompt = useCallback(() => {
     setDismissed(true);
@@ -556,7 +836,12 @@ export function useAppAutoUpdate() {
 
   return {
     updateAvailable: updateAvailable && !dismissed,
+    isNativePlatform,
+    hasBinaryUpdate,
     installing,
+    downloadProgress,
+    needsInstallPermission,
+    updateError,
     justUpdated,
     appVersion,
     nextVersion,
@@ -565,6 +850,7 @@ export function useAppAutoUpdate() {
     releaseConfig,
     packageDownloadUrl,
     applyUpdateNow,
+    resumeCachedInstall,
     dismissPrompt,
   };
 }

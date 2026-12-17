@@ -42,9 +42,19 @@ jobs:
           path: ~/.android/debug.keystore
           key: android-debug-keystore-${{ github.repository_id }}-v1
 
+      - name: Compute release version metadata
+        run: |
+          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          APP_VER_NAME="1.0.${APP_VER_CODE}"
+          echo "APP_VER_CODE=${APP_VER_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VER_NAME=${APP_VER_NAME}" >> "$GITHUB_ENV"
+
       - name: Install dependencies & sync Capacitor Android
         env:
           APP_URL: ${{ vars.APP_URL || secrets.APP_URL || '' }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_NATIVE_VERSION_CODE: ${{ env.APP_VER_CODE }}
+          VITE_NATIVE_VERSION_NAME: ${{ env.APP_VER_NAME }}
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
           node scripts/patch-social-login.mjs
@@ -55,8 +65,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
-          ./gradlew assembleDebug assembleRelease -PappVersionCode="$APP_VER_CODE" -PappVersionName="1.0.${APP_VER_CODE}" --no-daemon --stacktrace
+          ./gradlew assembleDebug assembleRelease -PappVersionCode="$APP_VER_CODE" -PappVersionName="$APP_VER_NAME" --no-daemon --stacktrace
 
       - name: Prepare APK artifacts
         env:
@@ -79,6 +88,7 @@ jobs:
               --out release-artifacts/BawabatAlMutafaweqat-android-release.apk \
               android/app/build/outputs/apk/release/app-release-unsigned.apk
             rm -f release-keystore.jks
+            cp release-artifacts/BawabatAlMutafaweqat-android-release.apk release-artifacts/BawabatAlMutafaweqat-android.apk
             TARGET_APK="release-artifacts/BawabatAlMutafaweqat-android-release.apk"
           fi
           CERT_INFO=$(keytool -printcert -jarfile "$TARGET_APK" 2>/dev/null || true)
@@ -87,6 +97,7 @@ jobs:
           {
             echo "### Android APK Signing Info (Firebase / Google Sign-In)"
             echo "- Package Name: \`iq.edu.abu_edwad_baneen\`"
+            echo "- Version Code: \`${APP_VER_CODE}\` (\`${APP_VER_NAME}\`)"
             echo "- SHA-1: \`${SHA1:-not-found}\`"
             echo "- SHA-256: \`${SHA256:-not-found}\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -110,9 +121,19 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Compute release version metadata
+        run: |
+          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          APP_VER_NAME="1.0.${APP_VER_CODE}"
+          echo "APP_VER_CODE=${APP_VER_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VER_NAME=${APP_VER_NAME}" >> "$GITHUB_ENV"
+
       - name: Install dependencies & sync Capacitor iOS
         env:
           APP_URL: ${{ vars.APP_URL || secrets.APP_URL || '' }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_NATIVE_VERSION_CODE: ${{ env.APP_VER_CODE }}
+          VITE_NATIVE_VERSION_NAME: ${{ env.APP_VER_NAME }}
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
@@ -152,6 +173,8 @@ jobs:
               -destination "generic/platform=iOS" \
               -archivePath "$RUNNER_TEMP/App.xcarchive" \
               DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              MARKETING_VERSION="$APP_VER_NAME" \
+              CURRENT_PROJECT_VERSION="$APP_VER_CODE" \
               archive
 
             printf '%s\n' \
@@ -174,6 +197,7 @@ jobs:
               -exportPath "$RUNNER_TEMP/Export"
 
             cp "$RUNNER_TEMP/Export/"*.ipa release-artifacts/BawabatAlMutafaweqat-ios.ipa
+            echo "true" > release-artifacts/ios-signed.txt
           else
             xcodebuild -workspace ios/App/App.xcworkspace \
               -scheme App \
@@ -185,17 +209,130 @@ jobs:
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
+              MARKETING_VERSION="$APP_VER_NAME" \
+              CURRENT_PROJECT_VERSION="$APP_VER_CODE" \
               build
 
             mkdir -p "$RUNNER_TEMP/Payload"
             cp -R "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/App.app" "$RUNNER_TEMP/Payload/App.app"
             (cd "$RUNNER_TEMP" && zip -qr BawabatAlMutafaweqat-ios.ipa Payload)
             cp "$RUNNER_TEMP/BawabatAlMutafaweqat-ios.ipa" release-artifacts/BawabatAlMutafaweqat-ios.ipa
+            echo "false" > release-artifacts/ios-signed.txt
           fi
 
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: BawabatAlMutafaweqat-iOS-IPA
-          path: release-artifacts/*.ipa
+          path: |
+            release-artifacts/*.ipa
+            release-artifacts/ios-signed.txt
           retention-days: 30
+
+  publish-github-release:
+    name: Publish Direct Release (APK, IPA & OTA Manifest)
+    needs: [build-android-apk, build-ios-ipa]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Android & iOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate app-release.json & ios-manifest.plist
+        env:
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          APP_VER_NAME="1.0.${APP_VER_CODE}"
+          IOS_SIGNED="false"
+          if [ -f release-assets/ios-signed.txt ]; then
+            IOS_SIGNED=$(tr -d '[:space:]' < release-assets/ios-signed.txt)
+            rm -f release-assets/ios-signed.txt
+          fi
+
+          APP_VER_CODE="$APP_VER_CODE" APP_VER_NAME="$APP_VER_NAME" IOS_SIGNED="$IOS_SIGNED" python3 - <<'PY'
+          import datetime
+          import json
+          import os
+
+          repo = os.environ["REPO_SLUG"]
+          ver_code = int(os.environ["APP_VER_CODE"])
+          ver_name = os.environ["APP_VER_NAME"]
+          ios_signed = os.environ.get("IOS_SIGNED", "false").lower() == "true"
+
+          base_dl = f"https://github.com/{repo}/releases/latest/download"
+          apk_url = f"{base_dl}/BawabatAlMutafaweqat-android.apk"
+          ipa_url = f"{base_dl}/BawabatAlMutafaweqat-ios.ipa"
+          plist_url = f"{base_dl}/ios-manifest.plist"
+
+          plist_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>items</key>
+            <array>
+              <dict>
+                <key>assets</key>
+                <array>
+                  <dict>
+                    <key>kind</key>
+                    <string>software-package</string>
+                    <key>url</key>
+                    <string>{ipa_url}</string>
+                  </dict>
+                </array>
+                <key>metadata</key>
+                <dict>
+                  <key>bundle-identifier</key>
+                  <string>iq.edu.abu_edwad_baneen</string>
+                  <key>bundle-version</key>
+                  <string>{ver_name}</string>
+                  <key>kind</key>
+                  <string>software</string>
+                  <key>title</key>
+                  <string>بوابة المتفوقات</string>
+                </dict>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          '''
+          with open("release-assets/ios-manifest.plist", "w", encoding="utf-8") as f:
+              f.write("\n".join(line.lstrip() if line.strip().startswith("<?") or line.strip().startswith("<!") else line[10:] if line.startswith("          ") else line for line in plist_xml.splitlines()) + "\n")
+
+          manifest = {
+              "versionCode": ver_code,
+              "versionName": ver_name,
+              "releaseTitle": "تحديث جديد متاح للتطبيق",
+              "releaseNotes": "نسخة محدثة جاهزة للتنزيل والتثبيت المباشر داخل التطبيق دون متصفح أو متجر.",
+              "apkUrl": apk_url,
+              "ipaUrl": ipa_url,
+              "iosPlistUrl": plist_url,
+              "iosSigned": ios_signed,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("release-assets/app-release.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
+
+          echo "APP_VER_NAME=${APP_VER_NAME}" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VER_NAME }}
+          name: بوابة المتفوقات v${{ env.APP_VER_NAME }}
+          body: |
+            إصدار تلقائي جاهز للتنزيل والتثبيت المباشر من داخل تطبيق الأندرويد والآيفون.
+            - حزمة الأندرويد: \`BawabatAlMutafaweqat-android.apk\`
+            - حزمة الآيفون: \`BawabatAlMutafaweqat-ios.ipa\`
+          make_latest: true
+          files: |
+            release-assets/*.apk
+            release-assets/*.ipa
+            release-assets/app-release.json
+            release-assets/ios-manifest.plist

@@ -4,17 +4,27 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
-import {normalizeEndpointOriginUrl, sealEndpointUrl} from './src/utils/schoolLogic';
+import {
+  normalizeEndpointOriginUrl,
+  normalizeGithubRepoSlug,
+  sealEndpointUrl,
+} from './src/utils/schoolLogic';
 
 const EXPECTED_PACKAGE_NAME = 'abu_edwad_baneen';
 
 export default defineConfig(() => {
   const rawAppOrigin = normalizeEndpointOriginUrl(process.env.APP_URL ?? '');
   const sealedApiOrigin = rawAppOrigin ? sealEndpointUrl(rawAppOrigin) : '';
+  const githubRepoSlug = normalizeGithubRepoSlug(process.env.VITE_GITHUB_REPO ?? '') ?? '';
+  const nativeVersionCode = Number(process.env.VITE_NATIVE_VERSION_CODE ?? 0) || 0;
+  const nativeVersionName = (process.env.VITE_NATIVE_VERSION_NAME ?? '').trim();
 
   return {
     define: {
       __MTF_SEALED_API_ORIGIN__: JSON.stringify(sealedApiOrigin),
+      __MTF_GITHUB_REPO__: JSON.stringify(githubRepoSlug),
+      __MTF_NATIVE_VERSION_CODE__: JSON.stringify(nativeVersionCode),
+      __MTF_NATIVE_VERSION_NAME__: JSON.stringify(nativeVersionName),
     },
     plugins: [
       {

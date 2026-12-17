@@ -299,10 +299,16 @@ export interface AppTranslations {
   updateAvailableTitle: string;
   updateVersionPrefix: string;
   updateNowBtn: string;
+  updateNativeAutoBtn: string;
   updatingNowLabel: string;
+  updateDownloadingLabel: string;
+  updatePreparingInstallLabel: string;
+  updatePermissionPrompt: string;
+  installDownloadedBtn: string;
   downloadPackageBtn: string;
   laterBtn: string;
   updatedBannerToast: string;
+  updateRetryError: string;
 }
 
 const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
@@ -588,11 +594,17 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     websiteLabel: 'الموقع الإلكتروني',
     updateAvailableTitle: 'يتوفر تحديث جديد للتطبيق',
     updateVersionPrefix: 'الإصدار',
-    updateNowBtn: 'تنزيل وتحديث الآن',
+    updateNowBtn: 'تحديث الآن',
+    updateNativeAutoBtn: 'تنزيل وتثبيت التحديث الآن',
     updatingNowLabel: 'جاري التحديث...',
+    updateDownloadingLabel: 'جاري تنزيل حزمة التحديث داخل التطبيق...',
+    updatePreparingInstallLabel: 'جاري فتح نافذة التثبيت المباشر...',
+    updatePermissionPrompt: 'تم تنزيل التحديث بنجاح. يرجى تفعيل خيار «السماح بتثبيت التطبيقات» من الإعدادات ثم الضغط على «تثبيت التحديث الآن».',
+    installDownloadedBtn: 'تثبيت التحديث الآن',
     downloadPackageBtn: 'تنزيل الحزمة',
     laterBtn: 'لاحقاً',
     updatedBannerToast: 'تم تحديث البوابة وتنزيل أحدث البيانات بنجاح.',
+    updateRetryError: 'تعذر تنزيل التحديث حالياً، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.',
   },
   en: {
     brandName: 'Al-Mutafawiqat Portal',
@@ -875,11 +887,17 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     websiteLabel: 'Website',
     updateAvailableTitle: 'A new app update is available',
     updateVersionPrefix: 'Version',
-    updateNowBtn: 'Download & Update Now',
+    updateNowBtn: 'Update Now',
+    updateNativeAutoBtn: 'Download & Install Update',
     updatingNowLabel: 'Updating...',
+    updateDownloadingLabel: 'Downloading update inside app...',
+    updatePreparingInstallLabel: 'Opening direct installer...',
+    updatePermissionPrompt: 'Update package downloaded. Enable install permission in Settings, then tap "Install Downloaded Update".',
+    installDownloadedBtn: 'Install Downloaded Update',
     downloadPackageBtn: 'Download Package',
     laterBtn: 'Later',
     updatedBannerToast: 'The portal has been updated successfully.',
+    updateRetryError: 'Could not download the update right now. Please check your internet connection and try again.',
   },
   ku: {
     brandName: 'دەروازەی سەرکەوتووان',
@@ -1163,11 +1181,17 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     websiteLabel: 'ماڵپەڕ',
     updateAvailableTitle: 'نوێکردنەوەیەکی نوێ بۆ ئەپ بەردەستە',
     updateVersionPrefix: 'وەشان',
-    updateNowBtn: 'داگرتن و نوێکردنەوە ئێستا',
+    updateNowBtn: 'نوێکردنەوە ئێستا',
+    updateNativeAutoBtn: 'داگرتن و دامەزراندنی نوێکاری',
     updatingNowLabel: 'نوێ دەکرێتەوە...',
+    updateDownloadingLabel: 'پاکێجی نوێکاری لە ناو ئەپدا دادەگیرێت...',
+    updatePreparingInstallLabel: 'کردنەوەی دامەزرێنەری ڕاستەوخۆ...',
+    updatePermissionPrompt: 'پاکێجی نوێکاری داگیرا. تکایە ڕێگەدان بە دامەزراندن لە ڕێکخستنەکان چالاک بکە و پاشان کلیک لە «دامەزراندنی نوێکاری ئێستا» بکە.',
+    installDownloadedBtn: 'دامەزراندنی نوێکاری ئێستا',
     downloadPackageBtn: 'داگرتنی پاکێج',
     laterBtn: 'دواتر',
     updatedBannerToast: 'دەروازە بە سەرکەوتوویی نوێ کرایەوە.',
+    updateRetryError: 'لەم کاتەدا نەتوانرا نوێکاری دابگیرێت، تکایە هێڵی ئینتەرنێت بپشکنە و دووبارە هەوڵبدە.',
   },
 };
 
