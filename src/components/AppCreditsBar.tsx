@@ -1,9 +1,5 @@
 import React from 'react';
-import { Lock } from 'lucide-react';
-import {
-  APP_PREPARED_BY_STUDENT_EN,
-  APP_SUPERVISOR_EN,
-} from '../utils/schoolLogic';
+import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
 
 interface BottomPreparerBarProps {
   bottomNavBreakpoint?: 'none' | 'md' | 'lg';
@@ -12,6 +8,7 @@ interface BottomPreparerBarProps {
 export const AppCreditsFooter: React.FC<BottomPreparerBarProps> = ({
   bottomNavBreakpoint = 'none',
 }) => {
+  const publicConfig = usePublicSchoolConfig();
   const offsetClass =
     bottomNavBreakpoint === 'lg'
       ? 'mb-16 lg:mb-0'
@@ -21,24 +18,22 @@ export const AppCreditsFooter: React.FC<BottomPreparerBarProps> = ({
   return (
     <footer
       data-testid="immutable-credits-footer"
-      className={`relative z-30 shrink-0 w-full bg-[#092C4C] text-slate-100 border-t border-sky-400/20 px-3 py-2 text-center select-none ${offsetClass} print:hidden`}
+      className={`relative z-30 shrink-0 w-full bg-[#092C4C] text-slate-100 border-t border-sky-400/20 px-3 py-2 text-center ${offsetClass} print:hidden`}
     >
       <div className="max-w-4xl mx-auto flex flex-col items-center justify-center gap-1">
         <p
-          dir="ltr"
+          dir="auto"
           data-testid="immutable-supervisor-line"
-          className="text-[11px] sm:text-xs font-bold tracking-wide text-sky-100 inline-flex items-center justify-center gap-1.5"
+          className="text-[11px] sm:text-xs font-bold tracking-wide text-sky-100 leading-relaxed break-words"
         >
-          <Lock className="w-3 h-3 text-sky-300 shrink-0" aria-hidden="true" />
-          <span>{APP_SUPERVISOR_EN}</span>
+          {publicConfig.supervisorCredit}
         </p>
         <p
-          dir="ltr"
+          dir="auto"
           data-testid="immutable-preparer-line"
-          className="text-[11px] sm:text-xs font-semibold tracking-wide text-slate-100 inline-flex items-center justify-center gap-1.5"
+          className="text-[11px] sm:text-xs font-semibold tracking-wide text-slate-100 leading-relaxed break-words"
         >
-          <Lock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />
-          <span>{APP_PREPARED_BY_STUDENT_EN}</span>
+          {publicConfig.preparerCredit}
         </p>
       </div>
     </footer>

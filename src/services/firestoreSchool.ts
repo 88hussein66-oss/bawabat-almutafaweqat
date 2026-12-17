@@ -56,17 +56,21 @@ import {
   type GradeRecord,
   type NoticeItem,
   type NoticePriority,
+  PUBLIC_SCHOOL_CONFIG_DOC_ID,
+  type PublicSchoolConfig,
   type ScheduleImageItem,
   type SchoolContactAdmin,
   type SchoolFileItem,
   type SchoolGradebookItem,
   type SectionScheduleItem,
+  type SocialContactLink,
   type StudentCredentialDirectoryItem,
   type StudentPortalData,
   type StudentProfile,
   type StudentSummary,
   type WeeklyScheduleItem,
   type LoginPortalTab,
+  APP_BUNDLED_RELEASE_CODE,
   buildUsernameConflictAlert,
   calculateGradeSummary,
   checkLoginRoleTabAccess,
@@ -76,12 +80,15 @@ import {
   findUsernameConflicts,
   generateReadableStudentPassword,
   generateShortRandomStudentUsername,
+  getDefaultPublicSchoolConfig,
   getZodiacSignFromDayMonth,
   isStudentImportHeaderName,
   normalizeImportedGradeLevel,
   normalizeImportedSection,
   parseBirthDateParts,
   parseStudentImportRowsFromText,
+  sanitizeContactLinks,
+  sanitizeHttpsSocialUrl,
   sha256HexSync,
   sortExams,
   sortNotices,
@@ -3430,7 +3437,21 @@ export async function parseXlsxFileToRows(
   defaultSection: string
 ): Promise<BulkStudentImportRow[]> {
   const lower = (file.name || '').toLowerCase();
-  const buf = await file.arrayBuffer();
+  const buf =
+    typeof file.arrayBuffer === 'function'
+      ? await file.arrayBuffer()
+      : await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (reader.result instanceof ArrayBuffer) {
+              resolve(reader.result);
+            } else {
+              reject(new Error('تعذر قراءة محتوى الملف.'));
+            }
+          };
+          reader.onerror = () => reject(new Error('تعذر قراءة الملف المحدد.'));
+          reader.readAsArrayBuffer(file);
+        });
   const bytes = new Uint8Array(buf);
   const isLegacyXlsMagic =
     bytes.length >= 4 &&
@@ -5182,3 +5203,198 @@ export async function deleteBirthdayGreetingFirestore(
     );
   }
 }
+
+// ---------- Public School Branding, Social Contact Links & OTA Release Config ----------
+function mapPublicSchoolConfigDoc(data: DocumentData | undefined): PublicSchoolConfig {
+  const fallback = getDefaultPublicSchoolConfig();
+  if (!data) return fallback;
+
+  const supervisorCredit =
+    typeof data.supervisorCredit === 'string' && data.supervisorCredit.trim().length > 0
+      ? data.supervisorCredit.trim().slice(0, 160)
+      : fallback.supervisorCredit;
+  const preparerCredit =
+    typeof data.preparerCredit === 'string' && data.preparerCredit.trim().length > 0
+      ? data.preparerCredit.trim().slice(0, 160)
+      : fallback.preparerCredit;
+
+  const hasContactLinksField = Array.isArray(data.contactLinks);
+  const contactLinks = hasContactLinksField
+    ? sanitizeContactLinks(data.contactLinks as Partial<SocialContactLink>[])
+    : fallback.contactLinks;
+
+  const rawCode = Number(data.releaseVersionCode);
+  const releaseVersionCode =
+    Number.isFinite(rawCode) && rawCode >= 1
+      ? Math.min(1000000, Math.floor(rawCode))
+      : APP_BUNDLED_RELEASE_CODE;
+
+  const releaseVersionLabel =
+    typeof data.releaseVersionLabel === 'string' && data.releaseVersionLabel.trim().length > 0
+      ? data.releaseVersionLabel.trim().slice(0, 32)
+      : fallback.releaseVersionLabel;
+
+  const apkUrl =
+    typeof data.apkDownloadUrl === 'string' ? sanitizeHttpsSocialUrl(data.apkDownloadUrl) ?? '' : '';
+  const iosUrl =
+    typeof data.iosDownloadUrl === 'string' ? sanitizeHttpsSocialUrl(data.iosDownloadUrl) ?? '' : '';
+
+  return {
+    id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
+    supervisorCredit,
+    preparerCredit,
+    contactLinks,
+    releaseVersionCode,
+    releaseVersionLabel,
+    releaseTitle: typeof data.releaseTitle === 'string' ? data.releaseTitle.trim().slice(0, 120) : '',
+    releaseNotes: typeof data.releaseNotes === 'string' ? data.releaseNotes.trim().slice(0, 600) : '',
+    apkDownloadUrl: apkUrl,
+    iosDownloadUrl: iosUrl,
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function fetchPublicSchoolConfigFirestore(): Promise<PublicSchoolConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'publicConfig', PUBLIC_SCHOOL_CONFIG_DOC_ID));
+    if (!snap.exists()) return getDefaultPublicSchoolConfig();
+    return mapPublicSchoolConfigDoc(snap.data());
+  } catch {
+    return getDefaultPublicSchoolConfig();
+  }
+}
+
+export function subscribePublicSchoolConfigFirestore(
+  onUpdate: (config: PublicSchoolConfig) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'publicConfig', PUBLIC_SCHOOL_CONFIG_DOC_ID),
+    (snap) => {
+      onUpdate(snap.exists() ? mapPublicSchoolConfigDoc(snap.data()) : getDefaultPublicSchoolConfig());
+    },
+    () => {
+      onUpdate(getDefaultPublicSchoolConfig());
+    }
+  );
+}
+
+export async function savePublicSchoolBrandingFirestore(input: {
+  supervisorCredit: string;
+  preparerCredit: string;
+  contactLinks: SocialContactLink[];
+}): Promise<PublicSchoolConfig> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+
+  const supervisorCredit = input.supervisorCredit.trim().slice(0, 160);
+  const preparerCredit = input.preparerCredit.trim().slice(0, 160);
+  if (!supervisorCredit || !preparerCredit) {
+    throw new Error('يرجى كتابة نص المشرف ونص الطالب قبل الحفظ.');
+  }
+
+  const sanitizedLinks = sanitizeContactLinks(input.contactLinks);
+  const docRef = doc(db, 'publicConfig', PUBLIC_SCHOOL_CONFIG_DOC_ID);
+  const existingSnap = await getDoc(docRef).catch(() => null);
+  const current = existingSnap?.exists()
+    ? mapPublicSchoolConfigDoc(existingSnap.data())
+    : getDefaultPublicSchoolConfig();
+
+  const payload = {
+    supervisorCredit,
+    preparerCredit,
+    contactLinks: sanitizedLinks,
+    releaseVersionCode: current.releaseVersionCode,
+    releaseVersionLabel: current.releaseVersionLabel,
+    releaseTitle: current.releaseTitle,
+    releaseNotes: current.releaseNotes,
+    apkDownloadUrl: current.apkDownloadUrl,
+    iosDownloadUrl: current.iosDownloadUrl,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (existingSnap?.exists()) {
+      await updateDoc(docRef, payload);
+    } else {
+      await setDoc(docRef, {
+        id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
+        ...payload,
+      });
+    }
+    return {
+      ...current,
+      supervisorCredit,
+      preparerCredit,
+      contactLinks: sanitizedLinks,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `publicConfig/${PUBLIC_SCHOOL_CONFIG_DOC_ID}`);
+  }
+}
+
+export async function publishPublicAppReleaseFirestore(input: {
+  releaseVersionLabel: string;
+  releaseTitle: string;
+  releaseNotes: string;
+  apkDownloadUrl?: string;
+  iosDownloadUrl?: string;
+}): Promise<PublicSchoolConfig> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+
+  const releaseVersionLabel = input.releaseVersionLabel.trim().slice(0, 32) || '1.0.1';
+  const releaseTitle = input.releaseTitle.trim().slice(0, 120) || 'تحديث جديد متاح للبوابة';
+  const releaseNotes = input.releaseNotes.trim().slice(0, 600);
+  const rawApk = (input.apkDownloadUrl ?? '').trim();
+  const rawIos = (input.iosDownloadUrl ?? '').trim();
+
+  const apkDownloadUrl = rawApk ? sanitizeHttpsSocialUrl(rawApk) : '';
+  if (rawApk && !apkDownloadUrl) {
+    throw new Error('يرجى إدخال رابط تحميل أندرويد صحيح يبدأ بـ https://');
+  }
+  const iosDownloadUrl = rawIos ? sanitizeHttpsSocialUrl(rawIos) : '';
+  if (rawIos && !iosDownloadUrl) {
+    throw new Error('يرجى إدخال رابط تحميل آيفون صحيح يبدأ بـ https://');
+  }
+
+  const docRef = doc(db, 'publicConfig', PUBLIC_SCHOOL_CONFIG_DOC_ID);
+  const existingSnap = await getDoc(docRef).catch(() => null);
+  const current = existingSnap?.exists()
+    ? mapPublicSchoolConfigDoc(existingSnap.data())
+    : getDefaultPublicSchoolConfig();
+
+  const nextVersionCode = Math.min(1000000, Math.max(APP_BUNDLED_RELEASE_CODE + 1, current.releaseVersionCode + 1));
+
+  const payload = {
+    supervisorCredit: current.supervisorCredit,
+    preparerCredit: current.preparerCredit,
+    contactLinks: sanitizeContactLinks(current.contactLinks),
+    releaseVersionCode: nextVersionCode,
+    releaseVersionLabel,
+    releaseTitle,
+    releaseNotes,
+    apkDownloadUrl: apkDownloadUrl ?? '',
+    iosDownloadUrl: iosDownloadUrl ?? '',
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (existingSnap?.exists()) {
+      await updateDoc(docRef, payload);
+    } else {
+      await setDoc(docRef, {
+        id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
+        ...payload,
+      });
+    }
+    return {
+      ...current,
+      ...payload,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `publicConfig/${PUBLIC_SCHOOL_CONFIG_DOC_ID}`);
+  }
+}
+

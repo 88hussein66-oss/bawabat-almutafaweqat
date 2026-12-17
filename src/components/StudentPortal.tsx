@@ -68,6 +68,7 @@ import {
   getZodiacSignByKey,
   getZodiacSignFromDayMonth,
   groupBirthdayGreetingsIntoThreads,
+  hasValidDailyBulletinFields,
   isAllowedAvatarImageFile,
   isImageMimeType,
   isValidBirthDateParts,
@@ -733,13 +734,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       return undefined;
     }
 
-    const cacheKey = `abu_edwad_ai_horoscope_v2::${todayDateIso}::${zodiacSignKey}::${language}`;
+    const cacheKey = `abu_edwad_ai_horoscope_v3::${todayDateIso}::${zodiacSignKey}::${language}`;
     if (aiHoroscopeNonce === 0) {
       try {
         const cachedRaw = window.sessionStorage.getItem(cacheKey);
         if (cachedRaw) {
           const cached = JSON.parse(cachedRaw) as AiHoroscopeBulletin;
-          if (cached && cached.paragraph && cached.compatibility && cached.dateIso === todayDateIso) {
+          if (hasValidDailyBulletinFields(cached) && cached.dateIso === todayDateIso) {
             setAiHoroscope(cached);
             setAiHoroscopeError(null);
             setAiHoroscopeLoading(false);
@@ -766,12 +767,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     })
       .then((bulletin) => {
         if (cancelled) return;
-        setAiHoroscope(bulletin);
-        setAiHoroscopeError(null);
-        try {
-          window.sessionStorage.setItem(cacheKey, JSON.stringify(bulletin));
-        } catch {
-          // ignore storage quota errors
+        const resolved = hasValidDailyBulletinFields(bulletin)
+          ? {
+              ...bulletin,
+              dateIso: bulletin.dateIso || todayDateIso,
+              signKey: bulletin.signKey || zodiacSignKey,
+              language: bulletin.language || language,
+            }
+          : buildOfflineHoroscopeFallback(zodiacSignKey, language, todayDateIso);
+
+        if (resolved) {
+          setAiHoroscope(resolved);
+          setAiHoroscopeError(null);
+          try {
+            window.sessionStorage.setItem(cacheKey, JSON.stringify(resolved));
+          } catch {
+            // ignore storage quota errors
+          }
+        } else {
+          setAiHoroscope(null);
+          setAiHoroscopeError(t.horoscopeErrorFallback);
         }
       })
       .catch((err) => {
@@ -959,25 +974,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       <CrestBackground />
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-            <span className="hidden sm:inline-flex shrink-0">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="inline-flex shrink-0">
               <SchoolCrest size="sm" />
             </span>
-            <StudentAvatar
-              avatarUrl={effectiveAvatarUrl}
-              fullName={portal.student.fullName}
-              token={token}
-              size="sm"
-            />
-            <div className="min-w-0">
-              <p className="text-sm sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                {portal.student.fullName}
-              </p>
-              <p className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-300 truncate">
-                {portal.student.gradeLevel} · {portal.student.section}
-              </p>
-            </div>
+            <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-display truncate">
+              {t.brandName}
+            </span>
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -996,7 +1000,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               onClick={onLogout}
               aria-label={t.logout}
               data-testid="student-logout-btn"
-              className="min-w-[38px] min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="min-w-[38px] min-h-[38px] sm:min-h-[40px] px-2 sm:px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <LogOut className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">{t.logout}</span>
@@ -1014,23 +1018,23 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         aria-label={t.avatarAdd}
       />
 
-      <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="relative z-10 max-w-6xl mx-auto px-3 sm:px-6 pt-4 sm:pt-5 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Desktop Sidebar Navigation (Start/Right in RTL, Profile Tab FIRST at Top) */}
         <aside className={`hidden lg:block lg:col-span-3 backdrop-blur-xs border rounded-2xl p-3.5 sticky top-20 ${seasonalTheme.cardSurface}`}>
-          {/* Student Avatar Profile Card (Desktop) */}
+          {/* Student Avatar Profile Card (Desktop: Name & Grade stacked directly below avatar) */}
           <div className={`p-3.5 mb-3.5 rounded-xl border space-y-3 ${seasonalTheme.softPanel}`}>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col items-center text-center gap-2">
               <StudentAvatar
                 avatarUrl={effectiveAvatarUrl}
                 fullName={portal.student.fullName}
                 token={token}
-                size="md"
+                size="lg"
               />
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
+              <div className="min-w-0 w-full space-y-0.5">
+                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug break-words">
                   {portal.student.fullName}
                 </p>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
+                <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
                   {portal.student.gradeLevel} · {portal.student.section}
                 </p>
               </div>
@@ -1210,59 +1214,59 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
         {/* Main Content Area */}
         <main className="lg:col-span-9 space-y-5">
-          {/* Mobile Profile Avatar Strip */}
-          <div className={`lg:hidden backdrop-blur-xs border rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 ${seasonalTheme.cardSurface}`}>
-            <div className="flex items-center gap-3 min-w-0">
+          {/* Mobile Profile Avatar Strip (hidden when profile hero card is visible so info stays cleanly below avatar once) */}
+          {activeTab !== 'profile' && (
+            <div className={`lg:hidden backdrop-blur-xs border rounded-2xl p-4 flex flex-col items-center text-center gap-2.5 ${seasonalTheme.cardSurface}`}>
               <StudentAvatar
                 avatarUrl={effectiveAvatarUrl}
                 fullName={portal.student.fullName}
                 token={token}
-                size="md"
+                size="lg"
               />
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                  {t.avatarCardTitle}
+              <div className="min-w-0 w-full space-y-0.5">
+                <p className="text-base font-extrabold text-slate-900 dark:text-slate-100 leading-snug break-words">
+                  {portal.student.fullName}
                 </p>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
-                  {effectiveAvatarUrl ? t.avatarVisibleNote : t.avatarHintNote}
+                <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
+                  {portal.student.gradeLevel} · {portal.student.section}
                 </p>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={avatarBusy}
-                onClick={() => avatarInputRef.current?.click()}
-                className={`min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
-              >
-                <Camera className="w-4 h-4" />
-                <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
-              </button>
-              {effectiveAvatarUrl && (
+              <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
                   disabled={avatarBusy}
-                  onClick={() => void handleRemoveAvatar()}
-                  aria-label={t.avatarRemoveAria}
-                  className="min-w-[40px] min-h-[40px] rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 flex items-center justify-center cursor-pointer"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Camera className="w-4 h-4" />
+                  <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
                 </button>
+                {effectiveAvatarUrl && (
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => void handleRemoveAvatar()}
+                    aria-label={t.avatarRemoveAria}
+                    className="min-w-[38px] min-h-[38px] rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              {avatarFeedback && (
+                <p
+                  role="status"
+                  className={`w-full text-xs sm:text-sm font-semibold ${
+                    avatarFeedback.type === 'ok'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-red-700 dark:text-red-400'
+                  }`}
+                >
+                  {avatarFeedback.text}
+                </p>
               )}
             </div>
-            {avatarFeedback && (
-              <p
-                role="status"
-                className={`w-full text-xs sm:text-sm font-semibold ${
-                  avatarFeedback.type === 'ok'
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : 'text-red-700 dark:text-red-400'
-                }`}
-              >
-                {avatarFeedback.text}
-              </p>
-            )}
-          </div>
+          )}
 
           <BirthdayCelebrationsBoard
             viewerRole="student"
@@ -2238,81 +2242,75 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 data-month={seasonalTheme.month}
                 className={`backdrop-blur-xs border rounded-2xl p-5 sm:p-6 space-y-5 transition-colors ${seasonalTheme.heroCard}`}
               >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 min-w-0">
-                    <div className="relative shrink-0">
-                      <StudentAvatar
-                        avatarUrl={effectiveAvatarUrl}
-                        fullName={portal.student.fullName}
-                        token={token}
-                        size="lg"
-                      />
+                <div className="flex flex-col items-center text-center gap-3">
+                  <div className="relative shrink-0">
+                    <StudentAvatar
+                      avatarUrl={effectiveAvatarUrl}
+                      fullName={portal.student.fullName}
+                      token={token}
+                      size="lg"
+                    />
+                    <button
+                      type="button"
+                      disabled={avatarBusy}
+                      onClick={() => avatarInputRef.current?.click()}
+                      aria-label={effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
+                      title={effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
+                      className={`absolute -bottom-1 -end-1 w-8 h-8 rounded-full border-2 border-white dark:border-slate-900 shadow-sm flex items-center justify-center cursor-pointer disabled:opacity-60 transition ${seasonalTheme.primaryBtn}`}
+                    >
+                      <Camera className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1 min-w-0 max-w-full">
+                    <h1
+                      id="student-profile-heading"
+                      className="text-lg sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 leading-snug break-words [text-wrap:balance]"
+                    >
+                      {portal.student.fullName}
+                    </h1>
+                    <p className={`text-sm sm:text-base font-bold ${seasonalTheme.accentText}`}>
+                      {portal.student.gradeLevel} · {portal.student.section}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={avatarBusy}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className={`min-h-[36px] px-3.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition ${seasonalTheme.primaryBtn}`}
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>
+                        {avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
+                      </span>
+                    </button>
+                    {effectiveAvatarUrl && (
                       <button
                         type="button"
                         disabled={avatarBusy}
-                        onClick={() => avatarInputRef.current?.click()}
-                        aria-label={effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
-                        title={effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
-                        className={`absolute -bottom-1 -end-1 w-8 h-8 rounded-full border-2 border-white dark:border-slate-900 shadow-sm flex items-center justify-center cursor-pointer disabled:opacity-60 transition ${seasonalTheme.primaryBtn}`}
+                        onClick={() => void handleRemoveAvatar()}
+                        aria-label={t.avatarRemoveAria}
+                        className="min-h-[36px] px-3 rounded-lg border border-red-200 dark:border-red-900/60 bg-white/80 dark:bg-slate-800/80 text-xs sm:text-sm font-bold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                       >
-                        <Camera className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    </div>
-                    <div className="space-y-1 min-w-0">
-                      <p className={`text-sm font-bold ${seasonalTheme.heroKicker}`}>
-                        {seasonalTheme.seasonLabel} · {seasonalTheme.monthLabel}
-                      </p>
-                      <h1
-                        id="student-profile-heading"
-                        className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 [text-wrap:balance]"
-                      >
-                        {t.profileHeading}
-                      </h1>
-                      <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300">
-                        {portal.student.fullName} · {portal.student.gradeLevel} · {portal.student.section}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          disabled={avatarBusy}
-                          onClick={() => avatarInputRef.current?.click()}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition ${seasonalTheme.primaryBtn}`}
-                        >
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>
-                            {avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}
-                          </span>
-                        </button>
-                        {effectiveAvatarUrl && (
-                          <button
-                            type="button"
-                            disabled={avatarBusy}
-                            onClick={() => void handleRemoveAvatar()}
-                            aria-label={t.avatarRemoveAria}
-                            className="min-h-[34px] px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white/80 dark:bg-slate-800/80 text-xs font-bold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                      {avatarFeedback && (
-                        <p
-                          role="status"
-                          className={`text-xs sm:text-sm font-semibold ${
-                            avatarFeedback.type === 'ok'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-red-700 dark:text-red-400'
-                          }`}
-                        >
-                          {avatarFeedback.text}
-                        </p>
-                      )}
-                    </div>
+                    )}
                   </div>
-                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300">
-                    <Lock className={`w-4 h-4 ${seasonalTheme.accentText}`} />
-                    <span>{t.birthdateOptionalBadge}</span>
-                  </div>
+
+                  {avatarFeedback && (
+                    <p
+                      role="status"
+                      className={`text-xs sm:text-sm font-semibold ${
+                        avatarFeedback.type === 'ok'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-700 dark:text-red-400'
+                      }`}
+                    >
+                      {avatarFeedback.text}
+                    </p>
+                  )}
                 </div>
 
                 <form

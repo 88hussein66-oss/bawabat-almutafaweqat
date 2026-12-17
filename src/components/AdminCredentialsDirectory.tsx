@@ -526,13 +526,13 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setShowPasswords((v) => !v)}
-                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3 sm:px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPasswords ? <EyeOff className="w-4 h-4 shrink-0" /> : <Eye className="w-4 h-4 shrink-0" />}
                 <span>{showPasswords ? 'إخفاء كلمات السر' : 'إظهار كلمات السر'}</span>
               </button>
 
@@ -540,9 +540,9 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                 type="button"
                 onClick={() => void handleSavePdf()}
                 disabled={filteredItems.length === 0 || exportingPdf}
-                className="min-h-[40px] px-4 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[40px] px-3 sm:px-4 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50 inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer"
               >
-                <FileDown className="w-4 h-4" />
+                <FileDown className="w-4 h-4 shrink-0" />
                 <span>{exportingPdf ? 'جاري إنشاء PDF...' : 'حفظ كملف PDF'}</span>
               </button>
 
@@ -550,10 +550,10 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                 type="button"
                 onClick={() => handleOpenPrintPreview()}
                 disabled={filteredItems.length === 0}
-                className="min-h-[40px] px-4 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[40px] px-3.5 sm:px-4 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] disabled:opacity-50 inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer max-w-full"
               >
-                <Printer className="w-4 h-4" />
-                <span>
+                <Printer className="w-4 h-4 shrink-0" />
+                <span className="truncate">
                   {gradeFilter === 'all'
                     ? `طباعة جميع اليوزرات (${filteredItems.length})`
                     : `طباعة يوزرات ${gradeFilter} (${filteredItems.length})`}
@@ -1009,7 +1009,7 @@ export const AdminCredentialsDirectory: React.FC<AdminCredentialsDirectoryProps>
                         ({group.items.length} طالبة)
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void handleSavePdf(group.gradeLevel)}

@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import {
+  APP_BUNDLED_RELEASE_CODE,
   APP_SEEN_ASSETS_STORAGE_KEY,
   APP_SEEN_BUILD_STORAGE_KEY,
   APP_SEEN_ICON_STORAGE_KEY,
+  APP_SEEN_RELEASE_CODE_STORAGE_KEY,
   type AppReleaseConfig,
   buildVersionedAssetUrl,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
+  evaluatePublicReleaseUpdate,
 } from '../utils/schoolLogic';
+import { usePublicSchoolConfig } from './usePublicSchoolConfig';
 
 interface AppVersionPayload {
   version: string;
@@ -35,12 +40,44 @@ export interface ReleaseBroadcastPayload {
 export const APP_UPDATES_CHANNEL = 'mutafawiqat_app_updates';
 const AUTO_RELOAD_THROTTLE_KEY = 'abu_edwad_baneen_last_auto_reload';
 
+function checkIsNativeCapacitor(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore outside Capacitor webview
+  }
+  if (typeof window === 'undefined') return false;
+  const winCap = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (typeof winCap?.isNativePlatform === 'function' && winCap.isNativePlatform()) {
+    return true;
+  }
+  const origin = window.location?.origin ?? '';
+  return origin.startsWith('capacitor://') || origin.startsWith('ionic://');
+}
+
+function getNativeOsPlatform(): 'android' | 'ios' | 'web' {
+  try {
+    const p = Capacitor.getPlatform();
+    if (p === 'android' || p === 'ios') return p;
+  } catch {
+    // ignore
+  }
+  return 'web';
+}
+
 function readStorage(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
   } catch {
     return null;
   }
+}
+
+function readNumberStorage(key: string): number | null {
+  const raw = readStorage(key);
+  if (!raw) return null;
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : null;
 }
 
 function writeStorage(key: string, value: string): void {
@@ -68,10 +105,7 @@ function canAutoReloadNow(): boolean {
 
 function updateHeadIconLinks(iconHash: string): void {
   if (typeof document === 'undefined' || !iconHash) return;
-  const selectors = [
-    'link[rel="icon"]',
-    'link[rel="apple-touch-icon"]',
-  ];
+  const selectors = ['link[rel="icon"]', 'link[rel="apple-touch-icon"]'];
   for (const selector of selectors) {
     document.querySelectorAll<HTMLLinkElement>(selector).forEach((linkEl) => {
       const href = linkEl.getAttribute('href');
@@ -101,6 +135,7 @@ async function clearStaticAssetCaches(): Promise<void> {
 }
 
 export function useAppAutoUpdate() {
+  const publicConfig = usePublicSchoolConfig();
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -110,17 +145,19 @@ export function useAppAutoUpdate() {
   const [releaseTitle, setReleaseTitle] = useState<string | null>(null);
   const [releaseNotes, setReleaseNotes] = useState<string | null>(null);
   const [releaseConfig, setReleaseConfig] = useState<AppReleaseConfig | null>(null);
+  const [packageDownloadUrl, setPackageDownloadUrl] = useState<string | null>(null);
 
   const latestBuildIdRef = useRef<string | null>(null);
   const latestAssetsIdRef = useRef<string | null>(null);
   const latestIconHashRef = useRef<string | null>(null);
+  const latestReleaseCodeRef = useRef<number>(APP_BUNDLED_RELEASE_CODE);
   const swNeedRefreshRef = useRef(false);
   const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const updateSwFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const reloadingRef = useRef(false);
 
   const performSilentReload = useCallback(async () => {
-    if (reloadingRef.current) return;
+    if (reloadingRef.current || checkIsNativeCapacitor()) return;
     if (!canAutoReloadNow()) {
       setUpdateAvailable(true);
       return;
@@ -137,10 +174,43 @@ export function useAppAutoUpdate() {
     window.location.reload();
   }, []);
 
+  // Monitor cloud PublicSchoolConfig OTA updates across Web, PWA, Android & iOS
+  useEffect(() => {
+    latestReleaseCodeRef.current = publicConfig.releaseVersionCode;
+    const seenCode = readNumberStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY);
+    const decision = evaluatePublicReleaseUpdate({
+      bundledReleaseCode: APP_BUNDLED_RELEASE_CODE,
+      seenReleaseCode: seenCode,
+      remoteReleaseCode: publicConfig.releaseVersionCode,
+    });
+
+    if (decision.nextBaselineCodeToPersist !== null) {
+      writeStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY, String(decision.nextBaselineCodeToPersist));
+    }
+
+    if (decision.hasUpdate) {
+      setNextVersion(publicConfig.releaseVersionLabel || null);
+      setReleaseTitle(publicConfig.releaseTitle || null);
+      setReleaseNotes(publicConfig.releaseNotes || null);
+      const platform = getNativeOsPlatform();
+      const pkgUrl =
+        platform === 'ios'
+          ? publicConfig.iosDownloadUrl || publicConfig.apkDownloadUrl || null
+          : publicConfig.apkDownloadUrl || null;
+      setPackageDownloadUrl(pkgUrl);
+      setDismissed(false);
+      setUpdateAvailable(true);
+    }
+  }, [publicConfig]);
+
   const applyUpdateNow = useCallback(async () => {
     if (installing) return;
     setInstalling(true);
+    const isNative = checkIsNativeCapacitor();
     try {
+      if (latestReleaseCodeRef.current > 0) {
+        writeStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY, String(latestReleaseCodeRef.current));
+      }
       if (latestBuildIdRef.current) {
         writeStorage(APP_SEEN_BUILD_STORAGE_KEY, latestBuildIdRef.current);
       }
@@ -154,47 +224,55 @@ export function useAppAutoUpdate() {
 
       await clearStaticAssetCaches();
 
-      if (swNeedRefreshRef.current && updateSwFnRef.current) {
+      if (!isNative && swNeedRefreshRef.current && updateSwFnRef.current) {
         await updateSwFnRef.current(true);
         window.location.reload();
         return;
       }
 
-      const res = await fetch('/api/app/version', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as AppVersionPayload;
-        if (data?.buildId) {
-          latestBuildIdRef.current = data.buildId;
-          writeStorage(APP_SEEN_BUILD_STORAGE_KEY, data.buildId);
-        }
-        if (data?.assetsBuildId) {
-          latestAssetsIdRef.current = data.assetsBuildId;
-          writeStorage(APP_SEEN_ASSETS_STORAGE_KEY, data.assetsBuildId);
-        }
-        if (data?.iconHash) {
-          latestIconHashRef.current = data.iconHash;
-          writeStorage(APP_SEEN_ICON_STORAGE_KEY, data.iconHash);
-          updateHeadIconLinks(data.iconHash);
-        }
-        if (data?.version) setAppVersion(data.version);
-        if (data?.releaseConfig) {
-          const credits = enforceImmutableCredits();
-          const safeCfg: AppReleaseConfig = {
-            ...data.releaseConfig,
-            supervisorCredit: credits.supervisorCredit,
-            preparerCredit: credits.preparerCredit,
-          };
-          setReleaseConfig(safeCfg);
-          window.dispatchEvent(new CustomEvent('mutafawiqat:app-info', { detail: safeCfg }));
+      if (!isNative) {
+        const res = await fetch('/api/app/version', { cache: 'no-store' });
+        if (res.ok) {
+          const text = await res.text();
+          const data = JSON.parse(text) as AppVersionPayload;
+          if (data?.buildId) {
+            latestBuildIdRef.current = data.buildId;
+            writeStorage(APP_SEEN_BUILD_STORAGE_KEY, data.buildId);
+          }
+          if (data?.assetsBuildId) {
+            latestAssetsIdRef.current = data.assetsBuildId;
+            writeStorage(APP_SEEN_ASSETS_STORAGE_KEY, data.assetsBuildId);
+          }
+          if (data?.iconHash) {
+            latestIconHashRef.current = data.iconHash;
+            writeStorage(APP_SEEN_ICON_STORAGE_KEY, data.iconHash);
+            updateHeadIconLinks(data.iconHash);
+          }
+          if (data?.version) setAppVersion(data.version);
+          if (data?.releaseConfig) {
+            const credits = enforceImmutableCredits();
+            const safeCfg: AppReleaseConfig = {
+              ...data.releaseConfig,
+              supervisorCredit: credits.supervisorCredit,
+              preparerCredit: credits.preparerCredit,
+            };
+            setReleaseConfig(safeCfg);
+            window.dispatchEvent(new CustomEvent('mutafawiqat:app-info', { detail: safeCfg }));
+          }
         }
       }
+
       window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
       setUpdateAvailable(false);
       setDismissed(false);
       setJustUpdated(true);
+      if (!isNative && swNeedRefreshRef.current) {
+        window.location.reload();
+      }
     } catch {
       window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
       setUpdateAvailable(false);
+      setJustUpdated(true);
     } finally {
       setInstalling(false);
     }
@@ -206,20 +284,12 @@ export function useAppAutoUpdate() {
 
   useEffect(() => {
     if (!justUpdated) return;
-    const timer = window.setTimeout(() => setJustUpdated(false), 4000);
+    const timer = window.setTimeout(() => setJustUpdated(false), 4500);
     return () => window.clearTimeout(timer);
   }, [justUpdated]);
 
   useEffect(() => {
-    const isNativeCapacitor = Boolean(
-      typeof window !== 'undefined' &&
-        (
-          window as unknown as {
-            Capacitor?: { isNativePlatform?: () => boolean };
-          }
-        ).Capacitor?.isNativePlatform?.()
-    );
-    if (isNativeCapacitor) return;
+    if (checkIsNativeCapacitor()) return;
 
     let active = true;
 
@@ -245,8 +315,8 @@ export function useAppAutoUpdate() {
           preparerCredit: credits.preparerCredit,
         };
         setReleaseConfig(safeCfg);
-        setReleaseTitle(safeCfg.releaseTitle);
-        setReleaseNotes(safeCfg.releaseNotes);
+        setReleaseTitle((prev) => safeCfg.releaseTitle || prev);
+        setReleaseNotes((prev) => safeCfg.releaseNotes || prev);
         window.dispatchEvent(new CustomEvent('mutafawiqat:app-info', { detail: safeCfg }));
       }
 
@@ -285,7 +355,8 @@ export function useAppAutoUpdate() {
         if (input.version) setNextVersion(input.version);
         window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
         if (!input.fromLocalPublish) {
-          setJustUpdated(true);
+          setDismissed(false);
+          setUpdateAvailable(true);
         }
       }
     };
@@ -310,7 +381,8 @@ export function useAppAutoUpdate() {
         immediate: true,
         onNeedRefresh() {
           swNeedRefreshRef.current = true;
-          void performSilentReload();
+          setDismissed(false);
+          setUpdateAvailable(true);
         },
         onRegisteredSW(_swUrl, registration) {
           if (!registration) return;
@@ -341,7 +413,8 @@ export function useAppAutoUpdate() {
       try {
         const res = await fetch('/api/app/version', { cache: 'no-store' });
         if (!res.ok) return;
-        const data = (await res.json()) as AppVersionPayload;
+        const text = await res.text();
+        const data = JSON.parse(text) as AppVersionPayload;
         if (!active || !data?.buildId) return;
         handleIncomingVersion({
           buildId: data.buildId,
@@ -490,6 +563,7 @@ export function useAppAutoUpdate() {
     releaseTitle,
     releaseNotes,
     releaseConfig,
+    packageDownloadUrl,
     applyUpdateNow,
     dismissPrompt,
   };

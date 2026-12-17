@@ -32,11 +32,12 @@ test('Blueprint completeness: every Firestore path in firebase-blueprint.json ha
     'match /directMessages/{messageId}',
     'match /birthdayCelebrations/{studentId}',
     'match /greetings/{greetingId}',
+    'match /publicConfig/{configId}',
   ];
   for (const matcher of expectedMatchers) {
     assert.ok(rulesText.includes(matcher), `Missing match block: ${matcher}`);
   }
-  assert.equal(Object.keys(blueprint.firestore).length, 20);
+  assert.equal(Object.keys(blueprint.firestore).length, 21);
 });
 
 test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () => {
@@ -122,6 +123,12 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.ok(rulesText.includes("'parentGreetingId'"));
   assert.ok(rulesText.includes("'replyToSenderName'"));
   assert.ok(rulesText.includes("'replyToMessage'"));
+
+  // 14. PublicConfig validation blueprint & https-only contact links (zero email)
+  assert.ok(rulesText.includes('function isValidPublicConfig(data)'));
+  assert.ok(rulesText.includes('function isValidContactLinkEntry(item)'));
+  assert.match(rulesText, /platform in \['whatsapp', 'telegram', 'facebook', 'instagram', 'website', 'custom'\]/);
+  assert.match(rulesText, /allow get: if isValidId\(configId\) && configId == 'main_school';/);
 });
 
 

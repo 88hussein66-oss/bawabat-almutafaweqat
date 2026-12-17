@@ -1,21 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+function checkIsNativeCapacitor(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore outside Capacitor webview
+  }
+  if (typeof window === 'undefined') return false;
+  const winCap = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (typeof winCap?.isNativePlatform === 'function' && winCap.isNativePlatform()) {
+    return true;
+  }
+  const origin = window.location?.origin ?? '';
+  return origin.startsWith('capacitor://') || origin.startsWith('ionic://');
+}
+
 function checkIsStandalone(): boolean {
   if (typeof window === 'undefined') return false;
-  const isNativeCapacitor = Boolean(
-    (
-      window as unknown as {
-        Capacitor?: { isNativePlatform?: () => boolean };
-      }
-    ).Capacitor?.isNativePlatform?.()
-  );
   return (
-    isNativeCapacitor ||
+    checkIsNativeCapacitor() ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: fullscreen)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true
@@ -23,7 +32,7 @@ function checkIsStandalone(): boolean {
 }
 
 function checkIsAppleTouchDevice(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || checkIsNativeCapacitor()) return false;
   const ua = window.navigator.userAgent.toLowerCase();
   const isIPhoneOrIPadUa = /iphone|ipad|ipod/.test(ua);
   const isIPadOsDesktopUa =
@@ -41,6 +50,11 @@ export function usePWAInstall() {
   useEffect(() => {
     setIsInstalled(checkIsStandalone());
     setIsIOS(checkIsAppleTouchDevice());
+
+    if (checkIsNativeCapacitor()) {
+      setDeferredPrompt(null);
+      return undefined;
+    }
 
     const standaloneQuery = window.matchMedia('(display-mode: standalone)');
     const onDisplayChange = () => {
@@ -69,7 +83,7 @@ export function usePWAInstall() {
   }, []);
 
   const install = useCallback(async () => {
-    if (!deferredPrompt) return false;
+    if (!deferredPrompt || checkIsNativeCapacitor()) return false;
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
@@ -80,10 +94,12 @@ export function usePWAInstall() {
     return false;
   }, [deferredPrompt]);
 
+  const isNative = checkIsNativeCapacitor();
+
   return {
-    isInstallable: Boolean(deferredPrompt),
-    isInstalled,
-    isIOS,
+    isInstallable: !isNative && Boolean(deferredPrompt),
+    isInstalled: isNative || isInstalled,
+    isIOS: !isNative && isIOS,
     install,
   };
 }

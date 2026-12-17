@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Download, RefreshCw, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AppCreditsFooter } from './components/AppCreditsBar';
 import { AuthScreen, type AuthSession } from './components/AuthScreen';
@@ -28,8 +28,7 @@ interface IntegrityResponse {
 }
 
 export default function App() {
-  // Run silent Service Worker / asset auto-sync in background without popups
-  useAppAutoUpdate();
+  const autoUpdate = useAppAutoUpdate();
   const { t, dir } = useLanguage();
 
   const [session, setSession] = useState<AuthSession | null>(null);
@@ -43,7 +42,8 @@ export default function App() {
     fetch('/api/integrity/status', { cache: 'no-store' })
       .then(async (res) => {
         if (!active || !res.ok) return;
-        const data = (await res.json()) as IntegrityResponse;
+        const text = await res.text();
+        const data = JSON.parse(text) as IntegrityResponse;
         if (!active) return;
         if (
           data.valid === false ||
@@ -142,6 +142,82 @@ export default function App() {
 
   return (
     <div dir={dir} className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col print:block print:min-h-0 print:overflow-visible">
+      {autoUpdate.updateAvailable && (
+        <div
+          role="region"
+          aria-live="polite"
+          data-testid="ota-update-banner"
+          className="relative z-50 bg-[#0F4C81] text-white px-3 py-2.5 border-b border-sky-400/30 shadow-md print:hidden"
+        >
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs sm:text-sm font-extrabold leading-snug">
+                    {autoUpdate.releaseTitle || t.updateAvailableTitle}
+                  </p>
+                  {autoUpdate.nextVersion && (
+                    <span className="text-[11px] font-mono-num font-bold bg-white/15 px-2 py-0.5 rounded-md">
+                      {t.updateVersionPrefix} {autoUpdate.nextVersion}
+                    </span>
+                  )}
+                </div>
+                {autoUpdate.releaseNotes && (
+                  <p className="text-[11px] sm:text-xs text-sky-100 leading-relaxed line-clamp-2">
+                    {autoUpdate.releaseNotes}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={autoUpdate.installing}
+                onClick={() => void autoUpdate.applyUpdateNow()}
+                data-testid="ota-update-apply-btn"
+                className="min-h-[36px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${autoUpdate.installing ? 'animate-spin' : ''}`} />
+                <span>{autoUpdate.installing ? t.updatingNowLabel : t.updateNowBtn}</span>
+              </button>
+
+              {autoUpdate.packageDownloadUrl && (
+                <a
+                  href={autoUpdate.packageDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[36px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.downloadPackageBtn}</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={autoUpdate.dismissPrompt}
+                aria-label={t.laterBtn}
+                className="min-w-[34px] min-h-[34px] rounded-lg hover:bg-white/15 text-sky-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {autoUpdate.justUpdated && !autoUpdate.updateAvailable && (
+        <div
+          role="status"
+          className="relative z-50 bg-emerald-700 text-white px-3 py-2 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 print:hidden"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{t.updatedBannerToast}</span>
+        </div>
+      )}
+
       <div className="flex-1 min-w-0 w-full flex flex-col print:block print:min-h-0">
         {!session ? (
           <AuthScreen

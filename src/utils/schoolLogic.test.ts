@@ -20,6 +20,7 @@ import {
   doesFileApplyToStudent,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
+  evaluatePublicReleaseUpdate,
   filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   formatBirthDateIso,
@@ -30,6 +31,7 @@ import {
   generateUsernameSuggestions,
   getDailyZodiacHoroscope,
   getDaysUntilExam,
+  getDefaultPublicSchoolConfig,
   getFullDailyZodiacBulletin,
   getGradeTermCategoryLabel,
   getNextBirthdayInfo,
@@ -40,6 +42,7 @@ import {
   getZodiacSignFromDayMonth,
   groupBirthdayGreetingsIntoThreads,
   groupStudentsByGradeAndSection,
+  hasValidDailyBulletinFields,
   isAllowedAvatarImageFile,
   isAllowedUploadFile,
   isBirthdayMatchingDate,
@@ -52,6 +55,7 @@ import {
   parseStudentImportRowsFromText,
   reconcileOnlineReleaseState,
   resolveRealtimeSyncPlan,
+  sanitizeContactLinks,
   sanitizeUserFacingErrorMessage,
   sealEndpointUrl,
   sealTransportEnvelope,
@@ -1424,5 +1428,53 @@ test('decodeSpreadsheetTextBuffer decodes UTF-8, UTF-16LE BOM Excel CSV, and win
   const win1256Sample = new Uint8Array([0xdd, 0xc7, 0xd8, 0xe3, 0xc9]);
   assert.equal(decodeSpreadsheetTextBuffer(win1256Sample), 'فاطمة');
 });
+
+test('sanitizeContactLinks preserves Telegram/Facebook/WhatsApp HTTPS links and strips all email/mailto/unsafe entries', () => {
+  const sanitized = sanitizeContactLinks([
+    { platform: 'telegram', label: 'تيليغرام', url: 'https://t.me/abu_edwad_school' },
+    { platform: 'facebook', label: 'فيسبوك', url: 'http://www.facebook.com/schoolpage' },
+    { platform: 'whatsapp', label: 'واتساب', url: 'https://wa.me/9647700000000' },
+    { platform: 'custom', label: 'Gmail Email', url: 'mailto:test@gmail.com' },
+    { platform: 'custom', label: 'البريد الإلكتروني', url: 'https://mail.google.com/mail' },
+    { platform: 'website', label: 'Bad JS', url: 'javascript:alert(1)' },
+  ]);
+
+  assert.equal(sanitized.length, 3);
+  assert.equal(sanitized[0].platform, 'telegram');
+  assert.equal(sanitized[0].url, 'https://t.me/abu_edwad_school');
+  assert.equal(sanitized[1].platform, 'facebook');
+  assert.equal(sanitized[1].url, 'https://www.facebook.com/schoolpage');
+  assert.equal(sanitized[2].platform, 'whatsapp');
+  assert.equal(sanitized.some((l) => /email|gmail|بريد|mailto/i.test(`${l.label} ${l.url}`)), false);
+});
+
+test('hasValidDailyBulletinFields rejects HTML/error responses and empty fields while accepting valid daily bulletins', () => {
+  assert.equal(hasValidDailyBulletinFields({ error: '<!doctype html><html></html>' }), false);
+  assert.equal(hasValidDailyBulletinFields({ paragraph: '', compatibility: '' }), false);
+  assert.equal(hasValidDailyBulletinFields(null), false);
+
+  const valid = getFullDailyZodiacBulletin('scorpio', 'ar', new Date('2026-12-16T08:00:00Z'));
+  assert.equal(hasValidDailyBulletinFields(valid), true);
+});
+
+test('evaluatePublicReleaseUpdate and getDefaultPublicSchoolConfig track OTA version upgrades cleanly', () => {
+  const defaults = getDefaultPublicSchoolConfig();
+  assert.equal(defaults.id, 'main_school');
+  assert.equal(defaults.releaseVersionCode, 1);
+
+  assert.deepEqual(
+    evaluatePublicReleaseUpdate({ bundledReleaseCode: 1, seenReleaseCode: null, remoteReleaseCode: 1 }),
+    { hasUpdate: false, nextBaselineCodeToPersist: 1 }
+  );
+  assert.deepEqual(
+    evaluatePublicReleaseUpdate({ bundledReleaseCode: 1, seenReleaseCode: 1, remoteReleaseCode: 2 }),
+    { hasUpdate: true, nextBaselineCodeToPersist: null }
+  );
+  assert.deepEqual(
+    evaluatePublicReleaseUpdate({ bundledReleaseCode: 1, seenReleaseCode: 2, remoteReleaseCode: 2 }),
+    { hasUpdate: false, nextBaselineCodeToPersist: null }
+  );
+});
+
 
 

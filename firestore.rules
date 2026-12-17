@@ -618,6 +618,52 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidContactLinkEntry(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'platform', 'label', 'url'])
+        && item.keys().hasOnly(['id', 'platform', 'label', 'url'])
+        && isValidId(item.id)
+        && item.platform in ['whatsapp', 'telegram', 'facebook', 'instagram', 'website', 'custom']
+        && item.label is string && item.label.size() >= 1 && item.label.size() <= 60
+        && item.url is string && item.url.size() >= 10 && item.url.size() <= 400
+        && item.url.matches('^https://[^\\s]+$');
+    }
+
+    function isValidPublicConfig(data) {
+      return data.keys().hasAll([
+          'id', 'supervisorCredit', 'preparerCredit', 'contactLinks',
+          'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
+          'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'supervisorCredit', 'preparerCredit', 'contactLinks',
+          'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
+          'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isReqStr(data, 'supervisorCredit', 1, 160)
+        && isReqStr(data, 'preparerCredit', 1, 160)
+        && data.contactLinks is list
+        && data.contactLinks.size() <= 8
+        && (data.contactLinks.size() == 0 || isValidContactLinkEntry(data.contactLinks[0]))
+        && (data.contactLinks.size() <= 1 || isValidContactLinkEntry(data.contactLinks[1]))
+        && (data.contactLinks.size() <= 2 || isValidContactLinkEntry(data.contactLinks[2]))
+        && (data.contactLinks.size() <= 3 || isValidContactLinkEntry(data.contactLinks[3]))
+        && (data.contactLinks.size() <= 4 || isValidContactLinkEntry(data.contactLinks[4]))
+        && (data.contactLinks.size() <= 5 || isValidContactLinkEntry(data.contactLinks[5]))
+        && (data.contactLinks.size() <= 6 || isValidContactLinkEntry(data.contactLinks[6]))
+        && (data.contactLinks.size() <= 7 || isValidContactLinkEntry(data.contactLinks[7]))
+        && data.releaseVersionCode is number && data.releaseVersionCode >= 1 && data.releaseVersionCode <= 1000000
+        && isReqStr(data, 'releaseVersionLabel', 1, 32)
+        && isReqStr(data, 'releaseTitle', 0, 120)
+        && isReqStr(data, 'releaseNotes', 0, 600)
+        && isReqStr(data, 'apkDownloadUrl', 0, 500)
+        && (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https://[^\\s]+$'))
+        && isReqStr(data, 'iosDownloadUrl', 0, 500)
+        && (data.iosDownloadUrl == '' || data.iosDownloadUrl.matches('^https://[^\\s]+$'))
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Connection Probe Document
     match /test/connection {
       allow get: if isVerifiedUser();
@@ -1490,6 +1536,32 @@ service cloud.firestore {
             || existing().senderUid == request.auth.uid
           );
       }
+    }
+
+    // 22. Public School Branding, Editable Credits, Social Contacts & OTA Release Config
+    match /publicConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main_school';
+      allow list: if false;
+      allow create: if isActiveAuthSession()
+        && isValidId(configId)
+        && configId == 'main_school'
+        && isValidPublicConfig(incoming())
+        && incoming().id == configId
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isActiveAuthSession()
+        && isValidId(configId)
+        && configId == 'main_school'
+        && isValidPublicConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'supervisorCredit', 'preparerCredit', 'contactLinks',
+          'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
+          'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if false;
     }
   }
 }

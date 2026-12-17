@@ -291,6 +291,17 @@ export interface AppTranslations {
   adminConfirmBtn: string;
   adminReceivedFromStudent: string;
   adminSentFromAdmin: string;
+  telegramLabel: string;
+  facebookLabel: string;
+  instagramLabel: string;
+  websiteLabel: string;
+  updateAvailableTitle: string;
+  updateVersionPrefix: string;
+  updateNowBtn: string;
+  updatingNowLabel: string;
+  downloadPackageBtn: string;
+  laterBtn: string;
+  updatedBannerToast: string;
 }
 
 const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
@@ -569,6 +580,17 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     adminConfirmBtn: 'تأكيد الحذف',
     adminReceivedFromStudent: 'رسالة مستلمة من الطالبة',
     adminSentFromAdmin: 'رسالة مرسلة من الإدارة',
+    telegramLabel: 'تيليغرام',
+    facebookLabel: 'فيسبوك',
+    instagramLabel: 'إنستغرام',
+    websiteLabel: 'الموقع الإلكتروني',
+    updateAvailableTitle: 'يتوفر تحديث جديد للتطبيق',
+    updateVersionPrefix: 'الإصدار',
+    updateNowBtn: 'تنزيل وتحديث الآن',
+    updatingNowLabel: 'جاري التحديث...',
+    downloadPackageBtn: 'تنزيل الحزمة',
+    laterBtn: 'لاحقاً',
+    updatedBannerToast: 'تم تحديث البوابة وتنزيل أحدث البيانات بنجاح.',
   },
   en: {
     brandName: 'Al-Mutafawiqat Portal',
@@ -844,6 +866,17 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     adminConfirmBtn: 'Confirm Delete',
     adminReceivedFromStudent: 'Received from student',
     adminSentFromAdmin: 'Sent by administration',
+    telegramLabel: 'Telegram',
+    facebookLabel: 'Facebook',
+    instagramLabel: 'Instagram',
+    websiteLabel: 'Website',
+    updateAvailableTitle: 'A new app update is available',
+    updateVersionPrefix: 'Version',
+    updateNowBtn: 'Download & Update Now',
+    updatingNowLabel: 'Updating...',
+    downloadPackageBtn: 'Download Package',
+    laterBtn: 'Later',
+    updatedBannerToast: 'The portal has been updated successfully.',
   },
   ku: {
     brandName: 'دەروازەی سەرکەوتووان',
@@ -1120,6 +1153,17 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     adminConfirmBtn: 'دڵنیابوون',
     adminReceivedFromStudent: 'پەیامی وەرگیراو لە قوتابییەوە',
     adminSentFromAdmin: 'پەیامی نێردراو لە کارگێڕییەوە',
+    telegramLabel: 'تیلێگرام',
+    facebookLabel: 'فەیسبووک',
+    instagramLabel: 'ئینستاگرام',
+    websiteLabel: 'ماڵپەڕ',
+    updateAvailableTitle: 'نوێکردنەوەیەکی نوێ بۆ ئەپ بەردەستە',
+    updateVersionPrefix: 'وەشان',
+    updateNowBtn: 'داگرتن و نوێکردنەوە ئێستا',
+    updatingNowLabel: 'نوێ دەکرێتەوە...',
+    downloadPackageBtn: 'داگرتنی پاکێج',
+    laterBtn: 'دواتر',
+    updatedBannerToast: 'دەروازە بە سەرکەوتوویی نوێ کرایەوە.',
   },
 };
 

@@ -2753,6 +2753,214 @@ export function decodeSpreadsheetTextBuffer(bytes: Uint8Array): string {
   return utf8Text;
 }
 
+export type SocialContactPlatform =
+  | 'whatsapp'
+  | 'telegram'
+  | 'facebook'
+  | 'instagram'
+  | 'website'
+  | 'custom';
+
+export interface SocialContactLink {
+  id: string;
+  platform: SocialContactPlatform;
+  label: string;
+  url: string;
+}
+
+export interface PublicSchoolConfig {
+  id: string;
+  supervisorCredit: string;
+  preparerCredit: string;
+  contactLinks: SocialContactLink[];
+  releaseVersionCode: number;
+  releaseVersionLabel: string;
+  releaseTitle: string;
+  releaseNotes: string;
+  apkDownloadUrl: string;
+  iosDownloadUrl: string;
+  updatedAt: string;
+}
+
+export const PUBLIC_SCHOOL_CONFIG_DOC_ID = 'main_school';
+export const APP_BUNDLED_RELEASE_CODE = 1;
+export const APP_SEEN_RELEASE_CODE_STORAGE_KEY = 'abu_edwad_baneen_seen_release_code';
+
+export const ALLOWED_SOCIAL_PLATFORMS: readonly SocialContactPlatform[] = [
+  'whatsapp',
+  'telegram',
+  'facebook',
+  'instagram',
+  'website',
+  'custom',
+];
+
+export const DEFAULT_SOCIAL_CONTACT_LINKS: readonly SocialContactLink[] = [
+  {
+    id: 'contact_whatsapp_default',
+    platform: 'whatsapp',
+    label: 'واتساب',
+    url: 'https://api.whatsapp.com/send/?text&username=8hah6&type=username&app_absent=0',
+  },
+];
+
+export function sanitizeHttpsSocialUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 400) return null;
+  const lower = trimmed.toLowerCase();
+  // Explicitly reject email/mailto and insecure protocols
+  if (
+    lower.startsWith('mailto:') ||
+    lower.includes('/api/contact/gmail') ||
+    lower.startsWith('javascript:') ||
+    lower.startsWith('data:')
+  ) {
+    return null;
+  }
+  let normalized = trimmed;
+  if (!/^https?:\/\//i.test(normalized)) {
+    normalized = `https://${normalized}`;
+  } else if (/^http:\/\//i.test(normalized)) {
+    normalized = `https://${normalized.slice(7)}`;
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:' || !parsed.hostname || !parsed.hostname.includes('.')) {
+      return null;
+    }
+    const href = parsed.toString();
+    if (href.length < 10 || href.length > 400 || /\s/.test(href)) {
+      return null;
+    }
+    return href;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeContactLinks(
+  links: ReadonlyArray<Partial<SocialContactLink>> | null | undefined
+): SocialContactLink[] {
+  if (!Array.isArray(links)) return [];
+  const sanitized: SocialContactLink[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < links.length && sanitized.length < 8; i += 1) {
+    const item = links[i];
+    if (!item || typeof item !== 'object') continue;
+    const rawPlatform = String(item.platform ?? 'custom').trim().toLowerCase() as SocialContactPlatform;
+    const platform: SocialContactPlatform = ALLOWED_SOCIAL_PLATFORMS.includes(rawPlatform)
+      ? rawPlatform
+      : 'custom';
+    const rawLabel = String(item.label ?? '').trim().slice(0, 60);
+    if (!rawLabel || /email|gmail|بريد|ايميل|إيميل/i.test(rawLabel)) {
+      continue;
+    }
+    const safeUrl = sanitizeHttpsSocialUrl(String(item.url ?? ''));
+    if (!safeUrl) continue;
+
+    let id = String(item.id ?? '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 64);
+    if (!id) {
+      id = `link_${platform}_${sanitized.length + 1}`;
+    }
+    if (seenIds.has(id)) {
+      id = `${id}_${sanitized.length + 1}`;
+    }
+    seenIds.add(id);
+
+    sanitized.push({
+      id,
+      platform,
+      label: rawLabel,
+      url: safeUrl,
+    });
+  }
+  return sanitized;
+}
+
+export function getDefaultPublicSchoolConfig(): PublicSchoolConfig {
+  return {
+    id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
+    supervisorCredit: APP_SUPERVISOR_EN,
+    preparerCredit: APP_PREPARED_BY_STUDENT_EN,
+    contactLinks: DEFAULT_SOCIAL_CONTACT_LINKS.map((item) => ({ ...item })),
+    releaseVersionCode: APP_BUNDLED_RELEASE_CODE,
+    releaseVersionLabel: '1.0.0',
+    releaseTitle: '',
+    releaseNotes: '',
+    apkDownloadUrl: '',
+    iosDownloadUrl: '',
+    updatedAt: '',
+  };
+}
+
+export function hasValidDailyBulletinFields(
+  value: unknown
+): value is {
+  title: string;
+  paragraph: string;
+  compatibility: string;
+  studyAdvice: string;
+  positiveFocus: string;
+  dateIso: string;
+  signKey: string;
+  language: string;
+} {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  if (typeof v.error === 'string' && v.error.trim().length > 0) return false;
+
+  const paragraph = typeof v.paragraph === 'string' ? v.paragraph.trim() : '';
+  const compatibility = typeof v.compatibility === 'string' ? v.compatibility.trim() : '';
+  const studyAdvice = typeof v.studyAdvice === 'string' ? v.studyAdvice.trim() : '';
+  const positiveFocus = typeof v.positiveFocus === 'string' ? v.positiveFocus.trim() : '';
+
+  if (!paragraph || paragraph.includes('<!doctype') || paragraph.includes('<html')) return false;
+  if (paragraph.length < 15 || compatibility.length < 8 || studyAdvice.length < 6 || positiveFocus.length < 3) {
+    return false;
+  }
+  return true;
+}
+
+export interface PublicReleaseEvalInput {
+  bundledReleaseCode: number;
+  seenReleaseCode: number | null;
+  remoteReleaseCode: number;
+}
+
+export interface PublicReleaseEvalResult {
+  hasUpdate: boolean;
+  nextBaselineCodeToPersist: number | null;
+}
+
+export function evaluatePublicReleaseUpdate(
+  input: PublicReleaseEvalInput
+): PublicReleaseEvalResult {
+  const remote = Number.isFinite(input.remoteReleaseCode) ? Math.floor(input.remoteReleaseCode) : 1;
+  const bundled = Number.isFinite(input.bundledReleaseCode) ? Math.floor(input.bundledReleaseCode) : 1;
+  const seen =
+    input.seenReleaseCode !== null && Number.isFinite(input.seenReleaseCode)
+      ? Math.floor(input.seenReleaseCode)
+      : null;
+
+  const baseline = Math.max(bundled, seen ?? bundled);
+  if (remote > baseline) {
+    return {
+      hasUpdate: true,
+      nextBaselineCodeToPersist: null,
+    };
+  }
+
+  return {
+    hasUpdate: false,
+    nextBaselineCodeToPersist: seen === null || seen < bundled ? bundled : null,
+  };
+}
+
+
 
 
 

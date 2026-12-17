@@ -40,8 +40,6 @@ import {
   readFileAsBase64,
 } from '../utils/fileHelpers';
 import {
-  APP_PREPARED_BY_STUDENT_EN,
-  APP_SUPERVISOR_EN,
   CANONICAL_SCHOOL_NAME,
   DAYS_ORDER,
   GRADE_TERM_PRESETS,
@@ -61,6 +59,7 @@ import {
   isAllowedUploadFile,
   isImageMimeType,
   parseGradeNumber,
+  sanitizeContactLinks,
   sanitizeUserFacingErrorMessage,
   sortWeeklySchedule,
   summarizeStudentLevels,
@@ -80,6 +79,8 @@ import {
   type SchoolFileItem,
   type SchoolGradebookItem,
   type SectionScheduleItem,
+  type SocialContactLink,
+  type SocialContactPlatform,
   type StudentCredentialDirectoryItem,
   type StudentPortalData,
   type StudentProfile,
@@ -103,8 +104,10 @@ import {
   inviteSchoolAdminFirestore,
   markAdminMessagesReadFirestore,
   prepareDirectMessageAttachment,
+  publishPublicAppReleaseFirestore,
   regenerateStudentCredentialsFirestore,
   replyAdminDirectMessageFirestore,
+  savePublicSchoolBrandingFirestore,
   subscribeAdminLiveDashboard,
   subscribeSelectedStudentPortal,
   transferPrimaryAdminEmailFirestore,
@@ -115,6 +118,7 @@ import {
   uploadSchoolFileFirestore,
 } from '../services/firestoreSchool';
 import { useLanguage } from '../hooks/useLanguage';
+import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
 import { localizeAdminRole } from '../utils/i18n';
 import { AdminCredentialsDirectory } from './AdminCredentialsDirectory';
 import { AdminStudentEditor } from './AdminStudentEditor';
@@ -170,11 +174,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onLogout,
 }) => {
   const { language, t, dir, intlLocale } = useLanguage();
+  const publicConfig = usePublicSchoolConfig();
   const canManageAdmins = isPrimary || roleLevel === 'director';
   const activeSchoolName = t.schoolName || CANONICAL_SCHOOL_NAME;
 
   const [section, setSection] = useState<AdminSection>('students');
   const [showMobileMoreSheet, setShowMobileMoreSheet] = useState(false);
+
+  // Editable Supervisor & Student credits + Social contact links (Telegram, Facebook, WhatsApp) + OTA updates
+  const [supervisorCreditInput, setSupervisorCreditInput] = useState(publicConfig.supervisorCredit);
+  const [preparerCreditInput, setPreparerCreditInput] = useState(publicConfig.preparerCredit);
+  const [contactLinksDraft, setContactLinksDraft] = useState<SocialContactLink[]>(
+    publicConfig.contactLinks
+  );
+  const [savingPublicBranding, setSavingPublicBranding] = useState(false);
+  const [publicBrandingStatus, setPublicBrandingStatus] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  const [otaVersionLabel, setOtaVersionLabel] = useState(publicConfig.releaseVersionLabel || '1.0.1');
+  const [otaTitle, setOtaTitle] = useState(publicConfig.releaseTitle || '');
+  const [otaNotes, setOtaNotes] = useState(publicConfig.releaseNotes || '');
+  const [otaApkUrl, setOtaApkUrl] = useState(publicConfig.apkDownloadUrl || '');
+  const [otaIosUrl, setOtaIosUrl] = useState(publicConfig.iosDownloadUrl || '');
+  const [publishingOta, setPublishingOta] = useState(false);
+  const [otaStatus, setOtaStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [students, setStudents] = useState<StudentSummary[]>([]);
   const [rawStudents, setRawStudents] = useState<
     Array<StudentProfile & { username?: string; accessCode?: string; linkedEmail?: string }>
@@ -446,6 +471,109 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       unsubscribe();
     };
   }, [adminId, canManageAdmins]);
+
+  useEffect(() => {
+    setSupervisorCreditInput(publicConfig.supervisorCredit);
+    setPreparerCreditInput(publicConfig.preparerCredit);
+    setContactLinksDraft(publicConfig.contactLinks);
+    if (publicConfig.releaseVersionLabel) setOtaVersionLabel(publicConfig.releaseVersionLabel);
+    if (publicConfig.releaseTitle) setOtaTitle(publicConfig.releaseTitle);
+    if (publicConfig.releaseNotes) setOtaNotes(publicConfig.releaseNotes);
+    if (publicConfig.apkDownloadUrl) setOtaApkUrl(publicConfig.apkDownloadUrl);
+    if (publicConfig.iosDownloadUrl) setOtaIosUrl(publicConfig.iosDownloadUrl);
+  }, [publicConfig]);
+
+  const handleAddContactLinkDraft = (platform: SocialContactPlatform, defaultLabel: string, placeholderUrl: string) => {
+    if (contactLinksDraft.length >= 8) {
+      setPublicBrandingStatus({
+        type: 'err',
+        text: 'الحد الأقصى هو 8 روابط تواصل.',
+      });
+      return;
+    }
+    setPublicBrandingStatus(null);
+    setContactLinksDraft((prev) => [
+      ...prev,
+      {
+        id: `link_${platform}_${Date.now().toString(36)}`,
+        platform,
+        label: defaultLabel,
+        url: placeholderUrl,
+      },
+    ]);
+  };
+
+  const handleSavePublicBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPublicBrandingStatus(null);
+    if (!supervisorCreditInput.trim() || !preparerCreditInput.trim()) {
+      setPublicBrandingStatus({
+        type: 'err',
+        text: 'يرجى إدخال نص المشرف ونص الطالب قبل الحفظ.',
+      });
+      return;
+    }
+    const sanitized = sanitizeContactLinks(contactLinksDraft);
+    const hasInvalidLink = contactLinksDraft.some((item) => {
+      const u = item.url.trim();
+      const l = item.label.trim();
+      return Boolean(u || l) && !sanitized.some((s) => s.id === item.id || s.url === u);
+    });
+    if (hasInvalidLink && sanitized.length < contactLinksDraft.filter((i) => i.url.trim() || i.label.trim()).length) {
+      setPublicBrandingStatus({
+        type: 'err',
+        text: 'يرجى التأكد أن كل رابط يبدأ بـ https:// (مثل تيليغرام أو فيسبوك أو واتساب) مع اسم واضح للزر وبدون بريد إلكتروني.',
+      });
+      return;
+    }
+
+    setSavingPublicBranding(true);
+    try {
+      const saved = await savePublicSchoolBrandingFirestore({
+        supervisorCredit: supervisorCreditInput.trim(),
+        preparerCredit: preparerCreditInput.trim(),
+        contactLinks: sanitized,
+      });
+      setContactLinksDraft(saved.contactLinks);
+      setPublicBrandingStatus({
+        type: 'ok',
+        text: 'تم حفظ حقلي المشرف والطالب وروابط التواصل وتحديثها فوراً في التطبيق والويب.',
+      });
+    } catch (err) {
+      setPublicBrandingStatus({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر حفظ تعديلات الحقول وروابط التواصل.'),
+      });
+    } finally {
+      setSavingPublicBranding(false);
+    }
+  };
+
+  const handlePublishOtaRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtaStatus(null);
+    setPublishingOta(true);
+    try {
+      const published = await publishPublicAppReleaseFirestore({
+        releaseVersionLabel: otaVersionLabel,
+        releaseTitle: otaTitle,
+        releaseNotes: otaNotes,
+        apkDownloadUrl: otaApkUrl,
+        iosDownloadUrl: otaIosUrl,
+      });
+      setOtaStatus({
+        type: 'ok',
+        text: `تم إرسال التحديث (الإصدار ${published.releaseVersionLabel}) لجميع مستخدمي الويب والأندرويد والآيفون لإجراء التنزيل والتحديث التلقائي.`,
+      });
+    } catch (err) {
+      setOtaStatus({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر نشر إشعار التحديث للمستخدمين.'),
+      });
+    } finally {
+      setPublishingOta(false);
+    }
+  };
 
   const selectedStudentExists = Boolean(
     selectedStudentId && rawStudents.some((st) => st.id === selectedStudentId)
@@ -1639,8 +1767,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <CrestBackground />
       {/* Top Bar Contract */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 print:hidden">
-        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2 xl:gap-3">
-          <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-5 h-14 flex items-center justify-between gap-1.5 xl:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial">
             <SchoolCrest size="sm" />
             <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-display truncate">
               {t.brandName}
@@ -4241,24 +4369,286 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   أي إضافة أو تعديل على الطالبات أو اليوزرات أو الدرجات أو الجداول أو الملفات أو التبليغات ينتقل تلقائياً وفورياً إلى السحابة وإلى جميع حسابات الطالبات والإدارة عبر الويب والأندرويد والآيفون في نفس اللحظة.
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 pt-1">
-                  <div
-                    dir="ltr"
-                    aria-readonly="true"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 select-none"
-                  >
-                    <span className="truncate">{APP_SUPERVISOR_EN}</span>
-                    <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                {/* Editable Supervisor & Student Credits + Social Links (Telegram, Facebook, WhatsApp) */}
+                <form
+                  onSubmit={handleSavePublicBranding}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/85 dark:bg-slate-800/50 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                        تعديل حقلي المشرف والطالب وروابط التواصل
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        يظهر التعديل فوراً في أسفل جميع شاشات التطبيق (تيليغرام، فيسبوك، واتساب بدون بريد إلكتروني).
+                      </p>
+                    </div>
                   </div>
-                  <div
-                    dir="ltr"
-                    aria-readonly="true"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-left text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 select-none"
-                  >
-                    <span className="truncate">{APP_PREPARED_BY_STUDENT_EN}</span>
-                    <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <div>
+                      <label htmlFor="edit-supervisor-credit" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        حقل المشرف
+                      </label>
+                      <input
+                        id="edit-supervisor-credit"
+                        type="text"
+                        dir="auto"
+                        value={supervisorCreditInput}
+                        onChange={(e) => setSupervisorCreditInput(e.target.value)}
+                        placeholder="Supervised by: Ms. Shahrazad"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-preparer-credit" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        حقل الطالب / الإعداد
+                      </label>
+                      <input
+                        id="edit-preparer-credit"
+                        type="text"
+                        dir="auto"
+                        value={preparerCreditInput}
+                        onChange={(e) => setPreparerCreditInput(e.target.value)}
+                        placeholder="Prepared by: ..."
+                        className={inputClass}
+                      />
+                    </div>
                   </div>
-                </div>
+
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                        روابط التواصل الاجتماعي ({contactLinksDraft.length})
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleAddContactLinkDraft('telegram', 'تيليغرام', 'https://t.me/')}
+                          className="min-h-[30px] px-2.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 text-[11px] font-bold text-sky-700 dark:text-sky-300 cursor-pointer"
+                        >
+                          + تيليغرام
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddContactLinkDraft('facebook', 'فيسبوك', 'https://www.facebook.com/')}
+                          className="min-h-[30px] px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+                        >
+                          + فيسبوك
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddContactLinkDraft('whatsapp', 'واتساب', 'https://wa.me/')}
+                          className="min-h-[30px] px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                        >
+                          + واتساب
+                        </button>
+                      </div>
+                    </div>
+
+                    {contactLinksDraft.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        لا توجد روابط مضافة حالياً. اضغطي على تيليغرام أو فيسبوك أو واتساب لإضافة رابط.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {contactLinksDraft.map((item, idx) => (
+                          <div
+                            key={item.id}
+                            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                          >
+                            <select
+                              aria-label="المنصة"
+                              value={item.platform}
+                              onChange={(e) => {
+                                const nextPlatform = e.target.value as SocialContactPlatform;
+                                setContactLinksDraft((prev) =>
+                                  prev.map((row, rIdx) => (rIdx === idx ? { ...row, platform: nextPlatform } : row))
+                                );
+                              }}
+                              className="sm:col-span-3 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-xs font-bold text-slate-800 dark:text-slate-100"
+                            >
+                              <option value="telegram">تيليغرام</option>
+                              <option value="facebook">فيسبوك</option>
+                              <option value="whatsapp">واتساب</option>
+                              <option value="instagram">إنستغرام</option>
+                              <option value="website">موقع إلكتروني</option>
+                              <option value="custom">رابط آخر</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={item.label}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setContactLinksDraft((prev) =>
+                                  prev.map((row, rIdx) => (rIdx === idx ? { ...row, label: val } : row))
+                                );
+                              }}
+                              placeholder="اسم الزر"
+                              className="sm:col-span-3 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                            <input
+                              type="url"
+                              dir="ltr"
+                              value={item.url}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setContactLinksDraft((prev) =>
+                                  prev.map((row, rIdx) => (rIdx === idx ? { ...row, url: val } : row))
+                                );
+                              }}
+                              placeholder="https://t.me/..."
+                              className="sm:col-span-5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs text-left font-mono-num text-slate-900 dark:text-slate-100"
+                            />
+                            <button
+                              type="button"
+                              aria-label="حذف الرابط"
+                              onClick={() =>
+                                setContactLinksDraft((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                              }
+                              className="sm:col-span-1 min-h-[38px] rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {publicBrandingStatus && (
+                    <div
+                      role="status"
+                      className={`p-2.5 rounded-lg border text-xs font-medium ${
+                        publicBrandingStatus.type === 'ok'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200'
+                      }`}
+                    >
+                      {publicBrandingStatus.text}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={savingPublicBranding}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingPublicBranding ? 'جاري الحفظ...' : 'حفظ الحقوق وروابط التواصل'}
+                  </button>
+                </form>
+
+                {/* In-App OTA Update Publisher for Android, iOS & Web Users */}
+                <form
+                  onSubmit={handlePublishOtaRelease}
+                  className="p-4 rounded-xl border border-sky-200 dark:border-sky-900/70 bg-sky-50/70 dark:bg-sky-950/25 space-y-3"
+                >
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                      إرسال تحديث تلقائي لجميع المستخدمين (الأندرويد والآيفون والويب)
+                    </h3>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                      عند نشر التحديث سيظهر إشعار للمستخدمين داخل التطبيق مع زر تنزيل وتحديث تلقائي دون الحاجة لإعادة تثبيت التطبيق.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="ota-version-label" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        رقم الإصدار
+                      </label>
+                      <input
+                        id="ota-version-label"
+                        type="text"
+                        dir="ltr"
+                        value={otaVersionLabel}
+                        onChange={(e) => setOtaVersionLabel(e.target.value)}
+                        placeholder="1.0.2"
+                        className={`${inputClass} text-left font-mono-num`}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="ota-title" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        عنوان التحديث
+                      </label>
+                      <input
+                        id="ota-title"
+                        type="text"
+                        value={otaTitle}
+                        onChange={(e) => setOtaTitle(e.target.value)}
+                        placeholder="تحديث جديد للبوابة"
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="ota-notes" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      ما الجديد في التحديث؟
+                    </label>
+                    <textarea
+                      id="ota-notes"
+                      rows={2}
+                      value={otaNotes}
+                      onChange={(e) => setOtaNotes(e.target.value)}
+                      placeholder="تحسينات في الأداء وإضافة ميزات جديدة..."
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="ota-apk-url" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        رابط حزمة APK للأندرويد (اختياري)
+                      </label>
+                      <input
+                        id="ota-apk-url"
+                        type="url"
+                        dir="ltr"
+                        value={otaApkUrl}
+                        onChange={(e) => setOtaApkUrl(e.target.value)}
+                        placeholder="https://..."
+                        className={`${inputClass} text-left font-mono-num`}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="ota-ios-url" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        رابط حزمة iOS للآيفون (اختياري)
+                      </label>
+                      <input
+                        id="ota-ios-url"
+                        type="url"
+                        dir="ltr"
+                        value={otaIosUrl}
+                        onChange={(e) => setOtaIosUrl(e.target.value)}
+                        placeholder="https://..."
+                        className={`${inputClass} text-left font-mono-num`}
+                      />
+                    </div>
+                  </div>
+
+                  {otaStatus && (
+                    <div
+                      role="status"
+                      className={`p-2.5 rounded-lg border text-xs font-medium ${
+                        otaStatus.type === 'ok'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200'
+                      }`}
+                    >
+                      {otaStatus.text}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={publishingOta}
+                    className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <DownloadCloud className="w-4 h-4 shrink-0" />
+                    <span>{publishingOta ? 'جاري إرسال التحديث...' : 'إرسال التحديث للمستخدمين الآن'}</span>
+                  </button>
+                </form>
               </div>
             </div>
           </div>

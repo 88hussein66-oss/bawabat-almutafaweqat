@@ -387,6 +387,25 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "schoolId", "targetStudentId", "senderUid", "senderRole", "senderName", "senderGradeInfo", "message", "celebrationYear", "createdAt"]
+    },
+    "PublicConfig": {
+      "title": "PublicConfig",
+      "description": "Zero-PII public school branding, editable supervisor/student credits, social contact links (without email), and OTA release metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supervisorCredit": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "preparerCredit": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contactLinks": { "type": "array" },
+        "releaseVersionCode": { "type": "number" },
+        "releaseVersionLabel": { "type": "string", "maxLength": 32 },
+        "releaseTitle": { "type": "string", "maxLength": 120 },
+        "releaseNotes": { "type": "string", "maxLength": 600 },
+        "apkDownloadUrl": { "type": "string", "maxLength": 500 },
+        "iosDownloadUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "supervisorCredit", "preparerCredit", "contactLinks", "releaseVersionCode", "releaseVersionLabel", "releaseTitle", "releaseNotes", "apkDownloadUrl", "iosDownloadUrl", "updatedAt"]
     }
   },
   "firestore": {
@@ -469,6 +488,10 @@
     "/birthdayCelebrations/{studentId}/greetings/{greetingId}": {
       "schema": { "$ref": "#/entities/BirthdayGreeting" },
       "description": "Birthday greetings posted by students and staff on a public celebration."
+    },
+    "/publicConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PublicConfig" },
+      "description": "Public zero-PII school credits, social contact links (no email), and live OTA update metadata."
     }
   }
 }

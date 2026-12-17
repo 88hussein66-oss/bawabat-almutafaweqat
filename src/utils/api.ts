@@ -90,6 +90,17 @@ export async function apiFetch<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
+  const initialResolved = resolveApiEndpointUrl(url);
+  if (
+    url.startsWith('/api/') &&
+    isNativeCapacitorRuntime() &&
+    !initialResolved.isCrossOriginNative
+  ) {
+    const err = new Error('NATIVE_LOCAL_API_UNAVAILABLE') as Error & { code?: string };
+    err.code = 'NATIVE_LOCAL_API_UNAVAILABLE';
+    throw err;
+  }
+
   const canUseGateway =
     url.startsWith('/api/') &&
     url !== '/api/gw' &&
@@ -148,7 +159,8 @@ export async function apiFetch<T>(
         try {
           wrapper = JSON.parse(text) as Record<string, unknown>;
         } catch {
-          wrapper = { error: text };
+          if (attempt === 0) break;
+          throw new Error('استجابة غير صالحة من الخادم.');
         }
       }
 
@@ -166,7 +178,7 @@ export async function apiFetch<T>(
         try {
           data = JSON.parse(unsealed) as Record<string, unknown>;
         } catch {
-          data = { error: unsealed };
+          throw new Error('تعذر قراءة استجابة الخادم.');
         }
       }
 
@@ -209,7 +221,7 @@ export async function apiFetch<T>(
     try {
       data = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      data = { error: text };
+      throw new Error('تعذر قراءة استجابة الخادم.');
     }
   }
 
