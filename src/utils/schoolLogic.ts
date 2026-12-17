@@ -2960,6 +2960,45 @@ export function evaluatePublicReleaseUpdate(
   };
 }
 
+export function formatStudentFacingContactLabel(
+  contact: { subjects?: readonly string[] | null } | null | undefined,
+  lang: 'ar' | 'en' | 'ku' = 'ar'
+): string {
+  const cleanSubjects = Array.isArray(contact?.subjects)
+    ? contact.subjects.map((s) => String(s || '').trim()).filter(Boolean)
+    : [];
+
+  if (cleanSubjects.length > 0) {
+    if (lang === 'en') {
+      return `Subject Teacher — ${cleanSubjects.join(', ')}`;
+    }
+    if (lang === 'ku') {
+      return `مامۆستای وانە — ${cleanSubjects.join('، ')}`;
+    }
+    return `مدرس المادة — ${cleanSubjects.join('، ')}`;
+  }
+
+  if (lang === 'en') return 'School Administration';
+  if (lang === 'ku') return 'کارگێڕی قوتابخانە';
+  return 'إدارة المدرسة';
+}
+
+export function formatStudentFacingThreadLabel(
+  matchedContact: { subjects?: readonly string[] | null } | null | undefined,
+  fallbackSubject: string | null | undefined,
+  lang: 'ar' | 'en' | 'ku' = 'ar'
+): string {
+  if (matchedContact) {
+    return formatStudentFacingContactLabel(matchedContact, lang);
+  }
+  const cleanFallbackSubject = String(fallbackSubject ?? '').trim();
+  if (cleanFallbackSubject) {
+    return formatStudentFacingContactLabel({ subjects: [cleanFallbackSubject] }, lang);
+  }
+  return formatStudentFacingContactLabel({ subjects: [] }, lang);
+}
+
+
 
 
 

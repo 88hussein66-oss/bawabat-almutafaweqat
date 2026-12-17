@@ -25,6 +25,8 @@ import {
   findUsernameConflicts,
   formatBirthDateIso,
   formatFileSize,
+  formatStudentFacingContactLabel,
+  formatStudentFacingThreadLabel,
   generateReadableStudentPassword,
   generateShortRandomStudentUsername,
   generateShortRandomUsernameSuggestions,
@@ -1475,6 +1477,36 @@ test('evaluatePublicReleaseUpdate and getDefaultPublicSchoolConfig track OTA ver
     { hasUpdate: false, nextBaselineCodeToPersist: null }
   );
 });
+
+test('formatStudentFacingContactLabel and formatStudentFacingThreadLabel hide admin names and role titles', () => {
+  assert.equal(
+    formatStudentFacingContactLabel({ subjects: ['التربية الإسلامية'] }, 'ar'),
+    'مدرس المادة — التربية الإسلامية'
+  );
+  assert.equal(
+    formatStudentFacingContactLabel({ subjects: [] }, 'ar'),
+    'إدارة المدرسة'
+  );
+  assert.equal(
+    formatStudentFacingContactLabel({ subjects: ['Mathematics'] }, 'en'),
+    'Subject Teacher — Mathematics'
+  );
+  assert.equal(
+    formatStudentFacingContactLabel({ subjects: [] }, 'en'),
+    'School Administration'
+  );
+  assert.equal(
+    formatStudentFacingThreadLabel(undefined, 'التربية الإسلامية', 'ar'),
+    'مدرس المادة — التربية الإسلامية'
+  );
+  assert.equal(
+    formatStudentFacingThreadLabel(undefined, '', 'ar'),
+    'إدارة المدرسة'
+  );
+  const arLabel = formatStudentFacingContactLabel({ subjects: [] }, 'ar');
+  assert.equal(/مشرف رئيسي|الأدمن الرئيسي/.test(arLabel), false);
+});
+
 
 
 

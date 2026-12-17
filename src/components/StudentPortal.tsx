@@ -58,6 +58,8 @@ import {
   countUnreadNotices,
   formatBirthDateIso,
   formatFileSize,
+  formatStudentFacingContactLabel,
+  formatStudentFacingThreadLabel,
   getDaysInGregorianMonth,
   getDaysUntilExam,
   getFullDailyZodiacBulletin,
@@ -97,7 +99,6 @@ import {
   formatTemplate,
   getLocalizedMonths,
   getLocalizedZodiacDetails,
-  localizeAdminRole,
   localizeDayOfWeek,
   localizePerformanceLabel,
   type AppLanguage,
@@ -287,12 +288,35 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     };
   }, [studentId, initialGradeLevel, initialSection, syncNonce]);
 
-  useEffect(() => {
-    const contacts = portal?.adminContacts ?? [];
-    if (contacts.length > 0 && !contacts.some((c) => c.id === msgRecipientId)) {
-      setMsgRecipientId(contacts[0].id);
+  const adminContacts = useMemo(() => portal?.adminContacts ?? [], [portal?.adminContacts]);
+  const studentSelectContacts = useMemo(() => {
+    const result: typeof adminContacts = [];
+    let hasGeneralAdmin = false;
+    const sorted = [...adminContacts].sort((a, b) => {
+      const aHasSubj = a.subjects.some((s) => s.trim().length > 0) ? 1 : 0;
+      const bHasSubj = b.subjects.some((s) => s.trim().length > 0) ? 1 : 0;
+      if (aHasSubj !== bHasSubj) return bHasSubj - aHasSubj; // Subject teachers first, then general administration
+      return (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0);
+    });
+    for (const c of sorted) {
+      const hasSubj = c.subjects.some((s) => s.trim().length > 0);
+      if (!hasSubj) {
+        if (hasGeneralAdmin) continue;
+        hasGeneralAdmin = true;
+      }
+      result.push(c);
     }
-  }, [portal?.adminContacts, msgRecipientId]);
+    return result;
+  }, [adminContacts]);
+
+  useEffect(() => {
+    if (
+      studentSelectContacts.length > 0 &&
+      !studentSelectContacts.some((c) => c.id === msgRecipientId)
+    ) {
+      setMsgRecipientId(studentSelectContacts[0].id);
+    }
+  }, [studentSelectContacts, msgRecipientId]);
 
   useEffect(() => {
     if (activeTab !== 'messages' || !portal?.directMessages) return;
@@ -451,7 +475,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     setZoomScheduleImage(null);
   };
 
-  const adminContacts = useMemo(() => portal?.adminContacts ?? [], [portal?.adminContacts]);
   const directMessages = useMemo(
     () =>
       (portal?.directMessages ?? []).filter(
@@ -491,11 +514,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, [directMessages]);
 
   const openMessageAboutGrade = (subject: string, createdByAdminId?: string | null) => {
-    const fallbackAdminId = adminContacts[0]?.id ?? '';
-    const targetId =
-      createdByAdminId && adminContacts.some((c) => c.id === createdByAdminId)
+    const subjectMatch = studentSelectContacts.find((c) =>
+      c.subjects.some((s) => s.trim() === subject.trim())
+    );
+    const exactMatch =
+      createdByAdminId && studentSelectContacts.some((c) => c.id === createdByAdminId)
         ? createdByAdminId
-        : fallbackAdminId;
+        : null;
+    const fallbackAdminId = studentSelectContacts[0]?.id ?? '';
+    const targetId = exactMatch ?? subjectMatch?.id ?? fallbackAdminId;
     setMsgRecipientId(targetId);
     setMsgSubject(subject);
     setMsgStatus(null);
@@ -508,7 +535,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     if (portal?.student.messagingBlocked) {
       setMsgStatus({
         type: 'err',
-        text: 'تم إيقاف ميزة المراسلة لهذا الحساب من قبل إدارة المدرسة أو المشرف.',
+        text: t.messagesBlockedTitle,
       });
       return;
     }
@@ -537,7 +564,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setMsgBody('');
       setMsgStatus({
         type: 'ok',
-        text: formatTemplate(t.msgSentOk, { name: targetContact.displayName }),
+        text: formatTemplate(t.msgSentOk, {
+          name: formatStudentFacingContactLabel(targetContact, language),
+        }),
       });
     } catch (err) {
       setMsgStatus({
@@ -1021,60 +1050,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       <div className="relative z-10 max-w-6xl mx-auto px-3 sm:px-6 pt-4 sm:pt-5 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Desktop Sidebar Navigation (Start/Right in RTL, Profile Tab FIRST at Top) */}
         <aside className={`hidden lg:block lg:col-span-3 backdrop-blur-xs border rounded-2xl p-3.5 sticky top-20 ${seasonalTheme.cardSurface}`}>
-          {/* Student Avatar Profile Card (Desktop: Name & Grade stacked directly below avatar) */}
-          <div className={`p-3.5 mb-3.5 rounded-xl border space-y-3 ${seasonalTheme.softPanel}`}>
-            <div className="flex flex-col items-center text-center gap-2">
-              <StudentAvatar
-                avatarUrl={effectiveAvatarUrl}
-                fullName={portal.student.fullName}
-                token={token}
-                size="lg"
-              />
-              <div className="min-w-0 w-full space-y-0.5">
-                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug break-words">
-                  {portal.student.fullName}
-                </p>
-                <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
-                  {portal.student.gradeLevel} · {portal.student.section}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={avatarBusy}
-                onClick={() => avatarInputRef.current?.click()}
-                className={`flex-1 min-h-[38px] px-3 rounded-lg text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
-              >
-                <Camera className="w-4 h-4" />
-                <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
-              </button>
-              {effectiveAvatarUrl && (
-                <button
-                  type="button"
-                  disabled={avatarBusy}
-                  onClick={() => void handleRemoveAvatar()}
-                  aria-label={t.avatarRemoveAria}
-                  className="min-w-[38px] min-h-[38px] px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-            {avatarFeedback && (
-              <p
-                role="status"
-                className={`text-xs sm:text-sm font-semibold ${
-                  avatarFeedback.type === 'ok'
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : 'text-red-700 dark:text-red-400'
-                }`}
-              >
-                {avatarFeedback.text}
-              </p>
-            )}
-          </div>
-
           <nav className="space-y-1.5" aria-label={t.tabProfile}>
             <button
               type="button"
@@ -1214,67 +1189,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
         {/* Main Content Area */}
         <main className="lg:col-span-9 space-y-5">
-          {/* Mobile Profile Avatar Strip (hidden when profile hero card is visible so info stays cleanly below avatar once) */}
-          {activeTab !== 'profile' && (
-            <div className={`lg:hidden backdrop-blur-xs border rounded-2xl p-4 flex flex-col items-center text-center gap-2.5 ${seasonalTheme.cardSurface}`}>
-              <StudentAvatar
-                avatarUrl={effectiveAvatarUrl}
-                fullName={portal.student.fullName}
-                token={token}
-                size="lg"
-              />
-              <div className="min-w-0 w-full space-y-0.5">
-                <p className="text-base font-extrabold text-slate-900 dark:text-slate-100 leading-snug break-words">
-                  {portal.student.fullName}
-                </p>
-                <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
-                  {portal.student.gradeLevel} · {portal.student.section}
-                </p>
-              </div>
-              <div className="flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={avatarBusy}
-                  onClick={() => avatarInputRef.current?.click()}
-                  className={`min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-bold disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer transition ${seasonalTheme.primaryBtn}`}
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>{avatarBusy ? t.avatarUploading : effectiveAvatarUrl ? t.avatarChange : t.avatarAdd}</span>
-                </button>
-                {effectiveAvatarUrl && (
-                  <button
-                    type="button"
-                    disabled={avatarBusy}
-                    onClick={() => void handleRemoveAvatar()}
-                    aria-label={t.avatarRemoveAria}
-                    className="min-w-[38px] min-h-[38px] rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 flex items-center justify-center cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-              {avatarFeedback && (
-                <p
-                  role="status"
-                  className={`w-full text-xs sm:text-sm font-semibold ${
-                    avatarFeedback.type === 'ok'
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-red-700 dark:text-red-400'
-                  }`}
-                >
-                  {avatarFeedback.text}
-                </p>
-              )}
-            </div>
-          )}
-
-          <BirthdayCelebrationsBoard
-            viewerRole="student"
-            viewerName={portal.student.fullName}
-            viewerGradeInfo={`${portal.student.gradeLevel} · ${portal.student.section}`}
-            viewerStudentId={portal.student.id}
-            schoolId={portal.student.schoolId}
-          />
 
           {/* PRIVATE LEVELS & GRADES (ACCOUNT OWNER ONLY) */}
           {activeTab === 'grades' && (
@@ -1448,21 +1362,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                   : t.termShort}
                               </span>
                             </div>
-                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                              <span>{g.term}</span>
-                              {g.createdByAdminName && (
-                                <>
-                                  <span aria-hidden="true"> · </span>
-                                  <span>{t.supervisedByPrefix} {g.createdByAdminName}</span>
-                                </>
-                              )}
-                              {g.teacherNote && (
-                                <>
-                                  <span aria-hidden="true"> · </span>
-                                  <span>{g.teacherNote}</span>
-                                </>
-                              )}
-                            </p>
+                            {(g.term || g.teacherNote) && (
+                              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                <span>{g.term}</span>
+                                {g.teacherNote && (
+                                  <>
+                                    <span aria-hidden="true"> · </span>
+                                    <span>{g.teacherNote}</span>
+                                  </>
+                                )}
+                              </p>
+                            )}
                             {adminContacts.length > 0 && !portal.student.messagingBlocked && (
                               <div className="mt-2">
                                 <button
@@ -1955,16 +1865,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           onChange={(e) => setMsgRecipientId(e.target.value)}
                           className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
                         >
-                          {adminContacts.map((c) => {
-                            const subjLabel =
-                              c.subjects.length > 0 ? ` — ${c.subjects.join(', ')}` : '';
-                            return (
-                              <option key={c.id} value={c.id}>
-                                {c.displayName} ({localizeAdminRole(c.roleLevel, language, c.isPrimary)})
-                                {subjLabel}
-                              </option>
-                            );
-                          })}
+                          {studentSelectContacts.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {formatStudentFacingContactLabel(c, language)}
+                            </option>
+                          ))}
                         </select>
                       </div>
 
@@ -2059,16 +1964,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </p>
                 ) : (
                   <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {groupedDirectThreads.map((thread) => (
+                    {groupedDirectThreads.map((thread) => {
+                      const matchedContact = adminContacts.find((c) => c.id === thread.adminId);
+                      const latestMsgWithSubject = thread.messages.find((item) => item.subject?.trim());
+                      const threadDisplayLabel = formatStudentFacingThreadLabel(
+                        matchedContact,
+                        latestMsgWithSubject?.subject,
+                        language
+                      );
+                      return (
                       <div key={thread.adminId} className="p-4 sm:px-5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <UserCheck className="w-4 h-4 text-[#0F4C81] dark:text-sky-400" />
                             <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-                              {thread.adminName}
-                            </span>
-                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                              · {localizeAdminRole(thread.adminRole, language)}
+                              {threadDisplayLabel}
                             </span>
                           </div>
                           {!portal.student.messagingBlocked && (
@@ -2106,7 +2016,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                   <span className="font-bold text-slate-800 dark:text-slate-200">
                                     {isFromStudent
                                       ? t.yourMessageLabel
-                                      : `${t.replyFromPrefix} ${m.senderDisplayName}`}
+                                      : `${t.replyFromPrefix} ${threadDisplayLabel}`}
                                     {m.subject ? ` · ${m.subject}` : ''}
                                   </span>
                                   <span className="font-mono-num">
@@ -2225,7 +2135,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           })}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -2262,7 +2173,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </button>
                   </div>
 
-                  <div className="space-y-1 min-w-0 max-w-full">
+                  <div className="space-y-1.5 min-w-0 max-w-full">
                     <h1
                       id="student-profile-heading"
                       className="text-lg sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 leading-snug break-words [text-wrap:balance]"
@@ -2271,6 +2182,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </h1>
                     <p className={`text-sm sm:text-base font-bold ${seasonalTheme.accentText}`}>
                       {portal.student.gradeLevel} · {portal.student.section}
+                    </p>
+                    <p
+                      data-testid="student-private-account-note"
+                      className="inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-300 leading-relaxed [text-wrap:balance] pt-0.5"
+                    >
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t.profilePrivateAccountNote}</span>
                     </p>
                   </div>
 
@@ -2446,6 +2364,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 </form>
               </div>
+
+              <BirthdayCelebrationsBoard
+                viewerRole="student"
+                viewerName={portal.student.fullName}
+                viewerGradeInfo={`${portal.student.gradeLevel} · ${portal.student.section}`}
+                viewerStudentId={portal.student.id}
+                schoolId={portal.student.schoolId}
+              />
 
               {!birthInsights ? (
                 <div className={`border rounded-2xl p-6 sm:p-8 text-center space-y-3 ${seasonalTheme.cardSurface}`}>
