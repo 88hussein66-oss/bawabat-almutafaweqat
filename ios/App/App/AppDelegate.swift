@@ -174,7 +174,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         totalBytesExpectedToWrite: Int64
     ) {
         let now = Date().timeIntervalSince1970
-        if now - lastNotifyTime < 0.12 {
+        if now - lastNotifyTime < 0.1 {
             return
         }
         lastNotifyTime = now
@@ -202,6 +202,20 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             activeCall = nil
             downloadSession?.invalidateAndCancel()
             downloadSession = nil
+        }
+
+        if let httpResponse = downloadTask.response as? HTTPURLResponse {
+            if httpResponse.statusCode < 200 || httpResponse.statusCode >= 300 {
+                emitProgress(stage: "error", percent: 0, bytesRead: 0, totalBytes: -1)
+                currentCall?.reject("تعذر تنزيل التحديث مباشرة في الوقت الحالي.")
+                return
+            }
+            if let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+               contentType.contains("text/html") {
+                emitProgress(stage: "error", percent: 0, bytesRead: 0, totalBytes: -1)
+                currentCall?.reject("تعذر تنزيل ملف التحديث من المصدر الحالي.")
+                return
+            }
         }
 
         do {

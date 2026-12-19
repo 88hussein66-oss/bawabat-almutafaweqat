@@ -137,6 +137,11 @@ public class NativeUpdaterPlugin extends Plugin {
                     break;
                 }
 
+                String contentType = conn.getContentType();
+                if (contentType != null && contentType.toLowerCase().contains("text/html")) {
+                    throw new IllegalStateException("تعذر تنزيل ملف التحديث من المصدر الحالي.");
+                }
+
                 long totalBytes = conn.getContentLengthLong();
                 long downloaded = 0L;
                 long lastNotifyAt = 0L;
@@ -151,7 +156,7 @@ public class NativeUpdaterPlugin extends Plugin {
                         output.write(buffer, 0, read);
                         downloaded += read;
                         long now = System.currentTimeMillis();
-                        if (now - lastNotifyAt >= 120L) {
+                        if (now - lastNotifyAt >= 100L) {
                             lastNotifyAt = now;
                             int pct = totalBytes > 0
                                 ? (int) Math.min(99L, Math.round((downloaded * 100.0) / totalBytes))
@@ -168,6 +173,13 @@ public class NativeUpdaterPlugin extends Plugin {
                     //noinspection ResultOfMethodCallIgnored
                     tmpFile.delete();
                     throw new IllegalStateException("الملف الذي تم تنزيله غير صالح للتثبيت.");
+                }
+
+                String archiveError = validateArchiveForInPlaceUpgrade(context, tmpFile);
+                if (archiveError != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                    throw new IllegalStateException(archiveError);
                 }
 
                 if (finalApk.exists()) {
@@ -200,7 +212,12 @@ public class NativeUpdaterPlugin extends Plugin {
                     tmpFile.delete();
                 }
                 emitProgress("error", 0, 0L, -1L);
-                call.reject("تعذر تنزيل حزمة التحديث مباشرة، يرجى المحاولة مرة أخرى.", ex);
+                String errMsg = ex.getMessage();
+                if (errMsg != null && errMsg.matches(".*[\\u0600-\\u06FF].*")) {
+                    call.reject(errMsg, ex);
+                } else {
+                    call.reject("تعذر تنزيل التحديث مباشرة، يرجى المحاولة مرة أخرى.", ex);
+                }
             } finally {
                 if (conn != null) {
                     conn.disconnect();
@@ -268,6 +285,34 @@ public class NativeUpdaterPlugin extends Plugin {
             return read == 2 && header[0] == 0x50 && header[1] == 0x4B; // 'P' 'K' ZIP/APK magic
         } catch (Exception ignored) {
             return false;
+        }
+    }
+
+    private String validateArchiveForInPlaceUpgrade(Context context, File apkFile) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            String installedPkg = context.getPackageName();
+            PackageInfo installedInfo = pm.getPackageInfo(installedPkg, 0);
+            long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? installedInfo.getLongVersionCode()
+                : installedInfo.versionCode;
+
+            PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            if (archiveInfo == null || archiveInfo.packageName == null) {
+                return null;
+            }
+            if (!installedPkg.equals(archiveInfo.packageName)) {
+                return "ملف التحديث لا يطابق التطبيق الحالي، تم إلغاء التثبيت حفاظاً على بياناتك.";
+            }
+            long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? archiveInfo.getLongVersionCode()
+                : archiveInfo.versionCode;
+            if (archiveCode <= installedCode) {
+                return "الإصدار المثبت حالياً أحدث من أو مطابق للتحديث المتاح.";
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
         }
     }
 

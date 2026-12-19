@@ -306,9 +306,8 @@ export function useAppAutoUpdate() {
     };
   }, [isNativePlatform]);
 
-  // Periodically check GitHub Releases for newer APK / IPA builds when repo is known
+  // Periodically check server release proxy / GitHub Releases for newer APK / IPA builds
   useEffect(() => {
-    if (!repoUrls) return;
     let active = true;
 
     const checkGithubRelease = async (force = false) => {
@@ -350,7 +349,7 @@ export function useAppAutoUpdate() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
     };
-  }, [repoUrls]);
+  }, [repoUrls, publicConfig.releaseVersionCode]);
 
   // Combine cloud PublicSchoolConfig + GitHub Release metadata into update prompt state
   useEffect(() => {
@@ -364,6 +363,10 @@ export function useAppAutoUpdate() {
     }
 
     setHasBinaryUpdate(effectiveResolution.hasBinaryUpdate);
+
+    if (effectiveResolution.hasDataUpdate) {
+      window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
+    }
 
     if (effectiveResolution.hasUpdate) {
       setNextVersion(effectiveResolution.nextVersionLabel);
@@ -439,12 +442,6 @@ export function useAppAutoUpdate() {
           } else if (res.status === 'installer_launched') {
             setNeedsInstallPermission(false);
             waitingInstallPermissionRef.current = false;
-            if (latestReleaseCodeRef.current > 0) {
-              writeStorage(
-                APP_SEEN_RELEASE_CODE_STORAGE_KEY,
-                String(latestReleaseCodeRef.current)
-              );
-            }
             window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
           }
           return;
@@ -466,12 +463,6 @@ export function useAppAutoUpdate() {
             preferOtaManifest: effectiveResolution.iosSigned,
           });
           if (res.status === 'ota_manifest_launched' || res.status === 'ipa_share_opened') {
-            if (latestReleaseCodeRef.current > 0) {
-              writeStorage(
-                APP_SEEN_RELEASE_CODE_STORAGE_KEY,
-                String(latestReleaseCodeRef.current)
-              );
-            }
             window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
           }
           return;
@@ -835,7 +826,7 @@ export function useAppAutoUpdate() {
   }, [performSilentReload]);
 
   return {
-    updateAvailable: updateAvailable && !dismissed,
+    updateAvailable,
     isNativePlatform,
     hasBinaryUpdate,
     installing,

@@ -18,6 +18,7 @@ import {
   countUnreadDirectMessagesForStudent,
   countUnreadNotices,
   decodeSpreadsheetTextBuffer,
+  detectNewStudentNotifications,
   doesFileApplyToStudent,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
@@ -26,6 +27,8 @@ import {
   filterVisibleStudentDirectMessages,
   findUsernameConflicts,
   formatBirthDateIso,
+  formatDownloadBytesLabel,
+  formatDownloadProgressSummary,
   formatFileSize,
   formatStudentFacingContactLabel,
   formatStudentFacingThreadLabel,
@@ -51,6 +54,7 @@ import {
   isAllowedUploadFile,
   isBirthdayMatchingDate,
   isImageMimeType,
+  isNewerNativeVersionCode,
   isValidBirthDateParts,
   normalizeGithubRepoSlug,
   normalizeImportedGradeLevel,
@@ -59,6 +63,7 @@ import {
   parseGithubReleasePayload,
   parseGradeNumber,
   parseStudentImportRowsFromText,
+  parseStudentNotificationSnapshot,
   reconcileOnlineReleaseState,
   resolveEffectiveReleaseUpdate,
   resolveRealtimeSyncPlan,
@@ -66,6 +71,7 @@ import {
   sanitizeUserFacingErrorMessage,
   sealEndpointUrl,
   sealTransportEnvelope,
+  serializeStudentNotificationSnapshot,
   sha256HexSync,
   sortExams,
   sortNotices,
@@ -1123,6 +1129,16 @@ test('sanitizeUserFacingErrorMessage strips all Firebase, package ID, SHA-1, APK
   // Legitimate Arabic user-facing messages are preserved cleanly
   const friendly = 'هذا البريد الإلكتروني غير مسجل من قبل الإدارة أو المشرف.';
   assert.equal(sanitizeUserFacingErrorMessage(new Error(friendly), fallback), friendly);
+
+  const sessionExpiredMsg =
+    'انتهت صلاحية جلسة الإدارة أو تم تغيير بيانات الدخول. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة.';
+  assert.equal(
+    sanitizeUserFacingErrorMessage(new Error(sessionExpiredMsg), fallback),
+    sessionExpiredMsg
+  );
+
+  const offlineMsg = 'لا يوجد اتصال بالإنترنت حالياً، يرجى التحقق من الاتصال والمحاولة مرة أخرى.';
+  assert.equal(sanitizeUserFacingErrorMessage(new Error(offlineMsg), fallback), offlineMsg);
 });
 
 test('birthdate validation, exact age, next birthday countdown, and leap-day handling', () => {
@@ -1649,6 +1665,283 @@ test('resolveEffectiveReleaseUpdate detects newer GitHub APK/IPA builds on nativ
   });
   assert.equal(upToDate.hasUpdate, false);
   assert.equal(upToDate.hasBinaryUpdate, false);
+});
+
+test('detectNewStudentNotifications stays silent on initial baseline and detects notices, own grades, and schedule updates without duplicates', () => {
+  const baseStudent = {
+    id: 'student-1',
+    adminId: 'admin-1',
+    schoolId: 'school-1',
+    schoolName: 'ثانوية المتفوقات الثانية',
+    fullName: 'نور الهدى علي',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+    parentPhone: '',
+    notes: '',
+    createdAt: '2026-09-01T08:00:00Z',
+    updatedAt: '2026-09-01T08:00:00Z',
+  };
+
+  const basePortal = {
+    student: baseStudent,
+    grades: [
+      {
+        id: 'g-1',
+        studentId: 'student-1',
+        subject: 'الرياضيات',
+        score: 90,
+        maxScore: 100,
+        term: 'الفصل الأول',
+        teacherNote: 'ممتاز',
+        updatedAt: '2026-10-01T08:00:00Z',
+      },
+    ],
+    weeklySchedule: [
+      {
+        id: 'sch-1',
+        studentId: 'student-1',
+        dayOfWeek: 'الأحد' as const,
+        periodOrder: 1,
+        startTime: '08:00',
+        endTime: '08:45',
+        subject: 'الفيزياء',
+        teacherName: 'الإدارة',
+        room: '1',
+      },
+    ],
+    scheduleImages: [
+      {
+        id: 'img-1',
+        schoolId: 'school-1',
+        targetScope: 'section' as const,
+        targetGrade: 'الثاني المتوسط',
+        targetSection: 'شعبة أ',
+        targetStudentId: null,
+        title: 'جدول الأحد',
+        originalName: 'sun.png',
+        mimeType: 'image/png',
+        fileSize: 1024,
+        createdAt: '2026-10-01T08:00:00Z',
+      },
+    ],
+    notices: [
+      {
+        id: 'n-1',
+        studentId: 'student-1',
+        title: 'تبليغ سابق',
+        body: 'نص',
+        priority: 'normal' as const,
+        isRead: false,
+        createdAt: '2026-10-01T08:00:00Z',
+      },
+    ],
+  };
+
+  const initial = detectNewStudentNotifications(null, basePortal, '2026-10-02T08:00:00Z');
+  assert.equal(initial.alerts.length, 0);
+
+  const same = detectNewStudentNotifications(
+    initial.nextSnapshot,
+    basePortal,
+    '2026-10-02T08:01:00Z'
+  );
+  assert.equal(same.alerts.length, 0);
+
+  const withNewNotice = detectNewStudentNotifications(
+    same.nextSnapshot,
+    {
+      ...basePortal,
+      notices: [
+        ...basePortal.notices,
+        {
+          id: 'n-2',
+          studentId: 'student-1',
+          title: 'عطلة رسمية غداً',
+          body: 'بمناسبة اليوم الوطني',
+          priority: 'important' as const,
+          isRead: false,
+          createdAt: '2026-10-02T09:00:00Z',
+        },
+      ],
+    },
+    '2026-10-02T09:00:00Z'
+  );
+  assert.equal(withNewNotice.alerts.length, 1);
+  assert.equal(withNewNotice.alerts[0].type, 'notice');
+  assert.equal(withNewNotice.alerts[0].targetTab, 'notices');
+  assert.equal(withNewNotice.alerts[0].message, 'عطلة رسمية غداً');
+
+  const withGradeUpdate = detectNewStudentNotifications(
+    withNewNotice.nextSnapshot,
+    {
+      ...basePortal,
+      notices: [
+        ...basePortal.notices,
+        {
+          id: 'n-2',
+          studentId: 'student-1',
+          title: 'عطلة رسمية غداً',
+          body: 'بمناسبة اليوم الوطني',
+          priority: 'important' as const,
+          isRead: false,
+          createdAt: '2026-10-02T09:00:00Z',
+        },
+      ],
+      grades: [
+        { ...basePortal.grades[0], score: 98, updatedAt: '2026-10-02T10:00:00Z' },
+        {
+          id: 'g-other',
+          studentId: 'student-2',
+          subject: 'الكيمياء',
+          score: 77,
+          maxScore: 100,
+          term: 'الفصل الأول',
+          teacherNote: '',
+          updatedAt: '2026-10-02T10:00:00Z',
+        },
+      ],
+    },
+    '2026-10-02T10:00:00Z'
+  );
+  assert.equal(withGradeUpdate.alerts.length, 1);
+  assert.equal(withGradeUpdate.alerts[0].type, 'grade');
+  assert.equal(withGradeUpdate.alerts[0].targetTab, 'grades');
+  assert.equal(withGradeUpdate.alerts[0].message, 'الرياضيات — 98/100');
+
+  const withScheduleUpdates = detectNewStudentNotifications(
+    withGradeUpdate.nextSnapshot,
+    {
+      ...basePortal,
+      notices: [
+        ...basePortal.notices,
+        {
+          id: 'n-2',
+          studentId: 'student-1',
+          title: 'عطلة رسمية غداً',
+          body: 'بمناسبة اليوم الوطني',
+          priority: 'important' as const,
+          isRead: false,
+          createdAt: '2026-10-02T09:00:00Z',
+        },
+      ],
+      grades: [{ ...basePortal.grades[0], score: 98, updatedAt: '2026-10-02T10:00:00Z' }],
+      weeklySchedule: [{ ...basePortal.weeklySchedule[0], subject: 'الأحياء' }],
+      scheduleImages: [
+        ...basePortal.scheduleImages,
+        {
+          id: 'img-2',
+          schoolId: 'school-1',
+          targetScope: 'section' as const,
+          targetGrade: 'الثاني المتوسط',
+          targetSection: 'شعبة أ',
+          targetStudentId: null,
+          title: 'جدول الامتحانات الشهري',
+          originalName: 'monthly.png',
+          mimeType: 'image/png',
+          fileSize: 2048,
+          createdAt: '2026-10-02T11:00:00Z',
+        },
+      ],
+    },
+    '2026-10-02T11:00:00Z'
+  );
+  assert.equal(withScheduleUpdates.alerts.length, 2);
+  assert.ok(withScheduleUpdates.alerts.every((a) => a.type === 'schedule'));
+  assert.ok(withScheduleUpdates.alerts.every((a) => a.targetTab === 'schedule'));
+
+  const switchedAccount = detectNewStudentNotifications(
+    withScheduleUpdates.nextSnapshot,
+    {
+      ...basePortal,
+      student: { ...baseStudent, id: 'student-99' },
+    },
+    '2026-10-02T12:00:00Z'
+  );
+  assert.equal(switchedAccount.alerts.length, 0);
+});
+
+test('resolveEffectiveReleaseUpdate prefers server-side proxied release URLs over raw GitHub URLs', () => {
+  const repoUrls = buildGithubReleaseAssetUrls('private-org/school-app')!;
+  const proxiedApk = 'https://portal.example.org/api/app/release/download/android?repo=private-org%2Fschool-app';
+  const proxiedIpa = 'https://portal.example.org/api/app/release/download/ios?repo=private-org%2Fschool-app';
+
+  const resolution = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 18,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 1,
+    publicConfig: {
+      releaseVersionCode: 2,
+      releaseVersionLabel: '1.0.19',
+      releaseTitle: 'تحديث جديد',
+      releaseNotes: 'مظهر جديد',
+      apkDownloadUrl: repoUrls.apkUrl,
+      iosDownloadUrl: repoUrls.ipaUrl,
+    },
+    githubRelease: {
+      versionCode: 19,
+      versionName: '1.0.19',
+      releaseTitle: 'تحديث مباشر',
+      releaseNotes: 'دون مسح البيانات',
+      apkUrl: proxiedApk,
+      ipaUrl: proxiedIpa,
+      iosPlistUrl: 'https://portal.example.org/api/app/release/ios-manifest.plist?repo=private-org%2Fschool-app',
+      iosSigned: false,
+      publishedAt: '2026-12-19T08:00:00Z',
+    },
+    repoUrls,
+  });
+
+  assert.equal(resolution.apkUrl, proxiedApk);
+  assert.equal(resolution.ipaUrl, proxiedIpa);
+  assert.equal(resolution.hasBinaryUpdate, true);
+  assert.equal(resolution.targetNativeVersionCode, 19);
+});
+
+test('persisted notification snapshot helpers survive restart and reject wrong student or invalid JSON', () => {
+  const snap = {
+    studentId: 'student-1',
+    unreadNoticeIds: ['n-1'],
+    gradeSignatures: { 'g-1': 'الرياضيات|90|100|الفصل الأول||2026-10-01' },
+    scheduleSignatures: { 's-1': 'الأحد|1|08:00|08:45|فيزياء|الإدارة|1' },
+    scheduleImageIds: ['img-1'],
+  };
+  const serialized = serializeStudentNotificationSnapshot(snap);
+  const restored = parseStudentNotificationSnapshot(serialized, 'student-1');
+  assert.deepEqual(restored, snap);
+  assert.equal(parseStudentNotificationSnapshot(serialized, 'student-2'), null);
+  assert.equal(parseStudentNotificationSnapshot('{bad json', 'student-1'), null);
+  assert.equal(parseStudentNotificationSnapshot(null, 'student-1'), null);
+});
+
+test('download progress formatters and monotonic native version comparison work accurately', () => {
+  assert.equal(formatDownloadBytesLabel(512 * 1024), '512 KB');
+  assert.equal(formatDownloadBytesLabel(12.5 * 1024 * 1024), '12.5 MB');
+  assert.equal(
+    formatDownloadProgressSummary({
+      bytesRead: 10 * 1024 * 1024,
+      totalBytes: 25 * 1024 * 1024,
+      percent: 40,
+    }),
+    '40% · 10.0 MB / 25.0 MB'
+  );
+  assert.equal(
+    formatDownloadProgressSummary({
+      bytesRead: 3.2 * 1024 * 1024,
+      totalBytes: -1,
+      percent: 0,
+    }),
+    '3.2 MB'
+  );
+  assert.equal(isNewerNativeVersionCode(18, 19), true);
+  assert.equal(isNewerNativeVersionCode(18, 18), false);
+  assert.equal(isNewerNativeVersionCode(18, 12), false);
+});
+
+test('sanitizeUserFacingErrorMessage keeps actionable admin re-login message intact', () => {
+  const msg =
+    'تعذر إتمام الحفظ بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.';
+  assert.equal(sanitizeUserFacingErrorMessage(new Error(msg), 'خطأ عام'), msg);
 });
 
 

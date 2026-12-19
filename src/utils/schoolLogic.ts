@@ -268,6 +268,7 @@ export interface StudentPortalData {
   adminContacts?: SchoolContactAdmin[];
   directMessages?: DirectMessageItem[];
   unreadDirectMessagesCount?: number;
+  hydrated?: boolean;
 }
 
 export interface StudentCredentialDirectoryItem {
@@ -3237,13 +3238,13 @@ export function resolveEffectiveReleaseUpdate(
 
   const gh = input.githubRelease;
   const apkUrl =
-    sanitizeHttpsSocialUrl(input.publicConfig.apkDownloadUrl) ||
     gh?.apkUrl ||
+    sanitizeHttpsSocialUrl(input.publicConfig.apkDownloadUrl) ||
     input.repoUrls?.apkUrl ||
     null;
   const ipaUrl =
-    sanitizeHttpsSocialUrl(input.publicConfig.iosDownloadUrl) ||
     gh?.ipaUrl ||
+    sanitizeHttpsSocialUrl(input.publicConfig.iosDownloadUrl) ||
     input.repoUrls?.ipaUrl ||
     null;
   const iosPlistUrl = gh?.iosPlistUrl || input.repoUrls?.iosPlistUrl || null;
@@ -3301,12 +3302,248 @@ export function resolveEffectiveReleaseUpdate(
   };
 }
 
+export type StudentNotificationAlertType = 'notice' | 'grade' | 'schedule';
 
+export interface StudentNotificationAlert {
+  id: string;
+  type: StudentNotificationAlertType;
+  title: string;
+  message: string;
+  targetTab: 'notices' | 'grades' | 'schedule';
+  createdAt: string;
+}
 
+export interface StudentNotificationSnapshot {
+  studentId: string;
+  unreadNoticeIds: string[];
+  gradeSignatures: Record<string, string>;
+  scheduleSignatures: Record<string, string>;
+  scheduleImageIds: string[];
+}
 
+export function detectNewStudentNotifications(
+  prevSnapshot: StudentNotificationSnapshot | null,
+  nextPortal: Pick<
+    StudentPortalData,
+    'student' | 'grades' | 'weeklySchedule' | 'scheduleImages' | 'notices'
+  >,
+  nowIso: string = new Date().toISOString()
+): { nextSnapshot: StudentNotificationSnapshot; alerts: StudentNotificationAlert[] } {
+  const studentId = nextPortal.student.id;
+  const unreadNotices = (nextPortal.notices ?? []).filter((n) => !n.isRead);
+  const ownGrades = (nextPortal.grades ?? []).filter(
+    (g) => !g.studentId || g.studentId === studentId
+  );
+  const scheduleItems = nextPortal.weeklySchedule ?? [];
+  const scheduleImages = nextPortal.scheduleImages ?? [];
 
+  const gradeSignatures: Record<string, string> = {};
+  for (const g of ownGrades) {
+    gradeSignatures[g.id] = [
+      g.subject,
+      String(g.score),
+      String(g.maxScore),
+      g.term,
+      g.teacherNote,
+      g.updatedAt,
+    ].join('|');
+  }
 
+  const scheduleSignatures: Record<string, string> = {};
+  for (const s of scheduleItems) {
+    scheduleSignatures[s.id] = [
+      s.dayOfWeek,
+      String(s.periodOrder),
+      s.startTime,
+      s.endTime,
+      s.subject,
+      s.teacherName,
+      s.room,
+    ].join('|');
+  }
 
+  const nextSnapshot: StudentNotificationSnapshot = {
+    studentId,
+    unreadNoticeIds: unreadNotices.map((n) => n.id),
+    gradeSignatures,
+    scheduleSignatures,
+    scheduleImageIds: scheduleImages.map((img) => img.id),
+  };
 
+  if (!prevSnapshot || prevSnapshot.studentId !== studentId) {
+    return { nextSnapshot, alerts: [] };
+  }
 
+  const alerts: StudentNotificationAlert[] = [];
+  const prevUnreadNoticeSet = new Set(prevSnapshot.unreadNoticeIds);
+  const prevScheduleImageSet = new Set(prevSnapshot.scheduleImageIds);
 
+  for (const n of unreadNotices) {
+    if (!prevUnreadNoticeSet.has(n.id)) {
+      alerts.push({
+        id: `notice:${n.id}`,
+        type: 'notice',
+        title: 'تبليغ جديد من الإدارة',
+        message: (n.title || n.body || 'وصل تبليغ جديد إلى حسابكِ').trim(),
+        targetTab: 'notices',
+        createdAt: n.createdAt || nowIso,
+      });
+    }
+  }
+
+  for (const g of ownGrades) {
+    const prevSig = prevSnapshot.gradeSignatures[g.id];
+    const nextSig = gradeSignatures[g.id];
+    if (prevSig === undefined) {
+      alerts.push({
+        id: `grade:new:${g.id}:${nextSig}`,
+        type: 'grade',
+        title: 'تمت إضافة درجة جديدة',
+        message: `${g.subject} — ${g.score}/${g.maxScore}`,
+        targetTab: 'grades',
+        createdAt: g.updatedAt || nowIso,
+      });
+    } else if (prevSig !== nextSig) {
+      alerts.push({
+        id: `grade:upd:${g.id}:${nextSig}`,
+        type: 'grade',
+        title: 'تم تحديث درجة دراسية',
+        message: `${g.subject} — ${g.score}/${g.maxScore}`,
+        targetTab: 'grades',
+        createdAt: g.updatedAt || nowIso,
+      });
+    }
+  }
+
+  for (const s of scheduleItems) {
+    const prevSig = prevSnapshot.scheduleSignatures[s.id];
+    const nextSig = scheduleSignatures[s.id];
+    if (prevSig === undefined) {
+      alerts.push({
+        id: `schedule:new:${s.id}:${nextSig}`,
+        type: 'schedule',
+        title: 'تمت إضافة حصة في الجدول',
+        message: `${s.subject} · ${s.dayOfWeek}`,
+        targetTab: 'schedule',
+        createdAt: nowIso,
+      });
+    } else if (prevSig !== nextSig) {
+      alerts.push({
+        id: `schedule:upd:${s.id}:${nextSig}`,
+        type: 'schedule',
+        title: 'تم تحديث الجدول الدراسي',
+        message: `${s.subject} · ${s.dayOfWeek}`,
+        targetTab: 'schedule',
+        createdAt: nowIso,
+      });
+    }
+  }
+
+  for (const img of scheduleImages) {
+    if (!prevScheduleImageSet.has(img.id)) {
+      alerts.push({
+        id: `schedule-img:${img.id}`,
+        type: 'schedule',
+        title: 'تمت إضافة صورة جدول جديدة',
+        message: (img.title || img.originalName || 'جدول دراسي جديد').trim(),
+        targetTab: 'schedule',
+        createdAt: img.createdAt || nowIso,
+      });
+    }
+  }
+
+  return { nextSnapshot, alerts };
+}
+
+export const STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX =
+  'mutafawiqat_student_notif_snapshot_v1:';
+
+export function parseStudentNotificationSnapshot(
+  raw: string | null | undefined,
+  expectedStudentId: string
+): StudentNotificationSnapshot | null {
+  if (!raw || !expectedStudentId) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StudentNotificationSnapshot>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.studentId !== expectedStudentId) return null;
+    const unreadNoticeIds = Array.isArray(parsed.unreadNoticeIds)
+      ? parsed.unreadNoticeIds.filter((id): id is string => typeof id === 'string').slice(0, 300)
+      : [];
+    const scheduleImageIds = Array.isArray(parsed.scheduleImageIds)
+      ? parsed.scheduleImageIds.filter((id): id is string => typeof id === 'string').slice(0, 200)
+      : [];
+    const normalizeRecord = (value: unknown): Record<string, string> => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof k === 'string' && typeof v === 'string') {
+          out[k] = v;
+        }
+      }
+      return out;
+    };
+    return {
+      studentId: expectedStudentId,
+      unreadNoticeIds,
+      gradeSignatures: normalizeRecord(parsed.gradeSignatures),
+      scheduleSignatures: normalizeRecord(parsed.scheduleSignatures),
+      scheduleImageIds,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeStudentNotificationSnapshot(
+  snapshot: StudentNotificationSnapshot
+): string {
+  return JSON.stringify({
+    studentId: snapshot.studentId,
+    unreadNoticeIds: snapshot.unreadNoticeIds.slice(0, 300),
+    gradeSignatures: snapshot.gradeSignatures,
+    scheduleSignatures: snapshot.scheduleSignatures,
+    scheduleImageIds: snapshot.scheduleImageIds.slice(0, 200),
+  });
+}
+
+export function formatDownloadBytesLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  return `${kb} KB`;
+}
+
+export function formatDownloadProgressSummary(input: {
+  bytesRead: number;
+  totalBytes: number;
+  percent: number;
+}): string {
+  const safeRead = Number.isFinite(input.bytesRead) && input.bytesRead > 0 ? input.bytesRead : 0;
+  const safeTotal = Number.isFinite(input.totalBytes) && input.totalBytes > 0 ? input.totalBytes : -1;
+  const safePct = Number.isFinite(input.percent)
+    ? Math.max(0, Math.min(100, Math.round(input.percent)))
+    : 0;
+
+  if (safeTotal > 0) {
+    const computedPct = safePct > 0 ? safePct : Math.min(99, Math.round((safeRead * 100) / safeTotal));
+    return `${computedPct}% · ${formatDownloadBytesLabel(safeRead)} / ${formatDownloadBytesLabel(safeTotal)}`;
+  }
+  if (safeRead > 0) {
+    return formatDownloadBytesLabel(safeRead);
+  }
+  if (safePct > 0) {
+    return `${safePct}%`;
+  }
+  return '';
+}
+
+export function isNewerNativeVersionCode(
+  installedVersionCode: number,
+  candidateVersionCode: number
+): boolean {
+  const installed = Number.isFinite(installedVersionCode) ? Math.floor(installedVersionCode) : 0;
+  const candidate = Number.isFinite(candidateVersionCode) ? Math.floor(candidateVersionCode) : 0;
+  return candidate > installed && candidate >= 1;
+}

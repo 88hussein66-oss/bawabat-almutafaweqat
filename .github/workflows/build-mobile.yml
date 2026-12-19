@@ -44,7 +44,8 @@ jobs:
 
       - name: Compute release version metadata
         run: |
-          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          BASE_CODE="${{ vars.APP_VERSION_CODE_BASE || 18 }}"
+          APP_VER_CODE=$(( BASE_CODE + ${GITHUB_RUN_NUMBER:-1} ))
           APP_VER_NAME="1.0.${APP_VER_CODE}"
           echo "APP_VER_CODE=${APP_VER_CODE}" >> "$GITHUB_ENV"
           echo "APP_VER_NAME=${APP_VER_NAME}" >> "$GITHUB_ENV"
@@ -123,7 +124,8 @@ jobs:
 
       - name: Compute release version metadata
         run: |
-          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          BASE_CODE="${{ vars.APP_VERSION_CODE_BASE || 18 }}"
+          APP_VER_CODE=$(( BASE_CODE + ${GITHUB_RUN_NUMBER:-1} ))
           APP_VER_NAME="1.0.${APP_VER_CODE}"
           echo "APP_VER_CODE=${APP_VER_CODE}" >> "$GITHUB_ENV"
           echo "APP_VER_NAME=${APP_VER_NAME}" >> "$GITHUB_ENV"
@@ -246,7 +248,8 @@ jobs:
         env:
           REPO_SLUG: ${{ github.repository }}
         run: |
-          APP_VER_CODE=$(( ${GITHUB_RUN_NUMBER:-1} + 2 ))
+          BASE_CODE="${{ vars.APP_VERSION_CODE_BASE || 18 }}"
+          APP_VER_CODE=$(( BASE_CODE + ${GITHUB_RUN_NUMBER:-1} ))
           APP_VER_NAME="1.0.${APP_VER_CODE}"
           IOS_SIGNED="false"
           if [ -f release-assets/ios-signed.txt ]; then

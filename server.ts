@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
@@ -94,8 +96,11 @@ import {
   type AdminRoleLevel,
   buildWebAppManifestPayload,
   type BulkStudentImportRow,
+  CANONICAL_ANDROID_APK_ASSET,
+  CANONICAL_IOS_IPA_ASSET,
   CANONICAL_PACKAGE_ID,
   CANONICAL_PACKAGE_NAME,
+  CANONICAL_RELEASE_MANIFEST_ASSET,
   CANONICAL_SCHOOL_NAME,
   DAYS_ORDER,
   type DayOfWeek,
@@ -110,6 +115,8 @@ import {
   MAX_AVATAR_FILE_BYTES,
   MAX_UPLOAD_FILE_BYTES,
   type NoticePriority,
+  normalizeGithubRepoSlug,
+  parseGithubReleasePayload,
   parseGradeNumber,
   parseStudentImportRowsFromText,
   type ScheduleScope,
@@ -978,6 +985,319 @@ async function startServer(): Promise<void> {
       clearInterval(heartbeat);
       remove();
     });
+  });
+
+  // Server-side private/public GitHub Releases proxy (keeps GITHUB_TOKEN strictly server-side)
+  const resolveGithubProxyTarget = (req: Request): { repoSlug: string; token: string } | null => {
+    const token = (process.env.GITHUB_TOKEN ?? '').trim();
+    const configuredRepo = normalizeGithubRepoSlug(process.env.GITHUB_REPO ?? '');
+    const queryRepoRaw = typeof req.query.repo === 'string' ? req.query.repo : '';
+    const requestedRepo = normalizeGithubRepoSlug(queryRepoRaw);
+
+    if (configuredRepo) {
+      // Never forward a server GITHUB_TOKEN to an arbitrary user-supplied repo
+      if (requestedRepo && requestedRepo !== configuredRepo && token) {
+        return { repoSlug: configuredRepo, token };
+      }
+      if (requestedRepo && !token) {
+        return { repoSlug: requestedRepo, token: '' };
+      }
+      return { repoSlug: configuredRepo, token };
+    }
+
+    if (requestedRepo) {
+      // Without GITHUB_REPO locked in env, never attach server GITHUB_TOKEN to arbitrary query repo
+      return { repoSlug: requestedRepo, token: '' };
+    }
+
+    return null;
+  };
+
+  const buildPublicRequestOrigin = (req: Request): string => {
+    const forwardedProto =
+      typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+        : '';
+    const forwardedHost =
+      typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host'].split(',')[0].trim()
+        : '';
+    const host = forwardedHost || (typeof req.headers.host === 'string' ? req.headers.host.trim() : '');
+    const proto = forwardedProto === 'http' || forwardedProto === 'https'
+      ? forwardedProto
+      : req.protocol === 'http' && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)
+      ? 'http'
+      : 'https';
+    return host ? `${proto}://${host}` : '';
+  };
+
+  const fetchLatestGithubReleaseJson = async (
+    repoSlug: string,
+    token: string
+  ): Promise<Record<string, unknown> | null> => {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'BawabatAlMutafaweqat-ReleaseProxy/1.0',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const apiRes = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
+      headers,
+      cache: 'no-store',
+    });
+    if (!apiRes.ok) return null;
+    return (await apiRes.json()) as Record<string, unknown>;
+  };
+
+  const fetchGithubAssetWithRedirect = async (
+    assetApiUrl: string,
+    token: string
+  ): Promise<globalThis.Response | null> => {
+    const initialHeaders: Record<string, string> = {
+      Accept: 'application/octet-stream',
+      'User-Agent': 'BawabatAlMutafaweqat-ReleaseProxy/1.0',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (token) {
+      initialHeaders.Authorization = `Bearer ${token}`;
+    }
+    let res = await fetch(assetApiUrl, {
+      headers: initialHeaders,
+      redirect: 'manual',
+    });
+    let redirects = 0;
+    while (
+      (res.status === 301 || res.status === 302 || res.status === 303 || res.status === 307 || res.status === 308) &&
+      redirects < 6
+    ) {
+      const location = res.headers.get('location');
+      if (!location) return null;
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, assetApiUrl);
+      } catch {
+        return null;
+      }
+      if (nextUrl.protocol !== 'https:') return null;
+      // Strip Authorization header before following signed CDN redirects
+      res = await fetch(nextUrl.toString(), {
+        headers: {
+          Accept: 'application/octet-stream',
+          'User-Agent': 'BawabatAlMutafaweqat-ReleaseProxy/1.0',
+        },
+        redirect: 'manual',
+      });
+      redirects += 1;
+    }
+    return res.ok ? res : null;
+  };
+
+  app.get('/api/app/release/latest', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const target = resolveGithubProxyTarget(req);
+    if (!target) {
+      res.status(404).json({ error: 'RELEASE_REPO_NOT_CONFIGURED' });
+      return;
+    }
+    try {
+      const releaseJson = await fetchLatestGithubReleaseJson(target.repoSlug, target.token);
+      if (!releaseJson) {
+        res.status(404).json({ error: 'RELEASE_NOT_FOUND' });
+        return;
+      }
+      const assets = Array.isArray(releaseJson.assets)
+        ? (releaseJson.assets as Array<Record<string, unknown>>)
+        : [];
+      let manifestData: Record<string, unknown> | null = null;
+      const manifestAsset = assets.find(
+        (a) =>
+          typeof a?.name === 'string' &&
+          a.name.toLowerCase() === CANONICAL_RELEASE_MANIFEST_ASSET.toLowerCase() &&
+          typeof a?.url === 'string'
+      );
+      if (manifestAsset && typeof manifestAsset.url === 'string') {
+        const assetRes = await fetchGithubAssetWithRedirect(manifestAsset.url, target.token);
+        if (assetRes) {
+          try {
+            manifestData = (await assetRes.json()) as Record<string, unknown>;
+          } catch {
+            manifestData = null;
+          }
+        }
+      }
+
+      const parsed =
+        parseGithubReleasePayload(manifestData) ?? parseGithubReleasePayload(releaseJson);
+      if (!parsed) {
+        res.status(404).json({ error: 'RELEASE_INVALID' });
+        return;
+      }
+
+      const hasApkAsset = assets.some(
+        (a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+      );
+      const hasIpaAsset = assets.some(
+        (a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.ipa')
+      );
+
+      const origin = buildPublicRequestOrigin(req);
+      const repoParam = encodeURIComponent(target.repoSlug);
+      const useProxy = Boolean(target.token) || Boolean(origin);
+      const apkUrl = hasApkAsset && useProxy && origin
+        ? `${origin}/api/app/release/download/android?repo=${repoParam}`
+        : parsed.apkUrl;
+      const ipaUrl = hasIpaAsset && useProxy && origin
+        ? `${origin}/api/app/release/download/ios?repo=${repoParam}`
+        : parsed.ipaUrl;
+      const iosPlistUrl = hasIpaAsset && useProxy && origin
+        ? `${origin}/api/app/release/ios-manifest.plist?repo=${repoParam}`
+        : parsed.iosPlistUrl;
+
+      res.json({
+        versionCode: parsed.versionCode,
+        versionName: parsed.versionName,
+        releaseTitle: parsed.releaseTitle,
+        releaseNotes: parsed.releaseNotes,
+        apkUrl,
+        ipaUrl,
+        iosPlistUrl,
+        iosSigned: parsed.iosSigned,
+        publishedAt: parsed.publishedAt,
+        proxied: Boolean(target.token),
+      });
+    } catch {
+      res.status(502).json({ error: 'RELEASE_PROXY_ERROR' });
+    }
+  });
+
+  app.get('/api/app/release/ios-manifest.plist', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const target = resolveGithubProxyTarget(req);
+    if (!target) {
+      res.status(404).send('Not configured');
+      return;
+    }
+    try {
+      const releaseJson = await fetchLatestGithubReleaseJson(target.repoSlug, target.token);
+      const parsed = parseGithubReleasePayload(releaseJson);
+      const versionName = (parsed?.versionName || '1.0.0').replace(/[<>&"']/g, '');
+      const origin = buildPublicRequestOrigin(req);
+      const ipaUrl = `${origin}/api/app/release/download/ios?repo=${encodeURIComponent(target.repoSlug)}`;
+      const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>${ipaUrl.replace(/&/g, '&amp;')}</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>${CANONICAL_PACKAGE_ID}</string>
+        <key>bundle-version</key>
+        <string>${versionName}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>بوابة المتفوقات</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.send(plist);
+    } catch {
+      res.status(502).send('Manifest proxy error');
+    }
+  });
+
+  app.get('/api/app/release/download/:platform', async (req, res) => {
+    const platform = req.params.platform === 'ios' ? 'ios' : req.params.platform === 'android' ? 'android' : null;
+    if (!platform) {
+      res.status(400).json({ error: 'Invalid platform' });
+      return;
+    }
+    const target = resolveGithubProxyTarget(req);
+    if (!target) {
+      res.status(404).json({ error: 'Release repo not configured' });
+      return;
+    }
+    try {
+      const releaseJson = await fetchLatestGithubReleaseJson(target.repoSlug, target.token);
+      if (!releaseJson) {
+        res.status(404).json({ error: 'Latest release not found' });
+        return;
+      }
+      const assets = Array.isArray(releaseJson.assets)
+        ? (releaseJson.assets as Array<Record<string, unknown>>)
+        : [];
+      const ext = platform === 'android' ? '.apk' : '.ipa';
+      const preferredName = platform === 'android' ? CANONICAL_ANDROID_APK_ASSET : CANONICAL_IOS_IPA_ASSET;
+      const asset =
+        assets.find((a) => typeof a?.name === 'string' && a.name.toLowerCase() === preferredName.toLowerCase()) ||
+        assets.find((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith(ext));
+
+      if (!asset || typeof asset.url !== 'string') {
+        res.status(404).json({ error: 'Release package not found' });
+        return;
+      }
+
+      const upstreamRes = await fetchGithubAssetWithRedirect(asset.url, target.token);
+      if (!upstreamRes || !upstreamRes.body) {
+        res.status(502).json({ error: 'Failed to stream release package' });
+        return;
+      }
+
+      const upstreamType = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+      if (upstreamType.includes('text/html')) {
+        res.status(502).json({ error: 'Upstream returned an HTML page instead of a package' });
+        return;
+      }
+
+      const contentLength = upstreamRes.headers.get('content-length');
+      const assetSize = typeof asset.size === 'number' && asset.size > 0 ? String(asset.size) : '';
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Accept-Ranges', upstreamRes.headers.get('accept-ranges') || 'bytes');
+      res.setHeader(
+        'Content-Type',
+        platform === 'android' ? 'application/vnd.android.package-archive' : 'application/octet-stream'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${preferredName}"`);
+      if (contentLength || assetSize) {
+        res.setHeader('Content-Length', contentLength || assetSize);
+      }
+
+      const nodeStream = Readable.fromWeb(upstreamRes.body as unknown as NodeReadableStream);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+      req.on('close', () => {
+        nodeStream.destroy();
+      });
+      nodeStream.pipe(res);
+    } catch {
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Release download proxy error' });
+      }
+    }
   });
 
   // Hidden developer Gmail redirect (email is never rendered in visible DOM)

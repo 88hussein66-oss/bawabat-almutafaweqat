@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { resolveApiEndpointUrl } from '../utils/api';
 import {
   APP_BUNDLED_RELEASE_CODE,
   type GithubReleaseAssetUrls,
@@ -128,9 +129,27 @@ export async function getNativeUpdaterInfo(): Promise<NativeAppInfo> {
 export async function fetchLatestGithubRelease(
   repoUrls: GithubReleaseAssetUrls | null
 ): Promise<GithubReleaseMetadata | null> {
+  // 1. Prefer server-side streaming proxy (supports private GitHub repos via server GITHUB_TOKEN)
+  try {
+    const querySuffix = repoUrls?.repoSlug
+      ? `?repo=${encodeURIComponent(repoUrls.repoSlug)}`
+      : '';
+    const { targetUrl } = resolveApiEndpointUrl(`/api/app/release/latest${querySuffix}`);
+    const proxyRes = await fetch(targetUrl, {
+      cache: 'no-store',
+    });
+    if (proxyRes.ok) {
+      const text = await proxyRes.text();
+      const parsed = parseGithubReleasePayload(JSON.parse(text));
+      if (parsed) return parsed;
+    }
+  } catch {
+    // Fall through to direct public GitHub release URLs
+  }
+
   if (!repoUrls) return null;
 
-  // 1. Try direct app-release.json from latest release assets (does not consume REST API quota)
+  // 2. Try direct app-release.json from public latest release assets
   try {
     const manifestRes = await fetch(repoUrls.releaseJsonUrl, {
       cache: 'no-store',
@@ -144,7 +163,7 @@ export async function fetchLatestGithubRelease(
     // Fall through to GitHub REST API
   }
 
-  // 2. Fallback to GitHub Releases REST API
+  // 3. Fallback to public GitHub Releases REST API
   try {
     const apiRes = await fetch(repoUrls.apiLatestUrl, {
       cache: 'no-store',

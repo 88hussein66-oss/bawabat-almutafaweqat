@@ -56,6 +56,7 @@ import {
   classifyGradeTermCategory,
   countUnreadDirectMessagesForStudent,
   countUnreadNotices,
+  detectNewStudentNotifications,
   formatBirthDateIso,
   formatFileSize,
   formatStudentFacingContactLabel,
@@ -71,11 +72,14 @@ import {
   getZodiacSignFromDayMonth,
   groupBirthdayGreetingsIntoThreads,
   hasValidDailyBulletinFields,
+  STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX,
   isAllowedAvatarImageFile,
   isImageMimeType,
   isValidBirthDateParts,
   parseBirthDateParts,
+  parseStudentNotificationSnapshot,
   sanitizeUserFacingErrorMessage,
+  serializeStudentNotificationSnapshot,
   sortExams,
   sortNotices,
   sortWeeklySchedule,
@@ -87,6 +91,8 @@ import {
   type FileTargetScope,
   type GradeTermCategory,
   type ScheduleImageItem,
+  type StudentNotificationAlert,
+  type StudentNotificationSnapshot,
   type StudentPortalData,
   type ZodiacSignKey,
 } from '../utils/schoolLogic';
@@ -111,6 +117,7 @@ import {
   ArrivingRosePetalsOverlay,
   RoseBouquetBadge,
 } from './FloralBirthdayDecoration';
+import { InAppNotificationBanner } from './InAppNotificationBanner';
 import { LanguageToggle } from './LanguageToggle';
 import { SchoolCrest } from './SchoolCrest';
 import { StudentAvatar } from './StudentAvatar';
@@ -262,9 +269,44 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [aiHoroscopeError, setAiHoroscopeError] = useState<string | null>(null);
   const [aiHoroscopeNonce, setAiHoroscopeNonce] = useState(0);
 
+  // Live social-media-style top in-app notifications & tab badges
+  const notificationSnapshotRef = useRef<StudentNotificationSnapshot | null>(null);
+  const [activeAlerts, setActiveAlerts] = useState<StudentNotificationAlert[]>([]);
+  const [unseenGradesCount, setUnseenGradesCount] = useState(0);
+  const [unseenScheduleCount, setUnseenScheduleCount] = useState(0);
+
   const loadPortal = useCallback(() => {
     markingReadMsgIdsRef.current.clear();
     setSyncNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    let persisted: StudentNotificationSnapshot | null = null;
+    try {
+      const raw = window.localStorage.getItem(
+        `${STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX}${studentId}`
+      );
+      persisted = parseStudentNotificationSnapshot(raw, studentId);
+    } catch {
+      persisted = null;
+    }
+    notificationSnapshotRef.current = persisted;
+    setActiveAlerts([]);
+    setUnseenGradesCount(0);
+    setUnseenScheduleCount(0);
+  }, [studentId]);
+
+  useEffect(() => {
+    const onOnlineRefresh = () => {
+      markingReadMsgIdsRef.current.clear();
+      setSyncNonce((n) => n + 1);
+    };
+    window.addEventListener('online', onOnlineRefresh);
+    window.addEventListener('mutafawiqat:online-refresh', onOnlineRefresh);
+    return () => {
+      window.removeEventListener('online', onOnlineRefresh);
+      window.removeEventListener('mutafawiqat:online-refresh', onOnlineRefresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -287,6 +329,72 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       unsubscribe();
     };
   }, [studentId, initialGradeLevel, initialSection, syncNonce]);
+
+  useEffect(() => {
+    if (!portal || portal.hydrated === false) return;
+    const effectiveNotices = (portal.notices ?? []).map((n) =>
+      optimisticReadNoticeIds.has(n.id) ? { ...n, isRead: true } : n
+    );
+    const { nextSnapshot, alerts } = detectNewStudentNotifications(
+      notificationSnapshotRef.current,
+      {
+        student: portal.student,
+        grades: portal.grades,
+        weeklySchedule: portal.weeklySchedule,
+        scheduleImages: portal.scheduleImages,
+        notices: effectiveNotices,
+      }
+    );
+    notificationSnapshotRef.current = nextSnapshot;
+    try {
+      window.localStorage.setItem(
+        `${STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX}${portal.student.id}`,
+        serializeStudentNotificationSnapshot(nextSnapshot)
+      );
+    } catch {
+      // ignore storage quota errors on restricted WebViews
+    }
+    if (alerts.length === 0) return;
+
+    setActiveAlerts((prev) => {
+      const seen = new Set(prev.map((a) => a.id));
+      const fresh = alerts.filter((a) => !seen.has(a.id));
+      if (fresh.length === 0) return prev;
+      return [...fresh, ...prev].slice(0, 6);
+    });
+
+    const newGrades = alerts.filter((a) => a.type === 'grade').length;
+    const newSchedules = alerts.filter((a) => a.type === 'schedule').length;
+    if (newGrades > 0 && activeTab !== 'grades') {
+      setUnseenGradesCount((c) => c + newGrades);
+    }
+    if (newSchedules > 0 && activeTab !== 'schedule') {
+      setUnseenScheduleCount((c) => c + newSchedules);
+    }
+  }, [portal, optimisticReadNoticeIds, activeTab]);
+
+  useEffect(() => {
+    if (activeTab === 'grades' && unseenGradesCount > 0) {
+      setUnseenGradesCount(0);
+    } else if (activeTab === 'schedule' && unseenScheduleCount > 0) {
+      setUnseenScheduleCount(0);
+    }
+  }, [activeTab, unseenGradesCount, unseenScheduleCount]);
+
+  const handleDismissAlert = useCallback((alertId: string) => {
+    setActiveAlerts((prev) => prev.filter((a) => a.id !== alertId));
+  }, []);
+
+  const handleOpenAlert = useCallback((alert: StudentNotificationAlert) => {
+    setActiveAlerts((prev) => prev.filter((a) => a.id !== alert.id));
+    setActiveTab(alert.targetTab);
+    setShowMobileMoreSheet(false);
+    if (alert.targetTab === 'grades') {
+      setUnseenGradesCount(0);
+    } else if (alert.targetTab === 'schedule') {
+      setUnseenScheduleCount(0);
+    }
+  }, []);
 
   const adminContacts = useMemo(() => portal?.adminContacts ?? [], [portal?.adminContacts]);
   const studentSelectContacts = useMemo(() => {
@@ -1001,6 +1109,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   return (
     <div dir={dir} className={`relative flex-1 w-full max-w-full min-w-0 overflow-x-clip pb-20 lg:pb-12 ${seasonalTheme.pageAmbientGradient}`}>
       <CrestBackground />
+      <InAppNotificationBanner
+        alerts={activeAlerts}
+        dir={dir}
+        onOpenAlert={handleOpenAlert}
+        onDismissAlert={handleDismissAlert}
+      />
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
@@ -1085,7 +1199,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <BookOpen className="w-4 h-4 shrink-0" />
                 <span>{t.tabGrades}</span>
               </span>
-              <span className="font-mono-num text-sm opacity-85">{portal.grades.length}</span>
+              <span className="flex items-center gap-1.5">
+                {unseenGradesCount > 0 && (
+                  <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-600 text-white">
+                    {unseenGradesCount}
+                  </span>
+                )}
+                <span className="font-mono-num text-sm opacity-85">{portal.grades.length}</span>
+              </span>
             </button>
 
             <button
@@ -1101,8 +1222,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <Calendar className="w-4 h-4 shrink-0" />
                 <span>{t.tabSchedule}</span>
               </span>
-              <span className="font-mono-num text-sm opacity-85">
-                {portal.weeklySchedule.length + scheduleImages.length}
+              <span className="flex items-center gap-1.5">
+                {unseenScheduleCount > 0 && (
+                  <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-sky-600 text-white">
+                    {unseenScheduleCount}
+                  </span>
+                )}
+                <span className="font-mono-num text-sm opacity-85">
+                  {portal.weeklySchedule.length + scheduleImages.length}
+                </span>
               </span>
             </button>
 
@@ -3005,7 +3133,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               setActiveTab('grades');
               setShowMobileMoreSheet(false);
             }}
-            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+            className={`px-1 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'grades'
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
@@ -3013,6 +3141,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           >
             <BookOpen className="w-5 h-5" />
             <span className="truncate max-w-full">{t.tabGradesShort}</span>
+            {unseenGradesCount > 0 && (
+              <span className="absolute top-1.5 end-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                {unseenGradesCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -3021,7 +3154,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               setActiveTab('schedule');
               setShowMobileMoreSheet(false);
             }}
-            className={`px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+            className={`px-1 relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
               activeTab === 'schedule'
                 ? seasonalTheme.accentText
                 : 'text-slate-600 dark:text-slate-400'
@@ -3029,6 +3162,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           >
             <Calendar className="w-5 h-5" />
             <span className="truncate max-w-full">{t.tabScheduleShort}</span>
+            {unseenScheduleCount > 0 && (
+              <span className="absolute top-1.5 end-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-sky-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                {unseenScheduleCount}
+              </span>
+            )}
           </button>
 
           <button
