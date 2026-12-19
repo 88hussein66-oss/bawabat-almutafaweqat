@@ -24,7 +24,9 @@ import {
   evaluateInstantAutoSync,
   evaluatePublicReleaseUpdate,
   extractGithubRepoFromUrls,
+  filterVisibleAdminNotices,
   filterVisibleStudentDirectMessages,
+  filterVisibleStudentNotices,
   findUsernameConflicts,
   formatBirthDateIso,
   formatDownloadBytesLabel,
@@ -1942,6 +1944,150 @@ test('sanitizeUserFacingErrorMessage keeps actionable admin re-login message int
   const msg =
     'تعذر إتمام الحفظ بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.';
   assert.equal(sanitizeUserFacingErrorMessage(new Error(msg), 'خطأ عام'), msg);
+});
+
+test('resolveEffectiveReleaseUpdate strictly hides native update banner when installed version is equal or newer even if cloud releaseVersionCode is bumped', () => {
+  const baseCfg = {
+    releaseVersionCode: 5,
+    releaseVersionLabel: '1.0.5',
+    releaseTitle: 'تحديث',
+    releaseNotes: 'ملاحظات',
+    apkDownloadUrl: 'https://example.com/app.apk',
+    iosDownloadUrl: 'https://example.com/app.ipa',
+  };
+
+  const equalGh = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 18,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 1,
+    publicConfig: baseCfg,
+    githubRelease: {
+      versionCode: 18,
+      versionName: '1.0.18',
+      releaseTitle: 'Same',
+      releaseNotes: '',
+      apkUrl: 'https://example.com/release18.apk',
+      ipaUrl: '',
+      iosPlistUrl: '',
+      iosSigned: false,
+      publishedAt: '',
+    },
+    repoUrls: null,
+  });
+  assert.equal(equalGh.hasBinaryUpdate, false);
+  assert.equal(equalGh.hasUpdate, false);
+
+  const installedNewer = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 20,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 1,
+    publicConfig: baseCfg,
+    githubRelease: {
+      versionCode: 18,
+      versionName: '1.0.18',
+      releaseTitle: 'Old',
+      releaseNotes: '',
+      apkUrl: 'https://example.com/release18.apk',
+      ipaUrl: '',
+      iosPlistUrl: '',
+      iosSigned: false,
+      publishedAt: '',
+    },
+    repoUrls: null,
+  });
+  assert.equal(installedNewer.hasBinaryUpdate, false);
+  assert.equal(installedNewer.hasUpdate, false);
+
+  const remoteNewer = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 18,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 18,
+    publicConfig: baseCfg,
+    githubRelease: {
+      versionCode: 19,
+      versionName: '1.0.19',
+      releaseTitle: 'New',
+      releaseNotes: '',
+      apkUrl: 'https://example.com/release19.apk',
+      ipaUrl: '',
+      iosPlistUrl: '',
+      iosSigned: false,
+      publishedAt: '',
+    },
+    repoUrls: null,
+  });
+  assert.equal(remoteNewer.hasBinaryUpdate, true);
+  assert.equal(remoteNewer.hasUpdate, true);
+
+  const cloudOlderThanInstalled = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 18,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 1,
+    publicConfig: baseCfg,
+    githubRelease: null,
+    repoUrls: null,
+  });
+  assert.equal(cloudOlderThanInstalled.hasBinaryUpdate, false);
+  assert.equal(cloudOlderThanInstalled.hasUpdate, false);
+});
+
+test('notice self-hide filters isolate student vs admin deletion and exclude hidden notices from unread counts and alerts', () => {
+  const notices = [
+    {
+      id: 'n1',
+      studentId: 'st1',
+      title: 'تبليغ 1',
+      body: 'محتوى',
+      priority: 'normal' as const,
+      isRead: false,
+      hiddenByStudent: true,
+      hiddenByAdmin: false,
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'n2',
+      studentId: 'st1',
+      title: 'تبليغ 2',
+      body: 'محتوى',
+      priority: 'important' as const,
+      isRead: false,
+      hiddenByStudent: false,
+      hiddenByAdmin: true,
+      createdAt: '2026-12-02T00:00:00Z',
+    },
+  ];
+  assert.deepEqual(filterVisibleStudentNotices(notices).map((n) => n.id), ['n2']);
+  assert.deepEqual(filterVisibleAdminNotices(notices).map((n) => n.id), ['n1']);
+  assert.equal(countUnreadNotices(notices), 1);
+
+  const student = {
+    id: 'st1',
+    adminId: 'a1',
+    schoolId: 'main_school',
+    schoolName: 'ثانوية المتفوقات الثانية',
+    fullName: 'نور',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+    parentPhone: '',
+    notes: '',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  };
+  const baseline = detectNewStudentNotifications(
+    null,
+    { student, grades: [], weeklySchedule: [], notices: [] },
+    '2026-12-01T00:00:00Z'
+  );
+  const after = detectNewStudentNotifications(
+    baseline.nextSnapshot,
+    { student, grades: [], weeklySchedule: [], notices },
+    '2026-12-03T00:00:00Z'
+  );
+  assert.deepEqual(after.alerts.map((a) => a.id), ['notice:n2']);
 });
 
 

@@ -46,7 +46,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         useCredentials: true,
         includeAssets: [
-          'assets/aistudio/Glossy_Blue_Education_Emblem_Icon_4a6938b3.png',
+          'assets/aistudio/image_9ad1f249_1ea90514.jpg',
           'assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg',
           'assets/aistudio/617085792_122118054087076491_147900909974958678_n_d5c36dd2.jpg',
         ],

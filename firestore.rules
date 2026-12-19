@@ -62,15 +62,15 @@ service cloud.firestore {
       return ('primaryAdminEmail' in sc)
         && sc.primaryAdminEmail is string
         && sc.primaryAdminEmail.size() >= 3
-        ? request.auth.token.email == sc.primaryAdminEmail
-        : request.auth.token.email == '88hussein66@gmail.com';
+        ? request.auth.token.email.lower() == sc.primaryAdminEmail.lower()
+        : request.auth.token.email.lower() == '88hussein66@gmail.com';
     }
 
     function isBootstrappedAdmin() {
       return isVerifiedUser() && (
         schoolDocExists()
           ? isBootstrappedAdminWithSchool(schoolDocData())
-          : request.auth.token.email == '88hussein66@gmail.com'
+          : request.auth.token.email.lower() == '88hussein66@gmail.com'
       );
     }
 
@@ -487,14 +487,17 @@ service cloud.firestore {
 
     function isValidNotice(data) {
       return data.keys().hasAll(['id', 'schoolId', 'studentId', 'title', 'body', 'priority', 'isRead', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'schoolId', 'studentId', 'title', 'body', 'priority', 'isRead', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'schoolId', 'studentId', 'broadcastId', 'title', 'body', 'priority', 'isRead', 'hiddenByStudent', 'hiddenByAdmin', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
+        && (!('broadcastId' in data) || data.broadcastId == '' || isValidId(data.broadcastId))
         && isReqStr(data, 'title', 2, 140)
         && isReqStr(data, 'body', 2, 2000)
         && data.priority in ['normal', 'important', 'urgent']
         && data.isRead is bool
+        && (!('hiddenByStudent' in data) || data.hiddenByStudent is bool)
+        && (!('hiddenByAdmin' in data) || data.hiddenByAdmin is bool)
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -661,6 +664,17 @@ service cloud.firestore {
         && (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https://[^\\s]+$'))
         && isReqStr(data, 'iosDownloadUrl', 0, 500)
         && (data.iosDownloadUrl == '' || data.iosDownloadUrl.matches('^https://[^\\s]+$'))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppIconConfig(data) {
+      return data.keys().hasAll(['id', 'mimeType', 'dataBase64', 'iconHash', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'mimeType', 'dataBase64', 'iconHash', 'updatedByUid', 'updatedAt'])
+        && data.id == 'app_icon'
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && isReqStr(data, 'dataBase64', 16, 500000)
+        && isReqStr(data, 'iconHash', 4, 64)
+        && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
 
@@ -1247,12 +1261,21 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt']))
           || (
             isLinkedStudentUser()
             && existing().studentId == myStudentId()
-            && incoming().isRead == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+            && (
+              (
+                incoming().isRead == true
+                && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+              )
+              || (
+                ('hiddenByStudent' in incoming())
+                && incoming().hiddenByStudent == true
+                && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
+              )
+            )
           )
         );
       allow delete: if isAdmin() && isValidId(noticeId);
@@ -1538,30 +1561,44 @@ service cloud.firestore {
       }
     }
 
-    // 22. Public School Branding, Editable Credits, Social Contacts & OTA Release Config
+    // 22. Public School Branding, Editable Credits, Social Contacts, App Icon & OTA Release Config
     match /publicConfig/{configId} {
-      allow get: if isValidId(configId) && configId == 'main_school';
+      allow get: if isValidId(configId) && (configId == 'main_school' || configId == 'app_icon');
       allow list: if false;
       allow create: if isActiveAuthSession()
         && isValidId(configId)
-        && configId == 'main_school'
-        && isValidPublicConfig(incoming())
         && incoming().id == configId
         && incoming().updatedAt == request.time
+        && (
+          (configId == 'main_school' && isValidPublicConfig(incoming()))
+          || (configId == 'app_icon' && isValidAppIconConfig(incoming()) && incoming().updatedByUid == request.auth.uid)
+        )
         && isAdmin();
       allow update: if isActiveAuthSession()
         && isValidId(configId)
-        && configId == 'main_school'
-        && isValidPublicConfig(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'supervisorCredit', 'preparerCredit', 'contactLinks',
-          'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
-          'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
-        ])
+        && (
+          (
+            configId == 'main_school'
+            && isValidPublicConfig(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'supervisorCredit', 'preparerCredit', 'contactLinks',
+              'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
+              'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
+            ])
+          )
+          || (
+            configId == 'app_icon'
+            && isValidAppIconConfig(incoming())
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'mimeType', 'dataBase64', 'iconHash', 'updatedByUid', 'updatedAt'
+            ])
+          )
+        )
         && isAdmin();
-      allow delete: if false;
+      allow delete: if isAdmin() && isValidId(configId) && configId == 'app_icon';
     }
   }
 }

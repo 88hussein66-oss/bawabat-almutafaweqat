@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
 import { buildVersionedAssetUrl } from '../utils/schoolLogic';
+import { getCustomAppIconDataUrl, usePublicAppIcon } from '../hooks/usePublicAppIcon';
 
 interface SchoolCrestProps {
   size?: 'sm' | 'md' | 'lg';
@@ -10,9 +11,10 @@ export const APP_BACKGROUND_CREST_SRC =
   '/assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg';
 
 export const SCHOOL_CREST_SRC =
-  '/assets/aistudio/Glossy_Blue_Education_Emblem_Icon_4a6938b3.png';
+  '/assets/aistudio/image_9ad1f249_1ea90514.jpg';
 
 export function useLiveSchoolCrestSrc(): string {
+  const customIcon = usePublicAppIcon();
   const [iconHash, setIconHash] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,12 +30,18 @@ export function useLiveSchoolCrestSrc(): string {
     };
   }, []);
 
+  const customDataUrl = getCustomAppIconDataUrl(customIcon);
+  if (customDataUrl) return customDataUrl;
   return buildVersionedAssetUrl(SCHOOL_CREST_SRC, iconHash);
 }
 
 export const SchoolCrest: React.FC<SchoolCrestProps> = ({ size = 'md' }) => {
   const [failed, setFailed] = useState(false);
   const crestSrc = useLiveSchoolCrestSrc();
+
+  useEffect(() => {
+    setFailed(false);
+  }, [crestSrc]);
 
   const dims =
     size === 'sm'

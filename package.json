@@ -21,6 +21,7 @@
     "@capacitor/core": "^7.0.0",
     "@capacitor/filesystem": "^7.1.9",
     "@capacitor/ios": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0",
     "@capacitor/share": "^7.0.4",
     "@capgo/capacitor-social-login": "^7.20.0",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

@@ -10,6 +10,7 @@
         "@capacitor/core": "^7.0.0",
         "@capacitor/filesystem": "^7.1.9",
         "@capacitor/ios": "^7.0.0",
+        "@capacitor/local-notifications": "^7.0.0",
         "@capacitor/share": "^7.0.4",
         "@capgo/capacitor-social-login": "^7.20.0",
         "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -237,6 +238,8 @@
     "@capacitor/filesystem": ["@capacitor/filesystem@7.1.9", "", { "dependencies": { "@capacitor/synapse": "^1.0.3" }, "peerDependencies": { "@capacitor/core": ">=7.0.0" } }, "sha512-HBr3NwENo/Fm7Cmm6Cvps255OIdgQ2VXtSNZK+2Nkw0Y7EMid9y5AS9XfEzGmsC7MXbC6Hx2yXV/hvnuifsSXA=="],
 
     "@capacitor/ios": ["@capacitor/ios@7.6.11", "", { "peerDependencies": { "@capacitor/core": "^7.6.0" } }, "sha512-VAXzFv5PtvRHLblVaLr2uQnPKEd/YPxsmy/jgDpCld6N0OLY9NhBGT9V1IxQxqUjT54DvyhKuKzz/1shtEoRXQ=="],
+
+    "@capacitor/local-notifications": ["@capacitor/local-notifications@7.0.7", "", { "peerDependencies": { "@capacitor/core": ">=7.0.0" } }, "sha512-3qSpa8PpVMONHqBOaJ4RbA/lB5vOdEngtep0myGmP3S56gShPScDCotbw7dwmQy3NCdY4Up9nH3ySrGvUh2jZg=="],
 
     "@capacitor/share": ["@capacitor/share@7.0.4", "", { "peerDependencies": { "@capacitor/core": ">=7.0.0" } }, "sha512-wNXxmXUcChrtbZ5jQv8scFIbIGKo3rk6B7qpWySxfUhYJP5NANgAqQ9Z69m0k/zYsucdh66SBU7XW1ykd9aUug=="],
 

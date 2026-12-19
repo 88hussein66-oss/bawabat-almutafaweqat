@@ -123,6 +123,7 @@ import {
 import { useLanguage } from '../hooks/useLanguage';
 import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
 import { localizeAdminRole } from '../utils/i18n';
+import { AdminAppIconCard } from './AdminAppIconCard';
 import { AdminCredentialsDirectory } from './AdminCredentialsDirectory';
 import { AdminStudentEditor } from './AdminStudentEditor';
 import { BirthdayCelebrationsBoard } from './BirthdayCelebrationsBoard';
@@ -4381,6 +4382,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-950 dark:text-emerald-200 leading-relaxed">
                   أي إضافة أو تعديل على الطالبات أو اليوزرات أو الدرجات أو الجداول أو الملفات أو التبليغات ينتقل تلقائياً وفورياً إلى السحابة وإلى جميع حسابات الطالبات والإدارة عبر الويب والأندرويد والآيفون في نفس اللحظة.
                 </div>
+
+                {/* Admin-Uploaded Dynamic App Icon / Emblem */}
+                <AdminAppIconCard />
 
                 {/* Editable Supervisor & Student Credits + Social Links (Telegram, Facebook, WhatsApp) */}
                 <form

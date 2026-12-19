@@ -186,10 +186,13 @@ export interface ExamScheduleItem {
 export interface NoticeItem {
   id: string;
   studentId: string;
+  broadcastId?: string;
   title: string;
   body: string;
   priority: NoticePriority;
   isRead: boolean;
+  hiddenByStudent?: boolean;
+  hiddenByAdmin?: boolean;
   createdAt: string;
 }
 
@@ -386,8 +389,16 @@ export function sortExams(exams: ExamScheduleItem[]): ExamScheduleItem[] {
   });
 }
 
+export function filterVisibleStudentNotices(notices: NoticeItem[]): NoticeItem[] {
+  return notices.filter((n) => !n.hiddenByStudent);
+}
+
+export function filterVisibleAdminNotices(notices: NoticeItem[]): NoticeItem[] {
+  return notices.filter((n) => !n.hiddenByAdmin);
+}
+
 export function countUnreadNotices(notices: NoticeItem[]): number {
-  return notices.filter((n) => !n.isRead).length;
+  return notices.filter((n) => !n.isRead && !n.hiddenByStudent).length;
 }
 
 export function sortNotices(notices: NoticeItem[]): NoticeItem[] {
@@ -2784,6 +2795,16 @@ export interface PublicSchoolConfig {
 }
 
 export const PUBLIC_SCHOOL_CONFIG_DOC_ID = 'main_school';
+export const PUBLIC_APP_ICON_DOC_ID = 'app_icon';
+
+export interface AppIconConfig {
+  id: 'app_icon';
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  dataBase64: string;
+  iconHash: string;
+  updatedByUid?: string;
+  updatedAt: string;
+}
 export const APP_BUNDLED_RELEASE_CODE = 1;
 export const APP_SEEN_RELEASE_CODE_STORAGE_KEY = 'abu_edwad_baneen_seen_release_code';
 
@@ -3258,20 +3279,36 @@ export function resolveEffectiveReleaseUpdate(
     (gh?.versionCode ?? 0) > installedCode &&
     Boolean(platformPkgUrl);
 
-  const cloudHasPackageUpdate =
-    input.platform !== 'web' && cloudEval.hasUpdate && Boolean(platformPkgUrl);
+  const parsedCloudVersionCode = parseVersionCodeFromString(input.publicConfig.releaseVersionLabel);
+  const cloudEffectiveCode = Math.max(
+    Number.isFinite(input.publicConfig.releaseVersionCode)
+      ? Math.floor(input.publicConfig.releaseVersionCode)
+      : 0,
+    parsedCloudVersionCode ?? 0
+  );
 
-  const hasBinaryUpdate = githubHasNewerBinary || cloudHasPackageUpdate;
+  // Only treat cloud config as a native package update if NO newer/equal GitHub release
+  // disagrees with it AND the target version code is strictly higher than the installed app.
+  const cloudHasNewerPackage =
+    input.platform !== 'web' &&
+    !gh &&
+    cloudEval.hasUpdate &&
+    cloudEffectiveCode > installedCode &&
+    Boolean(platformPkgUrl);
+
+  const hasBinaryUpdate = githubHasNewerBinary || cloudHasNewerPackage;
   const hasDataUpdate = cloudEval.hasUpdate;
-  const hasUpdate = hasBinaryUpdate || hasDataUpdate;
+  // On native apps, ONLY show the app update banner when a strictly newer binary package exists.
+  // Never show an update prompt for the same version or when installed app is newer/equal.
+  const hasUpdate = input.platform !== 'web' ? hasBinaryUpdate : cloudEval.hasUpdate;
 
   let nextVersionLabel: string | null = null;
   if (githubHasNewerBinary && gh?.versionName) {
     nextVersionLabel = gh.versionName;
-  } else if (cloudEval.hasUpdate && input.publicConfig.releaseVersionLabel) {
+  } else if (cloudHasNewerPackage && input.publicConfig.releaseVersionLabel) {
     nextVersionLabel = input.publicConfig.releaseVersionLabel;
-  } else if (gh?.versionName && hasUpdate) {
-    nextVersionLabel = gh.versionName;
+  } else if (input.platform === 'web' && cloudEval.hasUpdate && input.publicConfig.releaseVersionLabel) {
+    nextVersionLabel = input.publicConfig.releaseVersionLabel;
   }
 
   const releaseTitle =
@@ -3330,7 +3367,7 @@ export function detectNewStudentNotifications(
   nowIso: string = new Date().toISOString()
 ): { nextSnapshot: StudentNotificationSnapshot; alerts: StudentNotificationAlert[] } {
   const studentId = nextPortal.student.id;
-  const unreadNotices = (nextPortal.notices ?? []).filter((n) => !n.isRead);
+  const unreadNotices = (nextPortal.notices ?? []).filter((n) => !n.isRead && !n.hiddenByStudent);
   const ownGrades = (nextPortal.grades ?? []).filter(
     (g) => !g.studentId || g.studentId === studentId
   );

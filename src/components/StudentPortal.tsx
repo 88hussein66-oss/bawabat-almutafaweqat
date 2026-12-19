@@ -34,6 +34,7 @@ import {
   deleteDirectMessageForeverFirestore,
   downloadDirectMessageAttachment,
   hideDirectMessageForStudentFirestore,
+  hideNoticeForStudentFirestore,
   markNoticeReadFirestore,
   markStudentMessagesReadFirestore,
   removeStudentAvatarFirestore,
@@ -44,6 +45,13 @@ import {
   updateOwnStudentBirthdayProfileFirestore,
   uploadStudentAvatarFirestore,
 } from '../services/firestoreSchool';
+import {
+  getOsNotificationPermissionState,
+  registerOsNotificationTapListener,
+  requestOsNotificationPermission,
+  showOsLocalNotifications,
+  type OsNotificationPermissionState,
+} from '../utils/nativeNotifications';
 import {
   downloadAuthenticatedFile,
   downloadAuthenticatedScheduleImage,
@@ -57,6 +65,7 @@ import {
   countUnreadDirectMessagesForStudent,
   countUnreadNotices,
   detectNewStudentNotifications,
+  filterVisibleStudentNotices,
   formatBirthDateIso,
   formatFileSize,
   formatStudentFacingContactLabel,
@@ -227,6 +236,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [optimisticReadMsgIds, setOptimisticReadMsgIds] = useState<Set<string>>(() => new Set());
   const [optimisticHiddenMsgIds, setOptimisticHiddenMsgIds] = useState<Set<string>>(() => new Set());
   const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = useState<Set<string>>(() => new Set());
+  const [optimisticHiddenNoticeIds, setOptimisticHiddenNoticeIds] = useState<Set<string>>(() => new Set());
+  const [osNotifPermission, setOsNotifPermission] = useState<OsNotificationPermissionState>('unsupported');
   const [confirmDeleteMsgAction, setConfirmDeleteMsgAction] = useState<{
     id: string;
     mode: 'unsend' | 'self';
@@ -310,6 +321,33 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, []);
 
   useEffect(() => {
+    let active = true;
+    void getOsNotificationPermissionState().then((perm) => {
+      if (active) setOsNotifPermission(perm);
+    });
+    let cleanupTap: (() => void) | null = null;
+    void registerOsNotificationTapListener((tab) => {
+      if (!active) return;
+      setActiveTab(tab);
+      setShowMobileMoreSheet(false);
+      if (tab === 'grades') setUnseenGradesCount(0);
+      else if (tab === 'schedule') setUnseenScheduleCount(0);
+    }).then((fn) => {
+      if (!active) fn();
+      else cleanupTap = fn;
+    });
+    return () => {
+      active = false;
+      cleanupTap?.();
+    };
+  }, []);
+
+  const handleEnableOsNotifications = useCallback(async () => {
+    const next = await requestOsNotificationPermission();
+    setOsNotifPermission(next);
+  }, []);
+
+  useEffect(() => {
     setLoading(true);
     const unsubscribe = subscribeStudentLivePortal(
       studentId,
@@ -371,6 +409,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     if (newSchedules > 0 && activeTab !== 'schedule') {
       setUnseenScheduleCount((c) => c + newSchedules);
     }
+
+    // Trigger native/OS-level local notification so alerts appear even outside the app
+    void showOsLocalNotifications(alerts, (tab) => {
+      setActiveTab(tab);
+      setShowMobileMoreSheet(false);
+      if (tab === 'grades') setUnseenGradesCount(0);
+      else if (tab === 'schedule') setUnseenScheduleCount(0);
+    });
   }, [portal, optimisticReadNoticeIds, activeTab]);
 
   useEffect(() => {
@@ -525,11 +571,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const sortedNotices = useMemo(
     () =>
       sortNotices(
-        (portal?.notices ?? []).map((n) =>
-          optimisticReadNoticeIds.has(n.id) ? { ...n, isRead: true } : n
-        )
+        filterVisibleStudentNotices(portal?.notices ?? [])
+          .filter((n) => !optimisticHiddenNoticeIds.has(n.id))
+          .map((n) => (optimisticReadNoticeIds.has(n.id) ? { ...n, isRead: true } : n))
       ),
-    [portal?.notices, optimisticReadNoticeIds]
+    [portal?.notices, optimisticReadNoticeIds, optimisticHiddenNoticeIds]
   );
 
   const unreadCount = useMemo(
@@ -548,6 +594,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       await markNoticeReadFirestore(noticeId);
     } catch {
       // ignore transient errors
+    }
+  };
+
+  const handleHideNoticeForSelf = async (noticeId: string) => {
+    setOptimisticHiddenNoticeIds((prev) => {
+      if (prev.has(noticeId)) return prev;
+      const next = new Set(prev);
+      next.add(noticeId);
+      return next;
+    });
+    try {
+      await hideNoticeForStudentFirestore(noticeId);
+    } catch {
+      setOptimisticHiddenNoticeIds((prev) => {
+        const next = new Set(prev);
+        next.delete(noticeId);
+        return next;
+      });
     }
   };
 
@@ -1765,13 +1829,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               aria-labelledby="notices-heading"
               className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden"
             >
-              <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <h1 id="notices-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                  {t.noticesHeading}
-                </h1>
-                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {unreadCount} {t.unreadLabel}
-                </span>
+              <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <h1 id="notices-heading" className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                    {t.noticesHeading}
+                  </h1>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {unreadCount} {t.unreadLabel}
+                  </span>
+                </div>
+                {osNotifPermission === 'prompt' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleEnableOsNotifications()}
+                    className="min-h-[34px] px-3 rounded-lg bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>تفعيل إشعارات الجهاز</span>
+                  </button>
+                )}
               </div>
 
               {sortedNotices.length === 0 ? (
@@ -1814,16 +1890,28 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           )}
                         </div>
 
-                        {!n.isRead && (
+                        <div className="flex items-center gap-2">
+                          {!n.isRead && (
+                            <button
+                              type="button"
+                              onClick={() => void markRead(n.id)}
+                              className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0F4C81] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{t.confirmReadBtn}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => void markRead(n.id)}
-                            className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0F4C81] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
+                            onClick={() => void handleHideNoticeForSelf(n.id)}
+                            aria-label={`حذف تبليغ ${n.title} لدي`}
+                            title="حذف التبليغ لدي فقط"
+                            className="min-h-[36px] px-2.5 py-1 rounded-lg border border-red-200/80 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold flex items-center gap-1 cursor-pointer"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{t.confirmReadBtn}</span>
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف لدي</span>
                           </button>
-                        )}
+                        </div>
                       </div>
 
                       <h2 className="mt-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">

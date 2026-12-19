@@ -46,7 +46,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
 
   // 2. Email verification required for all authenticated access (prevents email spoofing)
   assert.ok(rulesText.includes('request.auth.token.email_verified == true'));
-  assert.ok(rulesText.includes("request.auth.token.email == '88hussein66@gmail.com'"));
+  assert.ok(rulesText.includes("request.auth.token.email.lower() == '88hussein66@gmail.com'"));
 
   // 3. No blanket reads (`allow read: if isSignedIn()` or `if true`)
   assert.equal(/allow\s+(read|get|list|write)\s*:\s*if\s+(true|isSignedIn\(\))\s*;/.test(rulesText), false);
@@ -124,11 +124,19 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.ok(rulesText.includes("'replyToSenderName'"));
   assert.ok(rulesText.includes("'replyToMessage'"));
 
-  // 14. PublicConfig validation blueprint & https-only contact links (zero email)
+  // 14. PublicConfig & AppIcon validation blueprints & https-only contact links (zero email)
   assert.ok(rulesText.includes('function isValidPublicConfig(data)'));
+  assert.ok(rulesText.includes('function isValidAppIconConfig(data)'));
   assert.ok(rulesText.includes('function isValidContactLinkEntry(item)'));
   assert.match(rulesText, /platform in \['whatsapp', 'telegram', 'facebook', 'instagram', 'website', 'custom'\]/);
-  assert.match(rulesText, /allow get: if isValidId\(configId\) && configId == 'main_school';/);
+  assert.match(rulesText, /allow get: if isValidId\(configId\) && \(configId == 'main_school' \|\| configId == 'app_icon'\);/);
+
+  // 15. Notice deletion / self-hide for students & admins
+  assert.ok(rulesText.includes("'hiddenByStudent'"));
+  assert.ok(rulesText.includes("'hiddenByAdmin'"));
+  assert.ok(rulesText.includes("'broadcastId'"));
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'\]\)/);
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/);
 });
 
 

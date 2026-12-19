@@ -274,7 +274,7 @@ const ICON_ASSET_PATHS = [
   'public/pwa-192x192.png',
   'public/pwa-512x512.png',
   'public/pwa-maskable-512x512.png',
-  'public/assets/aistudio/Glossy_Blue_Education_Emblem_Icon_4a6938b3.png',
+  'public/assets/aistudio/image_9ad1f249_1ea90514.jpg',
 ];
 
 function computeIconFingerprint(): string {

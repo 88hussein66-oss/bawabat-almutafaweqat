@@ -78,7 +78,7 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "61e9e0a3b22b898b9d5379803aaceda9"
+    "revision": "2ff0b902feb29c67633a4ca66f8ae55c"
   }, {
     "url": "src/assets/images/school_campus_editorial_1796047577226.jpg",
     "revision": "9d3a37a01d0a94fa226803eaa7a0ef08"
@@ -86,19 +86,25 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Dxeuga9-.js",
     "revision": null
   }, {
-    "url": "assets/web-BuXV42BY.js",
+    "url": "assets/web-qJVpyFzX.js",
     "revision": null
   }, {
-    "url": "assets/web-BuHHp1Ak.js",
+    "url": "assets/web-DdbObAoW.js",
     "revision": null
   }, {
-    "url": "assets/web-3nbmkVN-.js",
+    "url": "assets/web-BWbB_jiG.js",
     "revision": null
   }, {
-    "url": "assets/index-gkDiS7GY.css",
+    "url": "assets/web-BAMisoez.js",
     "revision": null
   }, {
-    "url": "assets/index-DVii578y.js",
+    "url": "assets/index-uq3BWdMa.js",
+    "revision": null
+  }, {
+    "url": "assets/index-BOqVszhF.css",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_9ad1f249_1ea90514.jpg",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_____-__-__-__-__-__-____iq.edu.abu_edwad_baneen_e1b84b94.jpg",
@@ -138,13 +144,13 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "pwa-192x192.png",
-    "revision": "506dfca005087e5e713b7d80c51a1a2f"
+    "revision": "d5cc6f30752fc5854b5fd9b996ef77c1"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "b68a8d4a09182d0c4b1a464035808e31"
+    "revision": "b5bbf657c211b304fb9b2a20a78107b9"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "8b7b92a2b84404284fa8d8a64802be7a"
+    "revision": "9ef1b5fcf721dba70c4716ae67da5ac3"
   }, {
     "url": "assets/aistudio/617085792_122118054087076491_147900909974958678_n_d5c36dd2.jpg",
     "revision": "c2a7a66db95e4cb838a4295394846331"
@@ -152,8 +158,8 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "url": "assets/aistudio/FB_IMG_1796283008681_8d8ba69f.jpg",
     "revision": "11c3a1152afd2ae0435afe0db54de443"
   }, {
-    "url": "assets/aistudio/Glossy_Blue_Education_Emblem_Icon_4a6938b3.png",
-    "revision": "1f4380f03251f229ef09bb5bb48764f9"
+    "url": "assets/aistudio/image_9ad1f249_1ea90514.jpg",
+    "revision": "015f0af7a8f498215505600ba3496869"
   }, {
     "url": "manifest.webmanifest",
     "revision": "c7825c8bfdcce1099dc030521bf4fc6f"

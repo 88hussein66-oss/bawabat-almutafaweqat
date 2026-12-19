@@ -57,7 +57,9 @@ import {
   type GradeRecord,
   type NoticeItem,
   type NoticePriority,
+  PUBLIC_APP_ICON_DOC_ID,
   PUBLIC_SCHOOL_CONFIG_DOC_ID,
+  type AppIconConfig,
   type PublicSchoolConfig,
   type ScheduleImageItem,
   type SchoolContactAdmin,
@@ -88,6 +90,7 @@ import {
   normalizeImportedSection,
   parseBirthDateParts,
   parseStudentImportRowsFromText,
+  parseVersionCodeFromString,
   sanitizeContactLinks,
   sanitizeHttpsSocialUrl,
   sha256HexSync,
@@ -1619,8 +1622,8 @@ export async function signInAdminWithCredentialsFirestore(
       throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة.');
     }
 
-    const targetAdminId = String(inviteData.targetAdminId || '');
-    const schoolId = String(inviteData.schoolId || CANONICAL_SCHOOL_ID);
+    const targetAdminId = String(inviteData.targetAdminId || '').trim();
+    const schoolId = String(inviteData.schoolId || CANONICAL_SCHOOL_ID).trim();
     if (!targetAdminId) {
       await signOut(auth).catch(() => {});
       throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة.');
@@ -1635,7 +1638,7 @@ export async function signInAdminWithCredentialsFirestore(
         linkedStudentId: '',
         linkedAdminId: targetAdminId,
         schoolId,
-        claimId,
+        claimId: claimId.trim(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1798,10 +1801,13 @@ function mapNoticeDoc(id: string, d: DocumentData): NoticeItem {
   return {
     id,
     studentId: String(d.studentId || ''),
+    broadcastId: typeof d.broadcastId === 'string' && d.broadcastId.trim() ? d.broadcastId.trim() : undefined,
     title: String(d.title || ''),
     body: String(d.body || ''),
     priority: pr === 'urgent' || pr === 'important' ? pr : 'normal',
     isRead: Boolean(d.isRead),
+    hiddenByStudent: Boolean(d.hiddenByStudent),
+    hiddenByAdmin: Boolean(d.hiddenByAdmin),
     createdAt: tsToIso(d.createdAt),
   };
 }
@@ -3468,6 +3474,15 @@ async function handleAdminWriteError(
     throw new Error('لا يوجد اتصال بالإنترنت حالياً، يرجى التحقق من الاتصال والمحاولة مرة أخرى.');
   }
   if (isPermissionDeniedError(err)) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : 'permission-denied';
+    console.error('[admin-write-denied]', {
+      op,
+      path,
+      code,
+      isAnonymous: Boolean(auth.currentUser?.isAnonymous),
+      emailVerified: Boolean(auth.currentUser?.emailVerified),
+    });
     // Re-verify active admin session against server so revoked/stale sessions sign out cleanly
     // instead of leaving the admin stuck seeing repeated permission errors.
     await verifyActiveAdminSessionFromServer();
@@ -4493,6 +4508,7 @@ export async function broadcastNoticeFirestore(input: {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
   const ids = Array.from(new Set(input.targetStudentIds.filter(Boolean)));
+  const broadcastId = ids.length > 1 ? createSafeId('brd') : '';
   for (let i = 0; i < ids.length; i += 350) {
     const batch = writeBatch(db);
     for (const studentId of ids.slice(i, i + 350)) {
@@ -4501,10 +4517,13 @@ export async function broadcastNoticeFirestore(input: {
         id,
         schoolId: CANONICAL_SCHOOL_ID,
         studentId,
+        ...(broadcastId ? { broadcastId } : {}),
         title: input.title.trim().slice(0, 140),
         body: input.body.trim().slice(0, 2000),
         priority: input.priority,
         isRead: false,
+        hiddenByStudent: false,
+        hiddenByAdmin: false,
         createdByUid: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -4530,11 +4549,64 @@ export async function markNoticeReadFirestore(noticeId: string): Promise<void> {
   }
 }
 
+export async function hideNoticeForStudentFirestore(noticeId: string): Promise<void> {
+  try {
+    await runWithTokenRefreshRetry(() =>
+      updateDoc(doc(db, 'notices', noticeId), {
+        hiddenByStudent: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `notices/${noticeId}`);
+  }
+}
+
+export async function hideNoticeForAdminFirestore(noticeId: string): Promise<void> {
+  try {
+    await runWithTokenRefreshRetry(() =>
+      updateDoc(doc(db, 'notices', noticeId), {
+        hiddenByAdmin: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `notices/${noticeId}`);
+  }
+}
+
 export async function deleteNoticeFirestore(noticeId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'notices', noticeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `notices/${noticeId}`);
+  }
+}
+
+export async function deleteNoticeForEveryoneFirestore(
+  noticeId: string,
+  broadcastId?: string
+): Promise<number> {
+  try {
+    if (broadcastId && /^[a-zA-Z0-9_-]{1,128}$/.test(broadcastId)) {
+      const snap = await runWithTokenRefreshRetry(() =>
+        getDocs(query(collection(db, 'notices'), where('broadcastId', '==', broadcastId), limit(500)))
+      );
+      if (!snap.empty) {
+        for (let i = 0; i < snap.docs.length; i += 350) {
+          const batch = writeBatch(db);
+          for (const d of snap.docs.slice(i, i + 350)) {
+            batch.delete(d.ref);
+          }
+          await runWithTokenRefreshRetry(() => batch.commit());
+        }
+        return snap.size;
+      }
+    }
+    await runWithTokenRefreshRetry(() => deleteDoc(doc(db, 'notices', noticeId)));
+    return 1;
+  } catch (err) {
+    return await handleAdminWriteError(err, OperationType.DELETE, `notices/${noticeId}`);
   }
 }
 
@@ -5605,12 +5677,10 @@ export async function savePublicSchoolBrandingFirestore(input: {
 
   try {
     await runWithTokenRefreshRetry(() =>
-      existingSnap?.exists()
-        ? updateDoc(docRef, payload)
-        : setDoc(docRef, {
-            id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
-            ...payload,
-          })
+      setDoc(docRef, {
+        id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
+        ...payload,
+      })
     );
     return {
       ...current,
@@ -5666,7 +5736,13 @@ export async function publishPublicAppReleaseFirestore(input: {
     ? mapPublicSchoolConfigDoc(existingSnap.data())
     : getDefaultPublicSchoolConfig();
 
-  const nextVersionCode = Math.min(1000000, Math.max(APP_BUNDLED_RELEASE_CODE + 1, current.releaseVersionCode + 1));
+  const parsedLabelCode = parseVersionCodeFromString(releaseVersionLabel);
+  const nextVersionCode = Math.min(
+    1000000,
+    parsedLabelCode && parsedLabelCode >= 1
+      ? Math.max(parsedLabelCode, current.releaseVersionCode)
+      : Math.max(APP_BUNDLED_RELEASE_CODE + 1, current.releaseVersionCode + 1)
+  );
 
   const payload = {
     supervisorCredit: current.supervisorCredit,
@@ -5683,12 +5759,10 @@ export async function publishPublicAppReleaseFirestore(input: {
 
   try {
     await runWithTokenRefreshRetry(() =>
-      existingSnap?.exists()
-        ? updateDoc(docRef, payload)
-        : setDoc(docRef, {
-            id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
-            ...payload,
-          })
+      setDoc(docRef, {
+        id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
+        ...payload,
+      })
     );
     return {
       ...current,
@@ -5703,4 +5777,109 @@ export async function publishPublicAppReleaseFirestore(input: {
     );
   }
 }
+
+// ---------- Admin-Uploaded Dynamic App Icon / Emblem ----------
+function mapAppIconDoc(data: DocumentData | undefined): AppIconConfig | null {
+  if (!data) return null;
+  const mimeType = String(data.mimeType || '');
+  const dataBase64 = String(data.dataBase64 || '');
+  const iconHash = String(data.iconHash || '').trim();
+  if (
+    !['image/jpeg', 'image/png', 'image/webp'].includes(mimeType) ||
+    dataBase64.length < 16 ||
+    !iconHash
+  ) {
+    return null;
+  }
+  return {
+    id: 'app_icon',
+    mimeType: mimeType as AppIconConfig['mimeType'],
+    dataBase64,
+    iconHash,
+    updatedByUid: typeof data.updatedByUid === 'string' ? data.updatedByUid : undefined,
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function fetchPublicAppIconFirestore(): Promise<AppIconConfig | null> {
+  try {
+    const snap = await getDoc(doc(db, 'publicConfig', PUBLIC_APP_ICON_DOC_ID));
+    if (!snap.exists()) return null;
+    return mapAppIconDoc(snap.data());
+  } catch {
+    return null;
+  }
+}
+
+export function subscribePublicAppIconFirestore(
+  onUpdate: (icon: AppIconConfig | null) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'publicConfig', PUBLIC_APP_ICON_DOC_ID),
+    (snap) => {
+      onUpdate(snap.exists() ? mapAppIconDoc(snap.data()) : null);
+    },
+    () => {
+      onUpdate(null);
+    }
+  );
+}
+
+export async function savePublicAppIconFirestore(input: {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  dataBase64: string;
+}): Promise<AppIconConfig> {
+  const { authUid } = await verifyActiveAdminSessionFromServer();
+  const cleanBase64 = input.dataBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '').trim();
+  if (cleanBase64.length < 16 || cleanBase64.length > 500000) {
+    throw new Error('حجم الصورة غير مناسب، يرجى اختيار صورة أصغر (أقل من 350 كيلوبايت).');
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(input.mimeType)) {
+    throw new Error('صيغة الصورة غير مدعومة، يرجى اختيار PNG أو JPG أو WEBP.');
+  }
+  const iconHash = sha256HexSync(`${input.mimeType}:${cleanBase64.slice(0, 128)}:${Date.now()}`).slice(0, 20);
+  const docRef = doc(db, 'publicConfig', PUBLIC_APP_ICON_DOC_ID);
+  try {
+    await runWithTokenRefreshRetry(() =>
+      setDoc(docRef, {
+        id: PUBLIC_APP_ICON_DOC_ID,
+        mimeType: input.mimeType,
+        dataBase64: cleanBase64,
+        iconHash,
+        updatedByUid: authUid,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    return {
+      id: 'app_icon',
+      mimeType: input.mimeType,
+      dataBase64: cleanBase64,
+      iconHash,
+      updatedByUid: authUid,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    return await handleAdminWriteError(
+      err,
+      OperationType.WRITE,
+      `publicConfig/${PUBLIC_APP_ICON_DOC_ID}`
+    );
+  }
+}
+
+export async function resetPublicAppIconFirestore(): Promise<void> {
+  await verifyActiveAdminSessionFromServer();
+  try {
+    await runWithTokenRefreshRetry(() =>
+      deleteDoc(doc(db, 'publicConfig', PUBLIC_APP_ICON_DOC_ID))
+    );
+  } catch (err) {
+    await handleAdminWriteError(
+      err,
+      OperationType.DELETE,
+      `publicConfig/${PUBLIC_APP_ICON_DOC_ID}`
+    );
+  }
+}
+
 

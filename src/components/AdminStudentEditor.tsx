@@ -31,6 +31,7 @@ import {
   buildUsernameConflictAlert,
   calculateGradeSummary,
   classifyGradeTermCategory,
+  filterVisibleAdminNotices,
   findUsernameConflicts,
   formatFileSize,
   generateUsernameSuggestions,
@@ -62,10 +63,11 @@ import {
   deleteExamFirestore,
   deleteGradeFirestore,
   deleteIndividualOrSectionScheduleFirestore,
-  deleteNoticeFirestore,
+  deleteNoticeForEveryoneFirestore,
   deleteScheduleImageFirestore,
   deleteSchoolFileFirestore,
   deleteStudentFirestore,
+  hideNoticeForAdminFirestore,
   regenerateStudentCredentialsFirestore,
   updateGradeFirestore,
   updateStudentProfileFirestore,
@@ -217,7 +219,8 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
   const sortedSchedule = sortWeeklySchedule(portal.weeklySchedule);
   const scheduleImages = portal.scheduleImages ?? [];
   const sortedExams = sortExams(portal.examSchedule);
-  const sortedNotices = sortNotices(portal.notices);
+  const [confirmDeleteNoticeId, setConfirmDeleteNoticeId] = useState<string | null>(null);
+  const sortedNotices = sortNotices(filterVisibleAdminNotices(portal.notices));
 
   const showMessage = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
@@ -2010,19 +2013,58 @@ export const AdminStudentEditor: React.FC<AdminStudentEditorProps> = ({
                       {n.body}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runDeleteAction(
-                        () => deleteNoticeFirestore(n.id),
-                        'تم حذف التبليغ.'
-                      )
-                    }
-                    aria-label={`حذف تبليغ ${n.title}`}
-                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteNoticeId === n.id ? (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmDeleteNoticeId(null);
+                          void runDeleteAction(
+                            () => hideNoticeForAdminFirestore(n.id),
+                            'تم حذف التبليغ لديكِ فقط.'
+                          );
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        حذف لدي فقط
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmDeleteNoticeId(null);
+                          void runDeleteAction(
+                            async () => {
+                              await deleteNoticeForEveryoneFirestore(n.id, n.broadcastId);
+                            },
+                            n.broadcastId
+                              ? 'تم حذف التبليغ من الجميع.'
+                              : 'تم حذف التبليغ نهائياً.'
+                          );
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 cursor-pointer"
+                      >
+                        حذف من الجميع
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteNoticeId(null)}
+                        className="min-h-[34px] px-2 rounded-lg text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteNoticeId(n.id)}
+                      aria-label={`حذف تبليغ ${n.title}`}
+                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

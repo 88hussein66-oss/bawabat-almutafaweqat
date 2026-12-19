@@ -381,7 +381,11 @@ export function useAppAutoUpdate() {
       setUpdateAvailable(true);
     } else if (!swNeedRefreshRef.current) {
       setUpdateAvailable(false);
+      setHasBinaryUpdate(false);
       setPackageDownloadUrl(null);
+      setDownloadProgress(null);
+      setNeedsInstallPermission(false);
+      setNextVersion(null);
     }
   }, [effectiveResolution, nativePlatform, publicConfig.releaseVersionCode]);
 
@@ -625,7 +629,7 @@ export function useAppAutoUpdate() {
       if (decision.shouldSyncRelease) {
         if (input.version) setNextVersion(input.version);
         window.dispatchEvent(new CustomEvent('mutafawiqat:online-refresh'));
-        if (!input.fromLocalPublish) {
+        if (!input.fromLocalPublish && swNeedRefreshRef.current) {
           setDismissed(false);
           setUpdateAvailable(true);
         }
