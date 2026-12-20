@@ -124,6 +124,7 @@ import { useLanguage } from '../hooks/useLanguage';
 import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
 import { localizeAdminRole } from '../utils/i18n';
 import { AdminAppIconCard } from './AdminAppIconCard';
+import { AdminPushNotificationsCard } from './AdminPushNotificationsCard';
 import { AdminCredentialsDirectory } from './AdminCredentialsDirectory';
 import { AdminStudentEditor } from './AdminStudentEditor';
 import { BirthdayCelebrationsBoard } from './BirthdayCelebrationsBoard';
@@ -4157,20 +4158,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                {(primaryAdminEmail || adminEmail) && (
-                  <div>
-                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      {isPrimary ? 'البريد الرئيسي المرتبط حالياً بالإدارة' : 'البريد الإلكتروني الإداري المرتبط'}
-                    </p>
-                    <div
-                      dir="ltr"
-                      className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3 py-2.5 text-left text-xs sm:text-sm font-mono-num font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2"
-                    >
-                      <span className="truncate">{isPrimary ? primaryAdminEmail : adminEmail}</span>
-                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                    </div>
-                  </div>
-                )}
+                <div className="p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-900 text-xs text-sky-950 dark:text-sky-200 leading-relaxed">
+                  الدخول الإداري يعتمد على <strong>اسم المستخدم وكلمة المرور فقط</strong> بدون الحاجة للبريد الإلكتروني، ويمكن لأي مدير أو مدرس أو مشرف إنشاء وتوليد يوزرات وكلمات مرور الطالبات من تبويب «يوزرات الصفوف».
+                </div>
 
                 {canManageAdmins && (
                   <form
@@ -4287,96 +4277,102 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 )}
 
                 {isPrimary && (
-                  <form
-                    onSubmit={handleTransferPrimaryAdminEmail}
-                    className="p-4 rounded-xl border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/25 space-y-3"
-                  >
-                    <div>
-                      <h3 className="text-xs sm:text-sm font-extrabold text-amber-950 dark:text-amber-200">
-                        تغيير البريد الرئيسي أو تسليم الإدارة لشخص آخر
-                      </h3>
-                      <p className="text-[11px] text-amber-900/90 dark:text-amber-300/90 leading-relaxed mt-0.5">
-                        يمكنكِ ربط الإدارة الرئيسية ببريد إلكتروني آخر أو نقلها بالكامل إلى شخص آخر.
-                      </p>
-                    </div>
-
-                    <div>
-                      <label htmlFor="transfer-primary-email" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        البريد الإلكتروني الجديد
-                      </label>
-                      <input
-                        id="transfer-primary-email"
-                        type="email"
-                        dir="ltr"
-                        value={transferEmail}
-                        onChange={(e) => {
-                          setTransferEmail(e.target.value);
-                          setConfirmTransferStep(false);
-                          setTransferStatus(null);
-                        }}
-                        placeholder="newadmin@gmail.com"
-                        className={`${inputClass} text-left font-mono-num`}
-                      />
-                    </div>
-
-                    <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={revokeOldPrimary}
-                        onChange={(e) => {
-                          setRevokeOldPrimary(e.target.checked);
-                          setConfirmTransferStep(false);
-                        }}
-                        className="mt-0.5 rounded border-slate-300 text-[#0F4C81] focus:ring-[#0F4C81]"
-                      />
-                      <span>
-                        إلغاء صلاحية البريد السابق بعد التحويل (عند إلغاء التحديد يبقى البريد السابق كمدير مدرسة مساعد)
-                      </span>
-                    </label>
-
-                    {transferStatus && (
-                      <div
-                        role="status"
-                        className={`p-2.5 rounded-lg border text-xs font-medium ${
-                          transferStatus.type === 'ok'
-                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
-                            : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200'
-                        }`}
-                      >
-                        {transferStatus.text}
-                      </div>
-                    )}
-
-                    {confirmTransferStep && (
-                      <div className="p-2.5 rounded-lg bg-amber-100/90 dark:bg-amber-900/40 border border-amber-300 dark:border-amber-700 text-xs font-bold text-amber-950 dark:text-amber-100">
-                        تأكيد: سيتم تعيين ({transferEmail.trim().toLowerCase()}) كبريد الإدارة الرئيسي فوراً{' '}
-                        {revokeOldPrimary ? 'وإلغاء صلاحية البريد الحالي.' : 'مع إبقاء حسابكِ كمدير مساعد.'}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="submit"
-                        disabled={transferringPrimary}
-                        className="min-h-[40px] px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
-                      >
-                        {transferringPrimary
-                          ? 'جاري التحويل...'
-                          : confirmTransferStep
-                          ? 'تأكيد تغيير البريد الرئيسي الآن'
-                          : 'تغيير البريد الرئيسي'}
-                      </button>
-                      {confirmTransferStep && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmTransferStep(false)}
-                          className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  <details className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/35">
+                    <summary className="px-4 py-3 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                      إعدادات البريد الاحتياطي الاختياري (غير مطلوب لتسجيل الدخول)
+                    </summary>
+                    <form
+                      onSubmit={handleTransferPrimaryAdminEmail}
+                      className="px-4 pb-4 pt-1 space-y-3 border-t border-slate-200/70 dark:border-slate-700/70"
+                    >
+                      {primaryAdminEmail && (
+                        <div
+                          dir="ltr"
+                          className="w-full min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-left text-xs font-mono-num font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2"
                         >
-                          تراجع
-                        </button>
+                          <span className="truncate">{primaryAdminEmail}</span>
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        </div>
                       )}
-                    </div>
-                  </form>
+
+                      <div>
+                        <label htmlFor="transfer-primary-email" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          تحديث البريد الاحتياطي (اختياري)
+                        </label>
+                        <input
+                          id="transfer-primary-email"
+                          type="email"
+                          dir="ltr"
+                          value={transferEmail}
+                          onChange={(e) => {
+                            setTransferEmail(e.target.value);
+                            setConfirmTransferStep(false);
+                            setTransferStatus(null);
+                          }}
+                          placeholder="newadmin@gmail.com"
+                          className={`${inputClass} text-left font-mono-num`}
+                        />
+                      </div>
+
+                      <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={revokeOldPrimary}
+                          onChange={(e) => {
+                            setRevokeOldPrimary(e.target.checked);
+                            setConfirmTransferStep(false);
+                          }}
+                          className="mt-0.5 rounded border-slate-300 text-[#0F4C81] focus:ring-[#0F4C81]"
+                        />
+                        <span>
+                          إلغاء صلاحية البريد السابق بعد التحويل (عند إلغاء التحديد يبقى البريد السابق كمدير مدرسة مساعد)
+                        </span>
+                      </label>
+
+                      {transferStatus && (
+                        <div
+                          role="status"
+                          className={`p-2.5 rounded-lg border text-xs font-medium ${
+                            transferStatus.type === 'ok'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
+                              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200'
+                          }`}
+                        >
+                          {transferStatus.text}
+                        </div>
+                      )}
+
+                      {confirmTransferStep && (
+                        <div className="p-2.5 rounded-lg bg-amber-100/90 dark:bg-amber-900/40 border border-amber-300 dark:border-amber-700 text-xs font-bold text-amber-950 dark:text-amber-100">
+                          تأكيد: سيتم تعيين ({transferEmail.trim().toLowerCase()}) كبريد احتياطي فوراً{' '}
+                          {revokeOldPrimary ? 'وإلغاء صلاحية البريد الحالي.' : 'مع إبقاء حسابكِ كمدير مساعد.'}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={transferringPrimary}
+                          className="min-h-[40px] px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                        >
+                          {transferringPrimary
+                            ? 'جاري الحفظ...'
+                            : confirmTransferStep
+                            ? 'تأكيد التحديث الآن'
+                            : 'تحديث البريد الاحتياطي'}
+                        </button>
+                        {confirmTransferStep && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmTransferStep(false)}
+                            className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            تراجع
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  </details>
                 )}
 
                 <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-950 dark:text-emerald-200 leading-relaxed">
@@ -4385,6 +4381,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 {/* Admin-Uploaded Dynamic App Icon / Emblem */}
                 <AdminAppIconCard />
+
+                {/* Device Push Notification Activation & Firebase Certificate Checklist */}
+                <AdminPushNotificationsCard adminId={adminId} />
 
                 {/* Editable Supervisor & Student Credits + Social Links (Telegram, Facebook, WhatsApp) */}
                 <form

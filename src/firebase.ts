@@ -32,13 +32,9 @@ function createResilientFirestore(databaseId?: string): Firestore {
 export const db = createResilientFirestore(firebaseConfig.firestoreDatabaseId);
 
 export function getLegacyDefaultDbIfDifferent(): Firestore | null {
-  const configured = (firebaseConfig.firestoreDatabaseId ?? '').trim();
-  if (!configured || configured === '(default)') return null;
-  try {
-    return getFirestore(app);
-  } catch {
-    return null;
-  }
+  // This project only uses the named Enterprise database configured in firebase-applet-config.json;
+  // opening a client for "(default)" triggers perpetual "Database '(default)' not found" warnings.
+  return null;
 }
 
 export const auth = getAuth(app);

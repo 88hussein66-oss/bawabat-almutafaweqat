@@ -1633,19 +1633,35 @@ export async function signInAdminWithCredentialsFirestore(
       throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة.');
     }
 
+    const userLinkPayload = {
+      uid,
+      email: '',
+      displayName: String(inviteData.displayName || cleanUser).slice(0, 100),
+      role: 'admin',
+      linkedStudentId: '',
+      linkedAdminId: targetAdminId,
+      schoolId,
+      claimId: claimId.trim(),
+    };
     try {
-      await setDoc(doc(db, 'users', uid), {
-        uid,
-        email: '',
-        displayName: String(inviteData.displayName || cleanUser).slice(0, 100),
-        role: 'admin',
-        linkedStudentId: '',
-        linkedAdminId: targetAdminId,
-        schoolId,
-        claimId: claimId.trim(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await setDoc(doc(db, 'users', uid), {
+          ...userLinkPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (firstErr) {
+        if (isPermissionDeniedError(firstErr)) {
+          const fallbackNow = Timestamp.now();
+          await setDoc(doc(db, 'users', uid), {
+            ...userLinkPayload,
+            createdAt: fallbackNow,
+            updatedAt: fallbackNow,
+          });
+        } else {
+          throw firstErr;
+        }
+      }
     } catch {
       await signOut(auth).catch(() => {});
       throw new Error('بيانات الدخول الإدارية لم تعد صالحة أو تم إيقاف الحساب.');
@@ -3480,7 +3496,8 @@ async function verifyActiveAdminSessionFromServer(): Promise<{
 async function handleAdminWriteError(
   err: unknown,
   op: OperationType,
-  path: string
+  path: string,
+  diagMeta?: Record<string, unknown>
 ): Promise<never> {
   if (isOfflineNetworkError(err)) {
     throw new Error('لا يوجد اتصال بالإنترنت حالياً، يرجى التحقق من الاتصال والمحاولة مرة أخرى.');
@@ -3494,6 +3511,7 @@ async function handleAdminWriteError(
       code,
       isAnonymous: Boolean(auth.currentUser?.isAnonymous),
       emailVerified: Boolean(auth.currentUser?.emailVerified),
+      ...(diagMeta ? { meta: diagMeta } : {}),
     });
     if (auth.currentUser) {
       await auth.currentUser.getIdToken(true).catch(() => {});
@@ -3515,20 +3533,241 @@ async function handleAdminWriteError(
       path === `publicConfig/${PUBLIC_SCHOOL_CONFIG_DOC_ID}`
     ) {
       let liveListOk = false;
+      let liveListErr = '';
       try {
         await getDocsFromServer(query(collection(db, 'students'), limit(1)));
         liveListOk = true;
-      } catch {
+      } catch (e) {
         liveListOk = false;
+        liveListErr = e instanceof Error ? e.message.slice(0, 120) : String(e ?? '');
       }
+      let selfWriteTag = '';
+      let selfWriteServerOk = false;
+      let selfWriteClientOk = false;
+      let selfWriteServerErr = '';
+      let selfWriteClientErr = '';
+      let roleTag = '';
+      let userDocInfo: Record<string, unknown> = {};
+      let adminDocInfo: Record<string, unknown> = {};
+      let adminWriteOk = false;
+      let adminWriteErr = '';
+      let configWriteOk = false;
+      let configWriteErr = '';
+      let adminWriteTag = '';
+      let configWriteTag = '';
+      let linkedAdminIdForProbe = '';
+      const activeUid = auth.currentUser?.uid;
+      if (activeUid) {
+        try {
+          const uSnap = await getDocFromServer(doc(db, 'users', activeUid));
+          const u = uSnap.exists() ? uSnap.data() : null;
+          const linkedId = u ? String(u.linkedAdminId || '').trim() : '';
+          linkedAdminIdForProbe = linkedId;
+          const uClaimId = u ? String(u.claimId || '').trim() : '';
+          userDocInfo = {
+            exists: uSnap.exists(),
+            role: u ? String(u.role || '') : '',
+            hasLinkedAdminId: Boolean(linkedId),
+            linkedAdminIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(linkedId),
+            hasClaimId: Boolean(uClaimId),
+            claimIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(uClaimId),
+            keys: u ? Object.keys(u).sort() : [],
+          };
+          if (linkedId) {
+            const aSnap = await getDocFromServer(doc(db, 'admins', linkedId));
+            const a = aSnap.exists() ? aSnap.data() : null;
+            const aClaimId = a ? String(a.claimId || '').trim() : '';
+            adminDocInfo = {
+              exists: aSnap.exists(),
+              active: a ? a.active === true : false,
+              roleLevel: a ? String(a.roleLevel || '') : '',
+              isPrimary: a ? a.isPrimary === true : false,
+              claimIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(aClaimId),
+              claimIdMatches: Boolean(uClaimId && aClaimId && uClaimId === aClaimId),
+              keys: a ? Object.keys(a).sort() : [],
+            };
+            if (a) {
+              const rl = String(a.roleLevel || '');
+              roleTag = rl === 'primary' || a.isPrimary === true ? '-ر' : rl === 'director' ? '-م' : '-ش';
+            }
+          }
+        } catch (e) {
+          roleTag = '-ت';
+          adminDocInfo = { readErr: e instanceof Error ? e.message.slice(0, 120) : String(e ?? '') };
+        }
+        try {
+          await updateDoc(doc(db, 'users', activeUid), { updatedAt: serverTimestamp() });
+          selfWriteServerOk = true;
+          selfWriteTag = '-و2';
+        } catch (e) {
+          selfWriteServerErr = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+          try {
+            await updateDoc(doc(db, 'users', activeUid), { updatedAt: Timestamp.now() });
+            selfWriteClientOk = true;
+            selfWriteTag = '-و1';
+          } catch (e2) {
+            selfWriteClientErr = e2 instanceof Error ? e2.message.slice(0, 140) : String(e2 ?? '');
+            selfWriteTag = '-و0';
+          }
+        }
+        if (linkedAdminIdForProbe) {
+          try {
+            await updateDoc(doc(db, 'admins', linkedAdminIdForProbe), { updatedAt: serverTimestamp() });
+            adminWriteOk = true;
+            adminWriteTag = '-ع1';
+          } catch (e) {
+            adminWriteErr = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+            adminWriteTag = '-ع0';
+          }
+        }
+        try {
+          await updateDoc(doc(db, 'publicConfig', PUBLIC_SCHOOL_CONFIG_DOC_ID), { updatedAt: serverTimestamp() });
+          configWriteOk = true;
+          configWriteTag = '-ص1';
+        } catch (e) {
+          configWriteErr = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+          configWriteTag = '-ص0';
+        }
+      }
+      let metaTag = '';
+      if (diagMeta && typeof diagMeta === 'object') {
+        const metaOk =
+          diagMeta.idMatches === true &&
+          diagMeta.usernameOk === true &&
+          diagMeta.adminIdValid === true &&
+          diagMeta.createdByUidMatchesAuth !== false &&
+          Number(diagMeta.accessCodeLen ?? 0) >= 4 &&
+          Number(diagMeta.fullNameLen ?? 0) >= 2;
+        metaTag = metaOk ? '-د1' : '-د0';
+      }
+      let probeStudentTag = '';
+      let probeClaimTag = '';
+      let existsTag = '';
+      const probeErrors: Record<string, string> = {};
+      if (activeUid && op === OperationType.CREATE && path.startsWith('students/')) {
+        const targetId = path.slice('students/'.length);
+        try {
+          const exSnap = await getDocFromServer(doc(db, 'students', targetId));
+          existsTag = exSnap.exists() ? '-م1' : '-م0';
+        } catch (e) {
+          existsTag = '-مغ';
+          probeErrors.existsErr = e instanceof Error ? e.message.slice(0, 120) : String(e ?? '');
+        }
+        const probeId = `st_diag_${Date.now().toString(36)}`;
+        const probeRef = doc(db, 'students', probeId);
+        const minPayload = {
+          id: probeId,
+          schoolId: CANONICAL_SCHOOL_ID,
+          schoolName: CANONICAL_SCHOOL_NAME,
+          fullName: 'طالبة فحص مؤقتة',
+          gradeLevel: 'الثاني المتوسط',
+          section: 'شعبة أ',
+          username: 'tp_999',
+          accessCode: 'AbCd1234',
+          claimId: 'a'.repeat(64),
+          createdByUid: activeUid,
+        };
+        const fullPayload = {
+          ...minPayload,
+          adminId: linkedAdminIdForProbe || activeUid,
+          parentPhone: '',
+          notes: '',
+          linkedEmail: '',
+          linkedUid: '',
+          hasAvatar: false,
+          messagingBlocked: false,
+          messagingBlockedReason: '',
+        };
+        let minServerOk = false;
+        let minClientOk = false;
+        let fullServerOk = false;
+        try {
+          await setDoc(probeRef, { ...minPayload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          minServerOk = true;
+          await deleteDoc(probeRef).catch(() => {});
+        } catch (e) {
+          probeErrors.minServer = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+        }
+        if (!minServerOk) {
+          try {
+            const nowTs = Timestamp.now();
+            await setDoc(probeRef, { ...minPayload, createdAt: nowTs, updatedAt: nowTs });
+            minClientOk = true;
+            await deleteDoc(probeRef).catch(() => {});
+          } catch (e) {
+            probeErrors.minClient = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+          }
+        }
+        try {
+          await setDoc(probeRef, { ...fullPayload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          fullServerOk = true;
+          await deleteDoc(probeRef).catch(() => {});
+        } catch (e) {
+          probeErrors.fullServer = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+        }
+        if (fullServerOk) probeStudentTag = '-ف3';
+        else if (minServerOk) probeStudentTag = '-ف1';
+        else if (minClientOk) probeStudentTag = '-ف2';
+        else probeStudentTag = '-ف0';
+
+        const probeClaimId = `cl_diag_${Date.now().toString(36)}`;
+        const probeClaimRef = doc(db, 'studentClaims', probeClaimId);
+        try {
+          await setDoc(probeClaimRef, {
+            id: probeClaimId,
+            studentId: probeId,
+            schoolId: CANONICAL_SCHOOL_ID,
+            claimType: 'code',
+            expectedEmail: '',
+            status: 'pending',
+            claimedByUid: '',
+            createdByUid: activeUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          probeClaimTag = '-ك1';
+          await deleteDoc(probeClaimRef).catch(() => {});
+        } catch (e) {
+          probeClaimTag = '-ك0';
+          probeErrors.claim = e instanceof Error ? e.message.slice(0, 140) : String(e ?? '');
+        }
+      }
+      console.error('[admin-write-diag]', {
+        op,
+        path,
+        isAnonSession,
+        signInProvider,
+        claimVerified,
+        liveListOk,
+        liveListErr,
+        selfWriteServerOk,
+        selfWriteServerErr,
+        selfWriteClientOk,
+        selfWriteClientErr,
+        adminWriteOk,
+        adminWriteErr,
+        configWriteOk,
+        configWriteErr,
+        userDocInfo,
+        adminDocInfo,
+        diagMeta,
+        probeStudentTag,
+        probeClaimTag,
+        existsTag,
+        probeErrors,
+      });
       if (!isAnonSession && !claimVerified) {
         diagTag = ' (رمز الفحص: ب-غ)';
       } else if (isAnonSession && signInProvider && signInProvider !== 'anonymous') {
         diagTag = ' (رمز الفحص: أ-غ)';
       } else if (isAnonSession) {
-        diagTag = liveListOk ? ' (رمز الفحص: أ-ك1)' : ' (رمز الفحص: أ-ق1)';
+        diagTag = liveListOk
+          ? ` (رمز الفحص: أ-ط1${selfWriteTag}${roleTag}${adminWriteTag}${configWriteTag}${metaTag}${existsTag}${probeStudentTag}${probeClaimTag})`
+          : ` (رمز الفحص: أ-ق1${selfWriteTag}${roleTag}${adminWriteTag}${configWriteTag}${metaTag}${existsTag}${probeStudentTag}${probeClaimTag})`;
       } else {
-        diagTag = liveListOk ? ' (رمز الفحص: ب-ك1)' : ' (رمز الفحص: ب-ق1)';
+        diagTag = liveListOk
+          ? ` (رمز الفحص: ب-ط1${selfWriteTag}${roleTag}${adminWriteTag}${configWriteTag}${metaTag}${existsTag}${probeStudentTag}${probeClaimTag})`
+          : ` (رمز الفحص: ب-ق1${selfWriteTag}${roleTag}${adminWriteTag}${configWriteTag}${metaTag}${existsTag}${probeStudentTag}${probeClaimTag})`;
       }
     }
 
@@ -3727,31 +3966,77 @@ export async function createStudentsBulkFirestore(input: {
       throw new Error(payloadError);
     }
 
+    const studentDiagMeta = {
+      keys: Object.keys(studentPayload).sort(),
+      schoolNameLen: studentPayload.schoolName.length,
+      fullNameLen: studentPayload.fullName.length,
+      gradeLevelLen: studentPayload.gradeLevel.length,
+      sectionLen: studentPayload.section.length,
+      usernameLen: studentPayload.username.length,
+      usernameOk: /^[a-zA-Z0-9._-]{3,32}$/.test(studentPayload.username),
+      accessCodeLen: studentPayload.accessCode.length,
+      claimIdLen: studentPayload.claimId.length,
+      idMatches: studentPayload.id === entry.studentId,
+      createdByUidLen: studentPayload.createdByUid.length,
+      createdByUidMatchesAuth: studentPayload.createdByUid === auth.currentUser?.uid,
+      adminIdLen: studentPayload.adminId.length,
+      adminIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(studentPayload.adminId),
+    };
     try {
       await runWithTokenRefreshRetry(() => setDoc(studentRef, studentPayload));
     } catch (err) {
-      await handleAdminWriteError(err, OperationType.CREATE, `students/${entry.studentId}`);
+      if (isPermissionDeniedError(err)) {
+        try {
+          const fallbackNow = Timestamp.now();
+          await runWithTokenRefreshRetry(() =>
+            setDoc(studentRef, {
+              ...studentPayload,
+              createdAt: fallbackNow,
+              updatedAt: fallbackNow,
+            })
+          );
+        } catch (retryErr) {
+          await handleAdminWriteError(retryErr, OperationType.CREATE, `students/${entry.studentId}`, studentDiagMeta);
+        }
+      } else {
+        await handleAdminWriteError(err, OperationType.CREATE, `students/${entry.studentId}`, studentDiagMeta);
+      }
     }
 
+    const claimPayload = {
+      id: entry.claimId,
+      studentId: entry.studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'code',
+      expectedEmail: '',
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
     try {
-      await runWithTokenRefreshRetry(() =>
-        setDoc(claimRef, {
-          id: entry.claimId,
-          studentId: entry.studentId,
-          schoolId: CANONICAL_SCHOOL_ID,
-          claimType: 'code',
-          expectedEmail: '',
-          status: 'pending',
-          claimedByUid: '',
-          createdByUid: uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
+      await runWithTokenRefreshRetry(() => setDoc(claimRef, claimPayload));
     } catch (err) {
-      // Roll back the student doc so no unreachable orphan record remains
-      await deleteDoc(studentRef).catch(() => {});
-      await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${entry.claimId}`);
+      if (isPermissionDeniedError(err)) {
+        try {
+          const fallbackNow = Timestamp.now();
+          await runWithTokenRefreshRetry(() =>
+            setDoc(claimRef, {
+              ...claimPayload,
+              createdAt: fallbackNow,
+              updatedAt: fallbackNow,
+            })
+          );
+        } catch (retryErr) {
+          await deleteDoc(studentRef).catch(() => {});
+          await handleAdminWriteError(retryErr, OperationType.CREATE, `studentClaims/${entry.claimId}`);
+        }
+      } else {
+        // Roll back the student doc so no unreachable orphan record remains
+        await deleteDoc(studentRef).catch(() => {});
+        await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${entry.claimId}`);
+      }
     }
 
     createdItems.push({
@@ -3997,56 +4282,119 @@ export async function createSingleStudentFirestore(input: {
     throw new Error(payloadError);
   }
 
+  const studentDiagMeta = {
+    keys: Object.keys(studentPayload).sort(),
+    schoolNameLen: studentPayload.schoolName.length,
+    fullNameLen: studentPayload.fullName.length,
+    gradeLevelLen: studentPayload.gradeLevel.length,
+    sectionLen: studentPayload.section.length,
+    usernameLen: studentPayload.username.length,
+    usernameOk: /^[a-zA-Z0-9._-]{3,32}$/.test(studentPayload.username),
+    accessCodeLen: studentPayload.accessCode.length,
+    claimIdLen: studentPayload.claimId.length,
+    idMatches: studentPayload.id === studentId,
+    createdByUidLen: studentPayload.createdByUid.length,
+    createdByUidMatchesAuth: studentPayload.createdByUid === auth.currentUser?.uid,
+    adminIdLen: studentPayload.adminId.length,
+    adminIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(studentPayload.adminId),
+  };
+
   // Write sequentially (1 document per request) so Android/iOS WebViews and linked/anonymous
   // admin sessions stay well under Firestore rule lookup limits and recover cleanly on refresh.
   try {
     await runWithTokenRefreshRetry(() => setDoc(studentRef, studentPayload));
   } catch (err) {
-    await handleAdminWriteError(err, OperationType.CREATE, `students/${studentId}`);
+    if (isPermissionDeniedError(err)) {
+      try {
+        const fallbackNow = Timestamp.now();
+        await runWithTokenRefreshRetry(() =>
+          setDoc(studentRef, {
+            ...studentPayload,
+            createdAt: fallbackNow,
+            updatedAt: fallbackNow,
+          })
+        );
+      } catch (retryErr) {
+        await handleAdminWriteError(retryErr, OperationType.CREATE, `students/${studentId}`, studentDiagMeta);
+      }
+    } else {
+      await handleAdminWriteError(err, OperationType.CREATE, `students/${studentId}`, studentDiagMeta);
+    }
   }
 
+  const codeClaimPayload = {
+    id: codeClaimId,
+    studentId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    claimType: 'code',
+    expectedEmail: '',
+    status: 'pending',
+    claimedByUid: '',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await runWithTokenRefreshRetry(() =>
-      setDoc(codeClaimRef, {
-        id: codeClaimId,
-        studentId,
-        schoolId: CANONICAL_SCHOOL_ID,
-        claimType: 'code',
-        expectedEmail: '',
-        status: 'pending',
-        claimedByUid: '',
-        createdByUid: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
+    await runWithTokenRefreshRetry(() => setDoc(codeClaimRef, codeClaimPayload));
   } catch (err) {
-    await deleteDoc(studentRef).catch(() => {});
-    await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${codeClaimId}`);
+    if (isPermissionDeniedError(err)) {
+      try {
+        const fallbackNow = Timestamp.now();
+        await runWithTokenRefreshRetry(() =>
+          setDoc(codeClaimRef, {
+            ...codeClaimPayload,
+            createdAt: fallbackNow,
+            updatedAt: fallbackNow,
+          })
+        );
+      } catch (retryErr) {
+        await deleteDoc(studentRef).catch(() => {});
+        await handleAdminWriteError(retryErr, OperationType.CREATE, `studentClaims/${codeClaimId}`);
+      }
+    } else {
+      await deleteDoc(studentRef).catch(() => {});
+      await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${codeClaimId}`);
+    }
   }
 
   if (linkedEmail && linkedEmail.includes('@')) {
     const emailClaimId = sha256HexSync(`email:${linkedEmail}`);
     const emailClaimRef = doc(db, 'studentClaims', emailClaimId);
+    const emailClaimPayload = {
+      id: emailClaimId,
+      studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'email',
+      expectedEmail: linkedEmail,
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
     try {
-      await runWithTokenRefreshRetry(() =>
-        setDoc(emailClaimRef, {
-          id: emailClaimId,
-          studentId,
-          schoolId: CANONICAL_SCHOOL_ID,
-          claimType: 'email',
-          expectedEmail: linkedEmail,
-          status: 'pending',
-          claimedByUid: '',
-          createdByUid: uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
+      await runWithTokenRefreshRetry(() => setDoc(emailClaimRef, emailClaimPayload));
     } catch (err) {
-      await deleteDoc(codeClaimRef).catch(() => {});
-      await deleteDoc(studentRef).catch(() => {});
-      await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${emailClaimId}`);
+      if (isPermissionDeniedError(err)) {
+        try {
+          const fallbackNow = Timestamp.now();
+          await runWithTokenRefreshRetry(() =>
+            setDoc(emailClaimRef, {
+              ...emailClaimPayload,
+              createdAt: fallbackNow,
+              updatedAt: fallbackNow,
+            })
+          );
+        } catch (retryErr) {
+          await deleteDoc(codeClaimRef).catch(() => {});
+          await deleteDoc(studentRef).catch(() => {});
+          await handleAdminWriteError(retryErr, OperationType.CREATE, `studentClaims/${emailClaimId}`);
+        }
+      } else {
+        await deleteDoc(codeClaimRef).catch(() => {});
+        await deleteDoc(studentRef).catch(() => {});
+        await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${emailClaimId}`);
+      }
     }
   }
 
@@ -5783,13 +6131,31 @@ export async function savePublicSchoolBrandingFirestore(input: {
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await runWithTokenRefreshRetry(() =>
-      setDoc(docRef, {
+  const writeConfig = async (useFallbackTimestamp: boolean) => {
+    const writePayload = {
+      ...payload,
+      updatedAt: useFallbackTimestamp ? Timestamp.now() : serverTimestamp(),
+    };
+    if (existingSnap?.exists()) {
+      await updateDoc(docRef, writePayload);
+    } else {
+      await setDoc(docRef, {
         id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
-        ...payload,
-      })
-    );
+        ...writePayload,
+      });
+    }
+  };
+
+  try {
+    try {
+      await runWithTokenRefreshRetry(() => writeConfig(false));
+    } catch (firstErr) {
+      if (isPermissionDeniedError(firstErr)) {
+        await runWithTokenRefreshRetry(() => writeConfig(true));
+      } else {
+        throw firstErr;
+      }
+    }
     return {
       ...current,
       supervisorCredit,
@@ -5865,13 +6231,31 @@ export async function publishPublicAppReleaseFirestore(input: {
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    await runWithTokenRefreshRetry(() =>
-      setDoc(docRef, {
+  const writeRelease = async (useFallbackTimestamp: boolean) => {
+    const writePayload = {
+      ...payload,
+      updatedAt: useFallbackTimestamp ? Timestamp.now() : serverTimestamp(),
+    };
+    if (existingSnap?.exists()) {
+      await updateDoc(docRef, writePayload);
+    } else {
+      await setDoc(docRef, {
         id: PUBLIC_SCHOOL_CONFIG_DOC_ID,
-        ...payload,
-      })
-    );
+        ...writePayload,
+      });
+    }
+  };
+
+  try {
+    try {
+      await runWithTokenRefreshRetry(() => writeRelease(false));
+    } catch (firstErr) {
+      if (isPermissionDeniedError(firstErr)) {
+        await runWithTokenRefreshRetry(() => writeRelease(true));
+      } else {
+        throw firstErr;
+      }
+    }
     return {
       ...current,
       ...payload,

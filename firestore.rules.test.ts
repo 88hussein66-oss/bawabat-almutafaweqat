@@ -68,8 +68,9 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
     if (block.includes('allow update: if false;')) continue;
     assert.match(block, /isValid\w+\(incoming\(\)\)/);
     assert.match(block, /affectedKeys\(\)\.hasOnly\(/);
-    assert.match(block, /updatedAt == request\.time/);
+    assert.match(block, /(updatedAt == request\.time|isValidWriteTimestamp\(incoming\(\)\.updatedAt\))/);
   }
+  assert.match(rulesText, /function isValidWriteTimestamp\(ts\)[\s\S]*?duration\.value\(5, 'm'\)/);
 
   // 7. Dirty Dozen #8: Claiming student account requires linkedUid == '' and atomic claim status transition
   assert.match(rulesText, /existing\(\)\.linkedUid == ''/);
