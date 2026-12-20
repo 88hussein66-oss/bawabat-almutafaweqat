@@ -5,6 +5,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 import {
+  CANONICAL_GITHUB_REPO,
   normalizeEndpointOriginUrl,
   normalizeGithubRepoSlug,
   sealEndpointUrl,
@@ -15,7 +16,8 @@ const EXPECTED_PACKAGE_NAME = 'abu_edwad_baneen';
 export default defineConfig(() => {
   const rawAppOrigin = normalizeEndpointOriginUrl(process.env.APP_URL ?? '');
   const sealedApiOrigin = rawAppOrigin ? sealEndpointUrl(rawAppOrigin) : '';
-  const githubRepoSlug = normalizeGithubRepoSlug(process.env.VITE_GITHUB_REPO ?? '') ?? '';
+  const githubRepoSlug =
+    normalizeGithubRepoSlug(process.env.VITE_GITHUB_REPO ?? '') ?? CANONICAL_GITHUB_REPO;
   const nativeVersionCode = Number(process.env.VITE_NATIVE_VERSION_CODE ?? 0) || 0;
   const nativeVersionName = (process.env.VITE_NATIVE_VERSION_NAME ?? '').trim();
 
@@ -104,9 +106,10 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
+          importScripts: ['/sw-push.js'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,svg,woff,woff2,jpg}'],
-          globIgnores: ['**/favicon.ico', '**/apple-touch-icon.png', '**/pwa-*.png', '**/manifest.webmanifest'],
+          globIgnores: ['**/favicon.ico', '**/apple-touch-icon.png', '**/pwa-*.png', '**/manifest.webmanifest', '**/sw-push.js'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /^\/__\//],
           runtimeCaching: [

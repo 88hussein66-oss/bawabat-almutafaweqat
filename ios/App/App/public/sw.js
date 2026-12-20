@@ -69,6 +69,7 @@ if (!self.define) {
 }
 define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
 
+  importScripts("/sw-push.js");
   self.skipWaiting();
   workbox.clientsClaim();
   /**
@@ -78,7 +79,7 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "9df0b14a18875084bcfadf3142b33d45"
+    "revision": "3ef7189555830a2fd695354b27b41c41"
   }, {
     "url": "src/assets/images/school_campus_editorial_1796047577226.jpg",
     "revision": "9d3a37a01d0a94fa226803eaa7a0ef08"
@@ -86,22 +87,22 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Dxeuga9-.js",
     "revision": null
   }, {
-    "url": "assets/web-bbspjozk.js",
+    "url": "assets/web-DxVQrNQ4.js",
     "revision": null
   }, {
-    "url": "assets/web-CCAWR2Dh.js",
+    "url": "assets/web-DdFbRrmu.js",
     "revision": null
   }, {
-    "url": "assets/web-BozLt66z.js",
+    "url": "assets/web-BYkKPpz0.js",
     "revision": null
   }, {
-    "url": "assets/web-B_lTqNkZ.js",
+    "url": "assets/web-B7gFhL3n.js",
     "revision": null
   }, {
-    "url": "assets/index-DuSNUsnV.css",
+    "url": "assets/index-CXkBSF5C.css",
     "revision": null
   }, {
-    "url": "assets/index-CQuXkEyG.js",
+    "url": "assets/index-CT_AQXPU.js",
     "revision": null
   }, {
     "url": "assets/aistudio/image_9ad1f249_1ea90514.jpg",

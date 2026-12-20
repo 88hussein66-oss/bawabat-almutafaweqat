@@ -1,5 +1,15 @@
 import React, { useEffect } from 'react';
-import { Award, Bell, Calendar, X } from 'lucide-react';
+import {
+  Award,
+  Bell,
+  Cake,
+  Calendar,
+  ClipboardList,
+  DownloadCloud,
+  FolderOpen,
+  MessageSquare,
+  X,
+} from 'lucide-react';
 import type { StudentNotificationAlert, StudentNotificationAlertType } from '../utils/schoolLogic';
 
 interface InAppNotificationBannerProps {
@@ -33,6 +43,46 @@ function getAlertVisuals(type: StudentNotificationAlertType): {
           'bg-sky-100 text-sky-700 dark:bg-sky-950/80 dark:text-sky-300 border border-sky-200 dark:border-sky-800',
         accentBar: 'bg-sky-500',
         borderTint: 'border-sky-200/90 dark:border-sky-800/80',
+      };
+    case 'exam':
+      return {
+        icon: ClipboardList,
+        iconWrap:
+          'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800',
+        accentBar: 'bg-indigo-500',
+        borderTint: 'border-indigo-200/90 dark:border-indigo-800/80',
+      };
+    case 'file':
+      return {
+        icon: FolderOpen,
+        iconWrap:
+          'bg-violet-100 text-violet-700 dark:bg-violet-950/80 dark:text-violet-300 border border-violet-200 dark:border-violet-800',
+        accentBar: 'bg-violet-500',
+        borderTint: 'border-violet-200/90 dark:border-violet-800/80',
+      };
+    case 'message':
+      return {
+        icon: MessageSquare,
+        iconWrap:
+          'bg-teal-100 text-teal-700 dark:bg-teal-950/80 dark:text-teal-300 border border-teal-200 dark:border-teal-800',
+        accentBar: 'bg-teal-500',
+        borderTint: 'border-teal-200/90 dark:border-teal-800/80',
+      };
+    case 'birthday':
+      return {
+        icon: Cake,
+        iconWrap:
+          'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-200 dark:border-rose-800',
+        accentBar: 'bg-rose-500',
+        borderTint: 'border-rose-200/90 dark:border-rose-800/80',
+      };
+    case 'update':
+      return {
+        icon: DownloadCloud,
+        iconWrap:
+          'bg-blue-100 text-blue-700 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-200 dark:border-blue-800',
+        accentBar: 'bg-blue-600',
+        borderTint: 'border-blue-200/90 dark:border-blue-800/80',
       };
     case 'notice':
     default:

@@ -27,6 +27,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         }
     }
 
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        NativeUpdaterPlugin.captureLaunchUserInfo(userInfo)
+        completionHandler()
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
     }
@@ -36,30 +46,26 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
-        // Sent when the application is about to move from active to inactive state. This can occur for certain types of temporary interruptions (such as an incoming phone call or SMS message) or when the user quits the application and it begins the transition to the background state.
-        // Use this method to pause ongoing tasks, disable timers, and invalidate graphics rendering callbacks. Games should use this method to pause the game.
+        // Sent when the application is about to move from active to inactive state.
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        // Use this method to release shared resources, save user data, invalidate timers, and store enough application state information to restore your application to its current state in case it is terminated later.
-        // If your application supports background execution, this method is called instead of applicationWillTerminate: when the user quits.
+        // Use this method to release shared resources, save user data, invalidate timers, and store enough application state information.
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
-        // Called as part of the transition from the background to the active state; here you can undo many of the changes made on entering the background.
+        // Called as part of the transition from the background to the active state.
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        // Restart any tasks that were paused while the application was inactive.
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
-        // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
+        // Called when the application is about to terminate.
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        // Called when the app was launched with a url. Feel free to add additional processing here,
-        // but if you want the App API to support tracking app url opens, make sure to keep this call
         #if canImport(GoogleSignIn)
         if GIDSignIn.sharedInstance.handle(url) {
             return true
@@ -69,9 +75,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-        // Called when the app was launched with an activity, including Universal Links.
-        // Feel free to add additional processing here, but if you want the App API to support
-        // tracking app url opens, make sure to keep this call
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 
@@ -90,15 +93,60 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
     public let jsName = "NativeUpdater"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "getAppInfo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "fetchLatestRelease", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "installIpaUpdate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadAndInstallApk", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "installCachedApk", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "installCachedApk", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncBackgroundContext", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearStudentBackgroundContext", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearUpdateNotification", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumePendingLaunchAction", returnType: CAPPluginReturnPromise)
     ]
+
+    private static let prefsSuite = "mutafawiqat_bg_prefs"
+    private static let defaultGithubRepo = "88hussein66-oss/bawabat-almutafaweqat"
+    private static let pendingLock = NSLock()
+    private static var pendingTargetTab: String = ""
+    private static var pendingAction: String = ""
 
     private var activeCall: CAPPluginCall?
     private var downloadSession: URLSession?
     private var lastNotifyTime: TimeInterval = 0
     private var docController: UIDocumentInteractionController?
+
+    static func captureLaunchUserInfo(_ userInfo: [AnyHashable: Any]) {
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        if let tab = userInfo["targetTab"] as? String, !tab.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pendingTargetTab = tab.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let action = userInfo["action"] as? String, !action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pendingAction = action.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private static func normalizeGithubSlug(_ raw: String?) -> String? {
+        guard var trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if let range = trimmed.range(of: "^https?://(www\\.)?github\\.com/", options: .regularExpression) {
+            trimmed.removeSubrange(range)
+        }
+        trimmed = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let parts = trimmed.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let owner = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        var repo = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        if repo.hasSuffix(".git") {
+            repo = String(repo.dropLast(4))
+        }
+        let validPattern = "^[A-Za-z0-9._-]+$"
+        guard owner.range(of: validPattern, options: .regularExpression) != nil,
+              repo.range(of: validPattern, options: .regularExpression) != nil else {
+            return nil
+        }
+        return "\(owner)/\(repo)"
+    }
 
     @objc func getAppInfo(_ call: CAPPluginCall) {
         let info = Bundle.main.infoDictionary
@@ -114,6 +162,99 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             "platform": "ios",
             "canRequestPackageInstalls": true,
             "cachedApkReady": false
+        ])
+    }
+
+    @objc func fetchLatestRelease(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        let requestedSlug = call.getString("repoSlug") ?? defaults.string(forKey: "githubRepo") ?? Self.defaultGithubRepo
+        guard let slug = Self.normalizeGithubSlug(requestedSlug) else {
+            call.resolve(["payloadJson": NSNull()])
+            return
+        }
+
+        let cdnUrlString = "https://github.com/\(slug)/releases/latest/download/app-release.json"
+        let apiUrlString = "https://api.github.com/repos/\(slug)/releases/latest"
+
+        fetchHttpsJson(urlString: cdnUrlString, accept: "application/json, */*") { cdnBody in
+            if let validCdn = cdnBody, validCdn.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                call.resolve(["payloadJson": validCdn.trimmingCharacters(in: .whitespacesAndNewlines)])
+                return
+            }
+            self.fetchHttpsJson(urlString: apiUrlString, accept: "application/vnd.github+json") { apiBody in
+                if let validApi = apiBody, validApi.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                    call.resolve(["payloadJson": validApi.trimmingCharacters(in: .whitespacesAndNewlines)])
+                } else {
+                    call.resolve(["payloadJson": NSNull()])
+                }
+            }
+        }
+    }
+
+    private func fetchHttpsJson(urlString: String, accept: String, completion: @escaping (String?) -> Void) {
+        guard let url = URL(string: urlString), url.scheme?.lowercased() == "https" else {
+            completion(nil)
+            return
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue("BawabatAlMutafaweqat-Updater/1.0 iOS", forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            guard error == nil,
+                  let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let data = data,
+                  let text = String(data: data, encoding: .utf8) else {
+                completion(nil)
+                return
+            }
+            completion(text)
+        }.resume()
+    }
+
+    @objc func syncBackgroundContext(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        if let slug = Self.normalizeGithubSlug(call.getString("githubRepo")) {
+            defaults.set(slug, forKey: "githubRepo")
+        } else if defaults.string(forKey: "githubRepo") == nil {
+            defaults.set(Self.defaultGithubRepo, forKey: "githubRepo")
+        }
+        if let studentId = call.getString("studentId")?.trimmingCharacters(in: .whitespacesAndNewlines), !studentId.isEmpty {
+            defaults.set(studentId, forKey: "studentId")
+            if let snapshot = call.getString("snapshotJson"), !snapshot.isEmpty {
+                defaults.set(snapshot, forKey: "snapshotJson")
+            }
+        }
+        defaults.synchronize()
+        call.resolve(["ok": true])
+    }
+
+    @objc func clearStudentBackgroundContext(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        defaults.removeObject(forKey: "studentId")
+        defaults.removeObject(forKey: "snapshotJson")
+        defaults.synchronize()
+        call.resolve(["ok": true])
+    }
+
+    @objc func clearUpdateNotification(_ call: CAPPluginCall) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["mutafawiqat_update_available"])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["mutafawiqat_update_available"])
+        call.resolve(["ok": true])
+    }
+
+    @objc func consumePendingLaunchAction(_ call: CAPPluginCall) {
+        Self.pendingLock.lock()
+        let tab = Self.pendingTargetTab
+        let action = Self.pendingAction
+        Self.pendingTargetTab = ""
+        Self.pendingAction = ""
+        Self.pendingLock.unlock()
+
+        call.resolve([
+            "targetTab": tab,
+            "action": action
         ])
     }
 
@@ -313,4 +454,3 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         ])
     }
 }
-

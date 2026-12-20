@@ -69,6 +69,7 @@ import {
   countUnreadDirectMessagesForStudent,
   countUnreadNotices,
   detectNewStudentNotifications,
+  extractGithubRepoFromUrls,
   filterVisibleStudentNotices,
   formatBirthDateIso,
   formatFileSize,
@@ -85,10 +86,12 @@ import {
   getZodiacSignFromDayMonth,
   groupBirthdayGreetingsIntoThreads,
   hasValidDailyBulletinFields,
+  CANONICAL_GITHUB_REPO,
   STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX,
   isAllowedAvatarImageFile,
   isImageMimeType,
   isValidBirthDateParts,
+  isValidStudentTargetTab,
   parseBirthDateParts,
   parseStudentNotificationSnapshot,
   sanitizeUserFacingErrorMessage,
@@ -109,6 +112,10 @@ import {
   type StudentPortalData,
   type ZodiacSignKey,
 } from '../utils/schoolLogic';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from '../firebase';
+import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
+import { getBakedGithubRepoSlug, syncNativeBackgroundContext } from '../plugins/nativeUpdater';
 import { apiFetch } from '../utils/api';
 import { useLanguage } from '../hooks/useLanguage';
 import {
@@ -215,8 +222,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   onLogout,
 }) => {
   const { language, t, dir, intlLocale } = useLanguage();
+  const publicConfig = usePublicSchoolConfig();
   const token = studentId;
-  const [activeTab, setActiveTab] = useState<StudentTab>('profile');
+  const [activeTab, setActiveTab] = useState<StudentTab>(() => {
+    try {
+      const pending = window.sessionStorage.getItem('mutafawiqat_pending_tab');
+      if (pending && isValidStudentTargetTab(pending)) {
+        window.sessionStorage.removeItem('mutafawiqat_pending_tab');
+        return pending;
+      }
+    } catch {
+      // ignore
+    }
+    return 'profile';
+  });
   const [showMobileMoreSheet, setShowMobileMoreSheet] = useState(false);
   const [portal, setPortal] = useState<StudentPortalData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -270,6 +289,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     text: string;
   } | null>(null);
   const [ownBirthdayGreetings, setOwnBirthdayGreetings] = useState<BirthdayGreetingItem[]>([]);
+  const [birthdayGreetingsLoaded, setBirthdayGreetingsLoaded] = useState(false);
   const [archiveReplyTarget, setArchiveReplyTarget] = useState<{
     threadRootId: string;
     senderName: string;
@@ -291,6 +311,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [activeAlerts, setActiveAlerts] = useState<StudentNotificationAlert[]>([]);
   const [unseenGradesCount, setUnseenGradesCount] = useState(0);
   const [unseenScheduleCount, setUnseenScheduleCount] = useState(0);
+  const [unseenExamsCount, setUnseenExamsCount] = useState(0);
+  const [unseenFilesCount, setUnseenFilesCount] = useState(0);
 
   const loadPortal = useCallback(() => {
     markingReadMsgIdsRef.current.clear();
@@ -311,6 +333,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     setActiveAlerts([]);
     setUnseenGradesCount(0);
     setUnseenScheduleCount(0);
+    setUnseenExamsCount(0);
+    setUnseenFilesCount(0);
   }, [studentId]);
 
   useEffect(() => {
@@ -354,14 +378,48 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     document.addEventListener('visibilitychange', onVisibilityRefresh);
     window.addEventListener('focus', onVisibilityRefresh);
 
-    let cleanupTap: (() => void) | null = null;
-    void registerOsNotificationTapListener((tab) => {
-      if (!active) return;
+    const applyOpenTab = (tab: StudentTab) => {
       setActiveTab(tab);
       setShowMobileMoreSheet(false);
       if (tab === 'grades') setUnseenGradesCount(0);
       else if (tab === 'schedule') setUnseenScheduleCount(0);
-    }).then((fn) => {
+      else if (tab === 'exams') setUnseenExamsCount(0);
+      else if (tab === 'files') setUnseenFilesCount(0);
+    };
+
+    try {
+      const pending = window.sessionStorage.getItem('mutafawiqat_pending_tab');
+      if (pending && isValidStudentTargetTab(pending)) {
+        window.sessionStorage.removeItem('mutafawiqat_pending_tab');
+        applyOpenTab(pending);
+      }
+    } catch {
+      // ignore
+    }
+
+    const onOpenTabEvent = (ev: Event) => {
+      const target = (ev as CustomEvent<string>).detail;
+      if (isValidStudentTargetTab(target)) {
+        try {
+          window.sessionStorage.removeItem('mutafawiqat_pending_tab');
+        } catch {
+          // ignore
+        }
+        applyOpenTab(target);
+      }
+    };
+    window.addEventListener('mutafawiqat:open-tab', onOpenTabEvent);
+
+    let cleanupTap: (() => void) | null = null;
+    void registerOsNotificationTapListener(
+      (tab) => {
+        if (!active) return;
+        applyOpenTab(tab);
+      },
+      () => {
+        window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
+      }
+    ).then((fn) => {
       if (!active) fn();
       else cleanupTap = fn;
     });
@@ -369,6 +427,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       active = false;
       document.removeEventListener('visibilitychange', onVisibilityRefresh);
       window.removeEventListener('focus', onVisibilityRefresh);
+      window.removeEventListener('mutafawiqat:open-tab', onOpenTabEvent);
       cleanupTap?.();
     };
   }, []);
@@ -393,6 +452,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         setShowMobileMoreSheet(false);
         if (tab === 'grades') setUnseenGradesCount(0);
         else if (tab === 'schedule') setUnseenScheduleCount(0);
+        else if (tab === 'exams') setUnseenExamsCount(0);
+        else if (tab === 'files') setUnseenFilesCount(0);
+      },
+      onTriggerUpdate: () => {
+        window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
       },
     }).then((fn) => {
       if (!active) fn();
@@ -435,25 +499,54 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     const effectiveNotices = (portal.notices ?? []).map((n) =>
       optimisticReadNoticeIds.has(n.id) ? { ...n, isRead: true } : n
     );
+    const effectiveDirectMessages = (portal.directMessages ?? [])
+      .filter((m) => !optimisticHiddenMsgIds.has(m.id))
+      .map((m) => (optimisticReadMsgIds.has(m.id) ? { ...m, isReadByStudent: true } : m));
+
     const { nextSnapshot, alerts } = detectNewStudentNotifications(
       notificationSnapshotRef.current,
       {
-        student: portal.student,
+        student: { id: portal.student.id, linkedUid: auth.currentUser?.uid ?? null },
         grades: portal.grades,
         weeklySchedule: portal.weeklySchedule,
         scheduleImages: portal.scheduleImages,
         notices: effectiveNotices,
+        examSchedule: portal.examSchedule,
+        files: portal.files,
+        directMessages: effectiveDirectMessages,
+        ...(birthdayGreetingsLoaded ? { birthdayGreetings: ownBirthdayGreetings } : {}),
       }
     );
     notificationSnapshotRef.current = nextSnapshot;
+    const serializedSnapshot = serializeStudentNotificationSnapshot(nextSnapshot);
     try {
       window.localStorage.setItem(
         `${STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX}${portal.student.id}`,
-        serializeStudentNotificationSnapshot(nextSnapshot)
+        serializedSnapshot
       );
     } catch {
       // ignore storage quota errors on restricted WebViews
     }
+
+    const githubRepo =
+      getBakedGithubRepoSlug() ||
+      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
+      CANONICAL_GITHUB_REPO;
+
+    void syncNativeBackgroundContext({
+      githubRepo,
+      apiKey: firebaseConfig.apiKey,
+      projectId: firebaseConfig.projectId,
+      firestoreDatabaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+      studentId: portal.student.id,
+      studentUid: auth.currentUser?.uid || '',
+      schoolId: portal.student.schoolId || undefined,
+      gradeLevel: portal.student.gradeLevel,
+      section: portal.student.section,
+      refreshToken: auth.currentUser?.refreshToken || '',
+      snapshotJson: serializedSnapshot,
+    });
+
     if (alerts.length === 0) return;
 
     setActiveAlerts((prev) => {
@@ -465,11 +558,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     const newGrades = alerts.filter((a) => a.type === 'grade').length;
     const newSchedules = alerts.filter((a) => a.type === 'schedule').length;
+    const newExams = alerts.filter((a) => a.type === 'exam').length;
+    const newFiles = alerts.filter((a) => a.type === 'file').length;
     if (newGrades > 0 && activeTab !== 'grades') {
       setUnseenGradesCount((c) => c + newGrades);
     }
     if (newSchedules > 0 && activeTab !== 'schedule') {
       setUnseenScheduleCount((c) => c + newSchedules);
+    }
+    if (newExams > 0 && activeTab !== 'exams') {
+      setUnseenExamsCount((c) => c + newExams);
+    }
+    if (newFiles > 0 && activeTab !== 'files') {
+      setUnseenFilesCount((c) => c + newFiles);
     }
 
     // Trigger native/OS-level local notification so alerts appear even outside the app
@@ -478,16 +579,32 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setShowMobileMoreSheet(false);
       if (tab === 'grades') setUnseenGradesCount(0);
       else if (tab === 'schedule') setUnseenScheduleCount(0);
+      else if (tab === 'exams') setUnseenExamsCount(0);
+      else if (tab === 'files') setUnseenFilesCount(0);
     });
-  }, [portal, optimisticReadNoticeIds, activeTab]);
+  }, [
+    portal,
+    optimisticReadNoticeIds,
+    optimisticReadMsgIds,
+    optimisticHiddenMsgIds,
+    ownBirthdayGreetings,
+    birthdayGreetingsLoaded,
+    publicConfig.apkDownloadUrl,
+    publicConfig.iosDownloadUrl,
+    activeTab,
+  ]);
 
   useEffect(() => {
     if (activeTab === 'grades' && unseenGradesCount > 0) {
       setUnseenGradesCount(0);
     } else if (activeTab === 'schedule' && unseenScheduleCount > 0) {
       setUnseenScheduleCount(0);
+    } else if (activeTab === 'exams' && unseenExamsCount > 0) {
+      setUnseenExamsCount(0);
+    } else if (activeTab === 'files' && unseenFilesCount > 0) {
+      setUnseenFilesCount(0);
     }
-  }, [activeTab, unseenGradesCount, unseenScheduleCount]);
+  }, [activeTab, unseenGradesCount, unseenScheduleCount, unseenExamsCount, unseenFilesCount]);
 
   const handleDismissAlert = useCallback((alertId: string) => {
     setActiveAlerts((prev) => prev.filter((a) => a.id !== alertId));
@@ -501,6 +618,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setUnseenGradesCount(0);
     } else if (alert.targetTab === 'schedule') {
       setUnseenScheduleCount(0);
+    } else if (alert.targetTab === 'exams') {
+      setUnseenExamsCount(0);
+    } else if (alert.targetTab === 'files') {
+      setUnseenFilesCount(0);
     }
   }, []);
 
@@ -571,17 +692,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, [portal?.student.birthDate, portal?.student.birthdayPublic]);
 
   useEffect(() => {
-    if (activeTab !== 'profile' || !portal?.student.birthdayPublic) {
+    if (!portal?.student.birthdayPublic) {
       setOwnBirthdayGreetings([]);
+      setBirthdayGreetingsLoaded(false);
       return undefined;
     }
     const unsub = subscribeBirthdayGreetingsFirestore(
       studentId,
-      (items) => setOwnBirthdayGreetings(items),
+      (items) => {
+        setOwnBirthdayGreetings(items);
+        setBirthdayGreetingsLoaded(true);
+      },
       () => {}
     );
     return () => unsub();
-  }, [activeTab, portal?.student.birthdayPublic, studentId]);
+  }, [portal?.student.birthdayPublic, studentId]);
 
   const filteredGrades = useMemo(() => {
     const all = portal?.grades ?? [];
@@ -1373,7 +1498,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <ClipboardList className="w-4 h-4 shrink-0" />
                 <span>{t.tabExams}</span>
               </span>
-              <span className="font-mono-num text-sm opacity-85">{portal.examSchedule.length}</span>
+              <span className="flex items-center gap-1.5">
+                {unseenExamsCount > 0 && (
+                  <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-violet-600 text-white">
+                    {unseenExamsCount}
+                  </span>
+                )}
+                <span className="font-mono-num text-sm opacity-85">{portal.examSchedule.length}</span>
+              </span>
             </button>
 
             <button
@@ -1409,7 +1541,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <FolderOpen className="w-4 h-4 shrink-0" />
                 <span>{t.tabFiles}</span>
               </span>
-              <span className="font-mono-num text-sm opacity-85">{portal.files?.length ?? 0}</span>
+              <span className="flex items-center gap-1.5">
+                {unseenFilesCount > 0 && (
+                  <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-teal-600 text-white">
+                    {unseenFilesCount}
+                  </span>
+                )}
+                <span className="font-mono-num text-sm opacity-85">{portal.files?.length ?? 0}</span>
+              </span>
             </button>
 
             <button
@@ -1454,8 +1593,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <Bell className="w-4 h-4 text-[#0F4C81] dark:text-sky-400 shrink-0 mt-0.5" />
                   <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
                     {osNotifPermission === 'prompt'
-                      ? 'فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة عند إضافة أو تعديل الدرجات والجداول والتبليغات.'
-                      : 'الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والتبليغات.'}
+                      ? 'فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة حتى خارج التطبيق عند إضافة أو تعديل الدرجات والامتحانات والملفات والجداول والرسائل والتحديثات.'
+                      : 'الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والامتحانات والتبليغات والتحديثات.'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -3245,7 +3384,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   setActiveTab('exams');
                   setShowMobileMoreSheet(false);
                 }}
-                className={`min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                className={`relative min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
                   activeTab === 'exams'
                     ? `border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 ${seasonalTheme.accentText}`
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
@@ -3253,6 +3392,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               >
                 <ClipboardList className="w-5 h-5" />
                 <span>{t.tabExamsShort}</span>
+                {unseenExamsCount > 0 && (
+                  <span className="absolute top-2 end-2 min-w-[18px] h-[18px] px-1 rounded-full bg-violet-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                    {unseenExamsCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -3280,7 +3424,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   setActiveTab('files');
                   setShowMobileMoreSheet(false);
                 }}
-                className={`min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
+                className={`relative min-h-[82px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2 text-xs font-bold cursor-pointer transition ${
                   activeTab === 'files'
                     ? `border-[#0F4C81] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/50 ${seasonalTheme.accentText}`
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
@@ -3288,6 +3432,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               >
                 <FolderOpen className="w-5 h-5" />
                 <span>{t.tabFilesShort}</span>
+                {unseenFilesCount > 0 && (
+                  <span className="absolute top-2 end-2 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
+                    {unseenFilesCount}
+                  </span>
+                )}
               </button>
             </div>
           </div>
@@ -3393,9 +3542,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           >
             <LayoutGrid className="w-5 h-5" />
             <span className="truncate max-w-full">{t.moreTab}</span>
-            {unreadCount > 0 && (
+            {unreadCount + unseenExamsCount + unseenFilesCount > 0 && (
               <span className="absolute top-1.5 end-1/4 min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono-num font-bold flex items-center justify-center">
-                {unreadCount}
+                {unreadCount + unseenExamsCount + unseenFilesCount}
               </span>
             )}
           </button>

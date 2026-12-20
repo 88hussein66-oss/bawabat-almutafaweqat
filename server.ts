@@ -97,6 +97,7 @@ import {
   buildWebAppManifestPayload,
   type BulkStudentImportRow,
   CANONICAL_ANDROID_APK_ASSET,
+  CANONICAL_GITHUB_REPO,
   CANONICAL_IOS_IPA_ASSET,
   CANONICAL_PACKAGE_ID,
   CANONICAL_PACKAGE_NAME,
@@ -1010,7 +1011,7 @@ async function startServer(): Promise<void> {
       return { repoSlug: requestedRepo, token: '' };
     }
 
-    return null;
+    return { repoSlug: CANONICAL_GITHUB_REPO, token: '' };
   };
 
   const buildPublicRequestOrigin = (req: Request): string => {
@@ -1043,12 +1044,40 @@ async function startServer(): Promise<void> {
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
-    const apiRes = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
-      headers,
-      cache: 'no-store',
-    });
-    if (!apiRes.ok) return null;
-    return (await apiRes.json()) as Record<string, unknown>;
+    try {
+      const apiRes = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
+        headers,
+        cache: 'no-store',
+      });
+      if (apiRes.ok) {
+        return (await apiRes.json()) as Record<string, unknown>;
+      }
+    } catch {
+      // fall through to public CDN release manifest
+    }
+
+    // For public repos (or when GitHub REST API hits 403 rate limit), fetch CDN-served app-release.json
+    if (!token) {
+      try {
+        const directManifest = await fetch(
+          `https://github.com/${repoSlug}/releases/latest/download/${CANONICAL_RELEASE_MANIFEST_ASSET}`,
+          {
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'BawabatAlMutafaweqat-ReleaseProxy/1.0',
+            },
+            redirect: 'follow',
+            cache: 'no-store',
+          }
+        );
+        if (directManifest.ok) {
+          return (await directManifest.json()) as Record<string, unknown>;
+        }
+      } catch {
+        // no public release manifest published yet
+      }
+    }
+    return null;
   };
 
   const fetchGithubAssetWithRedirect = async (
@@ -1104,7 +1133,7 @@ async function startServer(): Promise<void> {
     try {
       const releaseJson = await fetchLatestGithubReleaseJson(target.repoSlug, target.token);
       if (!releaseJson) {
-        res.status(404).json({ error: 'RELEASE_NOT_FOUND' });
+        res.status(200).json({ available: false, error: 'RELEASE_NOT_FOUND' });
         return;
       }
       const assets = Array.isArray(releaseJson.assets)
@@ -1131,29 +1160,37 @@ async function startServer(): Promise<void> {
       const parsed =
         parseGithubReleasePayload(manifestData) ?? parseGithubReleasePayload(releaseJson);
       if (!parsed) {
-        res.status(404).json({ error: 'RELEASE_INVALID' });
+        res.status(200).json({ available: false, error: 'RELEASE_INVALID' });
         return;
       }
 
-      const hasApkAsset = assets.some(
-        (a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
-      );
-      const hasIpaAsset = assets.some(
-        (a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.ipa')
-      );
+      const hasApkAsset =
+        Boolean(parsed.apkUrl) ||
+        assets.some((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
+      const hasIpaAsset =
+        Boolean(parsed.ipaUrl) ||
+        assets.some((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.ipa'));
 
       const origin = buildPublicRequestOrigin(req);
       const repoParam = encodeURIComponent(target.repoSlug);
-      const useProxy = Boolean(target.token) || Boolean(origin);
-      const apkUrl = hasApkAsset && useProxy && origin
+      const proxyApkUrl = hasApkAsset && origin
         ? `${origin}/api/app/release/download/android?repo=${repoParam}`
-        : parsed.apkUrl;
-      const ipaUrl = hasIpaAsset && useProxy && origin
+        : '';
+      const proxyIpaUrl = hasIpaAsset && origin
         ? `${origin}/api/app/release/download/ios?repo=${repoParam}`
-        : parsed.ipaUrl;
-      const iosPlistUrl = hasIpaAsset && useProxy && origin
+        : '';
+      const proxyPlistUrl = hasIpaAsset && origin
         ? `${origin}/api/app/release/ios-manifest.plist?repo=${repoParam}`
-        : parsed.iosPlistUrl;
+        : '';
+
+      // When a private repo token is active on server, stream through proxy;
+      // for public repos, give mobile apps the direct GitHub CDN asset URL first so temporary dev origins never block downloads.
+      const useProxyPrimary = Boolean(target.token) && Boolean(origin);
+      const apkUrl = useProxyPrimary ? proxyApkUrl || parsed.apkUrl : parsed.apkUrl || proxyApkUrl;
+      const ipaUrl = useProxyPrimary ? proxyIpaUrl || parsed.ipaUrl : parsed.ipaUrl || proxyIpaUrl;
+      const iosPlistUrl = useProxyPrimary
+        ? proxyPlistUrl || parsed.iosPlistUrl
+        : parsed.iosPlistUrl || proxyPlistUrl;
 
       res.json({
         versionCode: parsed.versionCode,
@@ -1161,6 +1198,7 @@ async function startServer(): Promise<void> {
         releaseTitle: parsed.releaseTitle,
         releaseNotes: parsed.releaseNotes,
         apkUrl,
+        fallbackApkUrl: useProxyPrimary ? parsed.apkUrl : proxyApkUrl,
         ipaUrl,
         iosPlistUrl,
         iosSigned: parsed.iosSigned,
@@ -3432,6 +3470,7 @@ async function startServer(): Promise<void> {
       req.path === '/index.html' ||
       req.path === '/sw.js' ||
       req.path === '/dev-sw.js' ||
+      req.path === '/sw-push.js' ||
       req.path === '/registerSW.js'
     ) {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate, max-age=0');
@@ -3447,6 +3486,17 @@ async function startServer(): Promise<void> {
 
   // Serve Vite or static dist
   if (process.env.NODE_ENV !== 'production') {
+    app.get('/sw-push.js', (_req, res, next) => {
+      const pushSwPath = path.resolve(process.cwd(), 'public', 'sw-push.js');
+      if (fs.existsSync(pushSwPath)) {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        res.sendFile(pushSwPath);
+        return;
+      }
+      next();
+    });
+
     // Prevent /dev-sw.js?dev-sw or workbox scripts from ever falling through to HTML fallback
     app.get(['/dev-sw.js', '/sw.js'], (req, res, next) => {
       const devSwPath = path.resolve(process.cwd(), 'dev-dist', 'sw.js');
@@ -3458,7 +3508,7 @@ async function startServer(): Promise<void> {
       }
       if (req.path === '/dev-sw.js' || req.path === '/sw.js') {
         res.send(
-          'self.addEventListener("install",()=>self.skipWaiting());self.addEventListener("activate",(e)=>e.waitUntil(self.clients.claim()));self.addEventListener("fetch",()=>{});'
+          'importScripts("/sw-push.js");self.addEventListener("install",()=>self.skipWaiting());self.addEventListener("activate",(e)=>e.waitUntil(self.clients.claim()));self.addEventListener("fetch",()=>{});'
         );
         return;
       }

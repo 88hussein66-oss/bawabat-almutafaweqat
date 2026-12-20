@@ -1,7 +1,9 @@
 package iq.edu.abu_edwad_baneen;
 
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -14,12 +16,14 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,12 +31,28 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @CapacitorPlugin(name = "NativeUpdater")
 public class NativeUpdaterPlugin extends Plugin {
 
+    public static final String BG_PREFS_NAME = "mutafawiqat_bg_prefs";
+    public static final String PREF_GITHUB_REPO = "githubRepo";
+    public static final String PREF_API_KEY = "apiKey";
+    public static final String PREF_PROJECT_ID = "projectId";
+    public static final String PREF_DB_ID = "firestoreDatabaseId";
+    public static final String PREF_STUDENT_ID = "studentId";
+    public static final String PREF_STUDENT_UID = "studentUid";
+    public static final String PREF_SCHOOL_ID = "schoolId";
+    public static final String PREF_GRADE_LEVEL = "gradeLevel";
+    public static final String PREF_SECTION = "section";
+    public static final String PREF_REFRESH_TOKEN = "refreshToken";
+    public static final String PREF_SNAPSHOT_JSON = "snapshotJson";
+    public static final String PREF_LAST_NOTIFIED_UPDATE_CODE = "lastBgNotifiedVersionCode";
+    public static final String DEFAULT_GITHUB_REPO = "88hussein66-oss/bawabat-almutafaweqat";
+
     private static final String UPDATES_DIR = "updates";
     private static final String APK_FILENAME = "app-update.apk";
     private static final long MIN_VALID_APK_BYTES = 100L * 1024L;
     private static final int MAX_REDIRECTS = 8;
 
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService metadataExecutor = Executors.newCachedThreadPool();
     private final AtomicBoolean isDownloading = new AtomicBoolean(false);
 
     @PluginMethod
@@ -62,13 +82,141 @@ public class NativeUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void fetchLatestRelease(PluginCall call) {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+        String rawSlug = call.getString("repoSlug");
+        if (rawSlug == null || rawSlug.trim().isEmpty()) {
+            rawSlug = prefs.getString(PREF_GITHUB_REPO, DEFAULT_GITHUB_REPO);
+        }
+        final String repoSlug = normalizeGithubSlug(rawSlug);
+        if (repoSlug == null) {
+            JSObject empty = new JSObject();
+            empty.put("payloadJson", null);
+            call.resolve(empty);
+            return;
+        }
+
+        metadataExecutor.execute(() -> {
+            String json = fetchReleasePayloadFromGithub(repoSlug);
+            JSObject res = new JSObject();
+            res.put("payloadJson", json);
+            call.resolve(res);
+        });
+    }
+
+    public static String normalizeGithubSlug(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim()
+            .replaceFirst("^https?://(www\\.)?github\\.com/", "")
+            .replaceFirst("^/+", "")
+            .replaceFirst("/+$", "");
+        String[] parts = trimmed.split("/");
+        if (parts.length < 2) return null;
+        String owner = parts[0].trim();
+        String repo = parts[1].trim().replaceFirst("\\.git$", "");
+        if (!owner.matches("^[A-Za-z0-9._-]+$") || !repo.matches("^[A-Za-z0-9._-]+$")) {
+            return null;
+        }
+        return owner + "/" + repo;
+    }
+
+    public static String fetchReleasePayloadFromGithub(String repoSlug) {
+        if (repoSlug == null || repoSlug.isEmpty()) return null;
+        String cdnUrl = "https://github.com/" + repoSlug + "/releases/latest/download/app-release.json";
+        String body = fetchHttpsText(cdnUrl, "application/json, */*");
+        if (body != null && body.trim().startsWith("{")) {
+            return body.trim();
+        }
+        String apiUrl = "https://api.github.com/repos/" + repoSlug + "/releases/latest";
+        String apiBody = fetchHttpsText(apiUrl, "application/vnd.github+json");
+        if (apiBody != null && apiBody.trim().startsWith("{")) {
+            return apiBody.trim();
+        }
+        return null;
+    }
+
+    private static String fetchHttpsText(String startUrl, String acceptHeader) {
+        HttpURLConnection conn = null;
+        try {
+            String currentUrl = startUrl;
+            int redirectCount = 0;
+            while (true) {
+                URL parsed = new URL(currentUrl);
+                if (!"https".equalsIgnoreCase(parsed.getProtocol())) {
+                    return null;
+                }
+                conn = (HttpURLConnection) parsed.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("Accept", acceptHeader);
+                conn.setRequestProperty("User-Agent", "BawabatAlMutafaweqat-Updater/1.0 Android");
+                conn.connect();
+
+                int code = conn.getResponseCode();
+                if (
+                    code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 ||
+                    code == 308
+                ) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        return null;
+                    }
+                    URL nextUrl = new URL(parsed, location.trim());
+                    if (!"https".equalsIgnoreCase(nextUrl.getProtocol())) {
+                        return null;
+                    }
+                    currentUrl = nextUrl.toString();
+                    redirectCount += 1;
+                    if (redirectCount > MAX_REDIRECTS) {
+                        return null;
+                    }
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    return null;
+                }
+                try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                     ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    while ((read = is.read(buf)) != -1) {
+                        baos.write(buf, 0, read);
+                        if (baos.size() > 512 * 1024) {
+                            break;
+                        }
+                    }
+                    return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                }
+            }
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
         final String rawUrl = call.getString("url");
         if (rawUrl == null || !rawUrl.trim().toLowerCase().startsWith("https://")) {
             call.reject("رابط حزمة التحديث غير صالح.");
             return;
         }
-        final String apkUrl = rawUrl.trim();
+        final String primaryUrl = rawUrl.trim();
+        final String rawFallback = call.getString("fallbackUrl");
+        final String fallbackUrl =
+            rawFallback != null && rawFallback.trim().toLowerCase().startsWith("https://")
+                ? rawFallback.trim()
+                : null;
 
         if (!isDownloading.compareAndSet(false, true)) {
             call.reject("التنزيل قيد التقدم بالفعل.");
@@ -76,7 +224,6 @@ public class NativeUpdaterPlugin extends Plugin {
         }
 
         downloadExecutor.execute(() -> {
-            HttpURLConnection conn = null;
             File tmpFile = null;
             try {
                 Context context = getContext();
@@ -94,80 +241,23 @@ public class NativeUpdaterPlugin extends Plugin {
 
                 emitProgress("connecting", 0, 0L, -1L);
 
-                String currentUrl = apkUrl;
-                int redirectCount = 0;
-                while (true) {
-                    URL parsed = new URL(currentUrl);
-                    conn = (HttpURLConnection) parsed.openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(45000);
-                    conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*");
-                    conn.setRequestProperty("User-Agent", "BawabatAlMutafaweqat-Updater/1.0 Android");
-                    conn.connect();
-
-                    int code = conn.getResponseCode();
-                    if (
-                        code == HttpURLConnection.HTTP_MOVED_PERM ||
-                        code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                        code == HttpURLConnection.HTTP_SEE_OTHER ||
-                        code == 307 ||
-                        code == 308
-                    ) {
-                        String location = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        conn = null;
-                        if (location == null || location.trim().isEmpty()) {
-                            throw new IllegalStateException("تعذر تتبع رابط التنزيل المباشر.");
+                long downloaded;
+                try {
+                    downloaded = downloadUrlToFile(primaryUrl, tmpFile);
+                } catch (Exception primaryErr) {
+                    if (fallbackUrl != null && !fallbackUrl.equals(primaryUrl)) {
+                        if (tmpFile.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            tmpFile.delete();
                         }
-                        URL nextUrl = new URL(parsed, location.trim());
-                        if (!"https".equalsIgnoreCase(nextUrl.getProtocol())) {
-                            throw new SecurityException("رابط التوجيه غير آمن.");
-                        }
-                        currentUrl = nextUrl.toString();
-                        redirectCount += 1;
-                        if (redirectCount > MAX_REDIRECTS) {
-                            throw new IllegalStateException("تجاوز رابط التنزيل الحد الأقصى للتوجيهات.");
-                        }
-                        continue;
+                        emitProgress("connecting", 0, 0L, -1L);
+                        downloaded = downloadUrlToFile(fallbackUrl, tmpFile);
+                    } else {
+                        throw primaryErr;
                     }
-                    if (code < 200 || code >= 300) {
-                        throw new IllegalStateException("خادم التنزيل أعاد رمز الحالة: " + code);
-                    }
-                    break;
                 }
 
-                String contentType = conn.getContentType();
-                if (contentType != null && contentType.toLowerCase().contains("text/html")) {
-                    throw new IllegalStateException("تعذر تنزيل ملف التحديث من المصدر الحالي.");
-                }
-
-                long totalBytes = conn.getContentLengthLong();
-                long downloaded = 0L;
-                long lastNotifyAt = 0L;
-                byte[] buffer = new byte[16 * 1024];
-
-                try (
-                    InputStream input = new BufferedInputStream(conn.getInputStream());
-                    FileOutputStream output = new FileOutputStream(tmpFile)
-                ) {
-                    int read;
-                    while ((read = input.read(buffer)) != -1) {
-                        output.write(buffer, 0, read);
-                        downloaded += read;
-                        long now = System.currentTimeMillis();
-                        if (now - lastNotifyAt >= 100L) {
-                            lastNotifyAt = now;
-                            int pct = totalBytes > 0
-                                ? (int) Math.min(99L, Math.round((downloaded * 100.0) / totalBytes))
-                                : 0;
-                            emitProgress("downloading", pct, downloaded, totalBytes);
-                        }
-                    }
-                    output.flush();
-                }
-
-                emitProgress("verifying", 100, downloaded, totalBytes > 0 ? totalBytes : downloaded);
+                emitProgress("verifying", 100, downloaded, downloaded);
 
                 if (!isValidApkFile(tmpFile)) {
                     //noinspection ResultOfMethodCallIgnored
@@ -219,12 +309,98 @@ public class NativeUpdaterPlugin extends Plugin {
                     call.reject("تعذر تنزيل التحديث مباشرة، يرجى المحاولة مرة أخرى.", ex);
                 }
             } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
                 isDownloading.set(false);
             }
         });
+    }
+
+    private long downloadUrlToFile(String apkUrl, File tmpFile) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            String currentUrl = apkUrl;
+            int redirectCount = 0;
+            while (true) {
+                URL parsed = new URL(currentUrl);
+                if (!"https".equalsIgnoreCase(parsed.getProtocol())) {
+                    throw new SecurityException("رابط التحديث يجب أن يكون عبر HTTPS.");
+                }
+                conn = (HttpURLConnection) parsed.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(45000);
+                conn.setRequestProperty(
+                    "Accept",
+                    "application/vnd.android.package-archive, application/octet-stream, */*"
+                );
+                conn.setRequestProperty("User-Agent", "BawabatAlMutafaweqat-Updater/1.0 Android");
+                conn.connect();
+
+                int code = conn.getResponseCode();
+                if (
+                    code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 ||
+                    code == 308
+                ) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new IllegalStateException("تعذر تتبع رابط التنزيل المباشر.");
+                    }
+                    URL nextUrl = new URL(parsed, location.trim());
+                    if (!"https".equalsIgnoreCase(nextUrl.getProtocol())) {
+                        throw new SecurityException("رابط التوجيه غير آمن.");
+                    }
+                    currentUrl = nextUrl.toString();
+                    redirectCount += 1;
+                    if (redirectCount > MAX_REDIRECTS) {
+                        throw new IllegalStateException("تجاوز رابط التنزيل الحد الأقصى للتوجيهات.");
+                    }
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    throw new IllegalStateException("خادم التنزيل أعاد رمز الحالة: " + code);
+                }
+                break;
+            }
+
+            String contentType = conn.getContentType();
+            if (contentType != null && contentType.toLowerCase().contains("text/html")) {
+                throw new IllegalStateException("تعذر تنزيل ملف التحديث من المصدر الحالي.");
+            }
+
+            long totalBytes = conn.getContentLengthLong();
+            long downloaded = 0L;
+            long lastNotifyAt = 0L;
+            byte[] buffer = new byte[16 * 1024];
+
+            try (
+                InputStream input = new BufferedInputStream(conn.getInputStream());
+                FileOutputStream output = new FileOutputStream(tmpFile)
+            ) {
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                    downloaded += read;
+                    long now = System.currentTimeMillis();
+                    if (now - lastNotifyAt >= 100L) {
+                        lastNotifyAt = now;
+                        int pct = totalBytes > 0
+                            ? (int) Math.min(99L, Math.round((downloaded * 100.0) / totalBytes))
+                            : 0;
+                        emitProgress("downloading", pct, downloaded, totalBytes);
+                    }
+                }
+                output.flush();
+            }
+            return downloaded;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
     }
 
     @PluginMethod
@@ -262,6 +438,98 @@ public class NativeUpdaterPlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("status", "unsupported_platform");
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void syncBackgroundContext(PluginCall call) {
+        try {
+            Context context = getContext();
+            SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = prefs.edit();
+
+            String githubRepo = normalizeGithubSlug(call.getString("githubRepo"));
+            if (githubRepo != null) {
+                editor.putString(PREF_GITHUB_REPO, githubRepo);
+            } else if (!prefs.contains(PREF_GITHUB_REPO)) {
+                editor.putString(PREF_GITHUB_REPO, DEFAULT_GITHUB_REPO);
+            }
+
+            putIfPresent(editor, PREF_API_KEY, call.getString("apiKey"));
+            putIfPresent(editor, PREF_PROJECT_ID, call.getString("projectId"));
+            putIfPresent(editor, PREF_DB_ID, call.getString("firestoreDatabaseId"));
+
+            String studentId = call.getString("studentId");
+            if (studentId != null && !studentId.trim().isEmpty()) {
+                editor.putString(PREF_STUDENT_ID, studentId.trim());
+                putIfPresent(editor, PREF_STUDENT_UID, call.getString("studentUid"));
+                putIfPresent(editor, PREF_SCHOOL_ID, call.getString("schoolId"));
+                putIfPresent(editor, PREF_GRADE_LEVEL, call.getString("gradeLevel"));
+                putIfPresent(editor, PREF_SECTION, call.getString("section"));
+                putIfPresent(editor, PREF_REFRESH_TOKEN, call.getString("refreshToken"));
+                putIfPresent(editor, PREF_SNAPSHOT_JSON, call.getString("snapshotJson"));
+            }
+
+            editor.apply();
+            BackgroundSyncJobService.schedulePeriodic(context);
+
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception ex) {
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            call.resolve(res);
+        }
+    }
+
+    @PluginMethod
+    public void clearStudentBackgroundContext(PluginCall call) {
+        try {
+            Context context = getContext();
+            SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                .remove(PREF_STUDENT_ID)
+                .remove(PREF_STUDENT_UID)
+                .remove(PREF_SCHOOL_ID)
+                .remove(PREF_GRADE_LEVEL)
+                .remove(PREF_SECTION)
+                .remove(PREF_REFRESH_TOKEN)
+                .remove(PREF_SNAPSHOT_JSON)
+                .apply();
+        } catch (Exception ignored) {
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearUpdateNotification(PluginCall call) {
+        try {
+            Context context = getContext();
+            SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().remove(PREF_LAST_NOTIFIED_UPDATE_CODE).apply();
+            NotificationManager nm =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
+            }
+        } catch (Exception ignored) {
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumePendingLaunchAction(PluginCall call) {
+        call.resolve(MainActivity.consumePendingLaunchAction());
+    }
+
+    private static void putIfPresent(SharedPreferences.Editor editor, String key, String value) {
+        if (value != null && !value.trim().isEmpty()) {
+            editor.putString(key, value.trim());
+        }
     }
 
     private File getTargetApkFile(Context context) {
@@ -358,6 +626,7 @@ public class NativeUpdaterPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         downloadExecutor.shutdownNow();
+        metadataExecutor.shutdownNow();
         super.handleOnDestroy();
     }
 }

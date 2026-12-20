@@ -40,6 +40,7 @@ import {
   readFileAsBase64,
 } from '../utils/fileHelpers';
 import {
+  CANONICAL_GITHUB_REPO,
   CANONICAL_SCHOOL_NAME,
   DAYS_ORDER,
   GRADE_TERM_PRESETS,
@@ -88,6 +89,14 @@ import {
   type StudentProfile,
   type StudentSummary,
 } from '../utils/schoolLogic';
+import {
+  ensureOsNotificationChannel,
+  getOsNotificationPermissionState,
+  isNativeNotificationPlatform,
+  registerDevicePushNotifications,
+  requestOsNotificationPermission,
+  showOsLocalNotifications,
+} from '../utils/nativeNotifications';
 import { getBakedGithubRepoSlug } from '../plugins/nativeUpdater';
 import {
   type AdminLiveSnapshotState,
@@ -110,6 +119,7 @@ import {
   publishPublicAppReleaseFirestore,
   regenerateStudentCredentialsFirestore,
   replyAdminDirectMessageFirestore,
+  saveDevicePushTokenFirestore,
   savePublicSchoolBrandingFirestore,
   subscribeAdminLiveDashboard,
   subscribeSelectedStudentPortal,
@@ -207,7 +217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     () =>
       extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
       getBakedGithubRepoSlug() ||
-      ''
+      CANONICAL_GITHUB_REPO
   );
   const [publishingOta, setPublishingOta] = useState(false);
   const [otaStatus, setOtaStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -421,6 +431,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, [students, gbNewStudentId]);
 
+  const seenAdminMsgIdsRef = useRef<Set<string> | null>(null);
+  const adminNotifSetupOnceRef = useRef(false);
+
+  useEffect(() => {
+    if (adminNotifSetupOnceRef.current) return;
+    adminNotifSetupOnceRef.current = true;
+    let active = true;
+    let cleanupPush: (() => void) | undefined;
+
+    const initAdminNotifs = async () => {
+      await ensureOsNotificationChannel();
+      let perm = await getOsNotificationPermissionState();
+      if (!active) return;
+      if (perm === 'prompt' && isNativeNotificationPlatform()) {
+        perm = await requestOsNotificationPermission();
+      }
+      if (!active) return;
+      if (perm === 'granted' && isNativeNotificationPlatform() && adminId) {
+        cleanupPush = await registerDevicePushNotifications({
+          onToken: async (tokenValue, platform) => {
+            await saveDevicePushTokenFirestore({
+              token: tokenValue,
+              platform,
+              role: 'admin',
+              adminId,
+            });
+          },
+          onTriggerUpdate: () => {
+            window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
+          },
+        });
+      }
+    };
+
+    void initAdminNotifs();
+    return () => {
+      active = false;
+      cleanupPush?.();
+    };
+  }, [adminId]);
+
   useEffect(() => {
     setLoadingList(true);
     setLoadingGradebook(true);
@@ -446,6 +497,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAdminMessages(live.messages);
         setAdminAccounts(live.admins);
         setPendingInvites(live.pendingInvites);
+
+        const incomingUnread = live.messages.filter(
+          (m) => m.senderRole === 'student' && !m.isReadByAdmin
+        );
+        if (seenAdminMsgIdsRef.current === null) {
+          seenAdminMsgIdsRef.current = new Set(incomingUnread.map((m) => m.id));
+        } else {
+          const freshMsgs = incomingUnread.filter((m) => !seenAdminMsgIdsRef.current!.has(m.id));
+          for (const m of incomingUnread) {
+            seenAdminMsgIdsRef.current.add(m.id);
+          }
+          if (freshMsgs.length > 0) {
+            void showOsLocalNotifications(
+              freshMsgs.slice(0, 4).map((m) => ({
+                id: `adm_msg:${m.id}`,
+                type: 'message',
+                title: `رسالة جديدة من ${m.studentFullName || 'طالبة'}`,
+                message: (m.subject ? `${m.subject} — ` : '') + m.body.trim().slice(0, 72),
+                targetTab: 'messages',
+                createdAt: m.createdAt || new Date().toISOString(),
+              }))
+            );
+          }
+        }
 
         if (!ownCredLoaded) {
           const selfAcc = live.admins.find((a) => a.id === adminId);

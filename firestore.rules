@@ -430,11 +430,15 @@ service cloud.firestore {
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
         && isReqStr(data, 'studentFullName', 2, 80)
-        && isReqStr(data, 'gradeLevel', 2, 60)
+        && isReqStr(data, 'gradeLevel', 1, 60)
         && isReqStr(data, 'section', 1, 30)
         && isReqStr(data, 'subject', 2, 80)
-        && data.score is number && data.score >= 0
-        && data.maxScore is number && data.maxScore > 0 && data.maxScore <= 1000 && data.score <= data.maxScore
+        && (data.score is int || data.score is float)
+        && (data.maxScore is int || data.maxScore is float)
+        && data.score >= 0
+        && data.maxScore > 0
+        && data.maxScore <= 1000
+        && data.score <= data.maxScore
         && isReqStr(data, 'term', 2, 60)
         && isReqStr(data, 'teacherNote', 0, 400)
         && isValidId(data.createdByAdminId)
@@ -449,10 +453,12 @@ service cloud.firestore {
         && data.keys().hasOnly(['id', 'schoolId', 'gradeLevel', 'section', 'dayOfWeek', 'periodOrder', 'startTime', 'endTime', 'subject', 'teacherName', 'room', 'createdByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.schoolId)
-        && isReqStr(data, 'gradeLevel', 2, 60)
+        && isReqStr(data, 'gradeLevel', 1, 60)
         && isReqStr(data, 'section', 1, 30)
         && data.dayOfWeek in ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'السبت']
-        && data.periodOrder is number && data.periodOrder >= 1 && data.periodOrder <= 20
+        && (data.periodOrder is int || data.periodOrder is float)
+        && data.periodOrder >= 1
+        && data.periodOrder <= 20
         && isReqStr(data, 'startTime', 3, 16)
         && isReqStr(data, 'endTime', 3, 16)
         && isReqStr(data, 'subject', 1, 80)
@@ -470,7 +476,9 @@ service cloud.firestore {
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
         && data.dayOfWeek in ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'السبت']
-        && data.periodOrder is number && data.periodOrder >= 1 && data.periodOrder <= 20
+        && (data.periodOrder is int || data.periodOrder is float)
+        && data.periodOrder >= 1
+        && data.periodOrder <= 20
         && isReqStr(data, 'startTime', 3, 16)
         && isReqStr(data, 'endTime', 3, 16)
         && isReqStr(data, 'subject', 1, 80)
@@ -504,7 +512,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
-        && (!('broadcastId' in data) || data.broadcastId == '' || isValidId(data.broadcastId))
+        && (!('broadcastId' in data) || (isReqStr(data, 'broadcastId', 0, 128) && data.broadcastId.matches('^[a-zA-Z0-9_\\-]*$')))
         && isReqStr(data, 'title', 2, 140)
         && isReqStr(data, 'body', 2, 2000)
         && data.priority in ['normal', 'important', 'urgent']
@@ -529,8 +537,12 @@ service cloud.firestore {
         && isReqStr(data, 'description', 0, 600)
         && isReqStr(data, 'originalName', 1, 200)
         && isReqStr(data, 'mimeType', 3, 120)
-        && data.fileSize is number && data.fileSize > 0 && data.fileSize <= 10485760
-        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 32
+        && (data.fileSize is int || data.fileSize is float)
+        && data.fileSize > 0
+        && data.fileSize <= 10485760
+        && (data.chunkCount is int || data.chunkCount is float)
+        && data.chunkCount >= 1
+        && data.chunkCount <= 32
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -548,8 +560,12 @@ service cloud.firestore {
         && isReqStr(data, 'title', 1, 160)
         && isReqStr(data, 'originalName', 1, 200)
         && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
-        && data.fileSize is number && data.fileSize > 0 && data.fileSize <= 10485760
-        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 32
+        && (data.fileSize is int || data.fileSize is float)
+        && data.fileSize > 0
+        && data.fileSize <= 10485760
+        && (data.chunkCount is int || data.chunkCount is float)
+        && data.chunkCount >= 1
+        && data.chunkCount <= 32
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -558,7 +574,9 @@ service cloud.firestore {
     function isValidFileChunk(data) {
       return data.keys().hasAll(['index', 'data', 'createdByUid', 'createdAt'])
         && data.keys().hasOnly(['index', 'data', 'createdByUid', 'createdAt'])
-        && data.index is number && data.index >= 0 && data.index < 32
+        && (data.index is int || data.index is float)
+        && data.index >= 0
+        && data.index < 32
         && isReqStr(data, 'data', 1, 750000)
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp;
@@ -571,8 +589,8 @@ service cloud.firestore {
         && isValidId(data.schoolId)
         && isValidId(data.studentId)
         && isReqStr(data, 'studentFullName', 1, 80)
-        && isReqStr(data, 'studentGradeLevel', 0, 60)
-        && isReqStr(data, 'studentSection', 0, 30)
+        && isReqStr(data, 'studentGradeLevel', 1, 60)
+        && isReqStr(data, 'studentSection', 1, 30)
         && isValidId(data.recipientAdminId)
         && isReqStr(data, 'recipientAdminName', 1, 80)
         && data.recipientAdminRole in ['primary', 'director', 'supervisor']
@@ -580,11 +598,11 @@ service cloud.firestore {
         && isReqStr(data, 'senderAdminId', 0, 128)
         && isReqStr(data, 'senderDisplayName', 1, 80)
         && isReqStr(data, 'subject', 0, 80)
-        && isReqStr(data, 'body', 1, 2000)
+        && isReqStr(data, 'body', 2, 2000)
         && (!('attachmentName' in data) || isReqStr(data, 'attachmentName', 1, 200))
         && (!('attachmentMimeType' in data) || isReqStr(data, 'attachmentMimeType', 3, 120))
-        && (!('attachmentSize' in data) || (data.attachmentSize is number && data.attachmentSize >= 0 && data.attachmentSize <= 524288))
-        && (!('attachmentDataBase64' in data) || isReqStr(data, 'attachmentDataBase64', 0, 750000))
+        && (!('attachmentSize' in data) || ((data.attachmentSize is int || data.attachmentSize is float) && data.attachmentSize > 0 && data.attachmentSize <= 524288))
+        && (!('attachmentDataBase64' in data) || isReqStr(data, 'attachmentDataBase64', 1, 750000))
         && data.isReadByAdmin is bool
         && data.isReadByStudent is bool
         && (!('hiddenByStudent' in data) || data.hiddenByStudent is bool)
@@ -594,10 +612,7 @@ service cloud.firestore {
     }
 
     function isValidDirectMessageUpdate(data) {
-      return (!('isReadByAdmin' in data) || data.isReadByAdmin == null || data.isReadByAdmin is bool)
-        && (!('isReadByStudent' in data) || data.isReadByStudent == null || data.isReadByStudent is bool)
-        && (!('hiddenByStudent' in data) || data.hiddenByStudent == null || data.hiddenByStudent is bool)
-        && data.updatedAt is timestamp;
+      return isValidDirectMessage(data);
     }
 
     function isValidBirthdayCelebration(data) {
@@ -605,12 +620,17 @@ service cloud.firestore {
         && data.keys().hasOnly(['id', 'studentId', 'schoolId', 'fullName', 'gradeLevel', 'section', 'birthMonth', 'birthDay', 'zodiacSign', 'isPublic', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.studentId)
+        && data.id == data.studentId
         && isValidId(data.schoolId)
         && isReqStr(data, 'fullName', 2, 80)
         && isReqStr(data, 'gradeLevel', 1, 60)
         && isReqStr(data, 'section', 1, 30)
-        && data.birthMonth is number && data.birthMonth >= 1 && data.birthMonth <= 12
-        && data.birthDay is number && data.birthDay >= 1 && data.birthDay <= 31
+        && (data.birthMonth is int || data.birthMonth is float)
+        && data.birthMonth >= 1
+        && data.birthMonth <= 12
+        && (data.birthDay is int || data.birthDay is float)
+        && data.birthDay >= 1
+        && data.birthDay <= 31
         && isReqStr(data, 'zodiacSign', 0, 40)
         && data.isPublic is bool
         && data.updatedAt is timestamp;
@@ -622,15 +642,17 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.schoolId)
         && isValidId(data.targetStudentId)
-        && (!('parentGreetingId' in data) || data.parentGreetingId == null || data.parentGreetingId == '' || isValidId(data.parentGreetingId))
-        && (!('replyToSenderName' in data) || data.replyToSenderName == null || isReqStr(data, 'replyToSenderName', 0, 80))
-        && (!('replyToMessage' in data) || data.replyToMessage == null || isReqStr(data, 'replyToMessage', 0, 140))
+        && (!('parentGreetingId' in data) || (isReqStr(data, 'parentGreetingId', 0, 128) && data.parentGreetingId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!('replyToSenderName' in data) || isReqStr(data, 'replyToSenderName', 0, 80))
+        && (!('replyToMessage' in data) || isReqStr(data, 'replyToMessage', 0, 140))
         && isValidId(data.senderUid)
         && data.senderRole in ['student', 'admin']
         && isReqStr(data, 'senderName', 1, 80)
         && isReqStr(data, 'senderGradeInfo', 0, 80)
         && isReqStr(data, 'message', 2, 300)
-        && data.celebrationYear is number && data.celebrationYear >= 2020 && data.celebrationYear <= 2100
+        && (data.celebrationYear is int || data.celebrationYear is float)
+        && data.celebrationYear >= 2020
+        && data.celebrationYear <= 2100
         && data.createdAt is timestamp;
     }
 
@@ -638,39 +660,27 @@ service cloud.firestore {
       return item is map
         && item.keys().hasAll(['id', 'platform', 'label', 'url'])
         && item.keys().hasOnly(['id', 'platform', 'label', 'url'])
-        && isValidId(item.id)
+        && isReqStr(item, 'id', 1, 64)
         && item.platform in ['whatsapp', 'telegram', 'facebook', 'instagram', 'website', 'custom']
-        && item.label is string && item.label.size() >= 1 && item.label.size() <= 60
-        && item.url is string && item.url.size() >= 10 && item.url.size() <= 400
-        && item.url.matches('^https://[^\\s]+$');
+        && isReqStr(item, 'label', 1, 40)
+        && isReqStr(item, 'url', 8, 500)
+        && item.url.matches('^https://[^\\s@]+$');
     }
 
     function isValidPublicConfig(data) {
-      return data.keys().hasAll([
-          'id', 'supervisorCredit', 'preparerCredit', 'contactLinks',
-          'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
-          'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'supervisorCredit', 'preparerCredit', 'contactLinks',
-          'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
-          'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'
-        ])
+      return data.keys().hasAll(['id', 'supervisorCredit', 'preparerCredit', 'contactLinks', 'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle', 'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'supervisorCredit', 'preparerCredit', 'contactLinks', 'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle', 'releaseNotes', 'apkDownloadUrl', 'iosDownloadUrl', 'updatedAt'])
         && isValidId(data.id)
+        && data.id == 'main_school'
         && isReqStr(data, 'supervisorCredit', 1, 160)
         && isReqStr(data, 'preparerCredit', 1, 160)
         && data.contactLinks is list
         && data.contactLinks.size() <= 8
         && (data.contactLinks.size() == 0 || isValidContactLinkEntry(data.contactLinks[0]))
-        && (data.contactLinks.size() <= 1 || isValidContactLinkEntry(data.contactLinks[1]))
-        && (data.contactLinks.size() <= 2 || isValidContactLinkEntry(data.contactLinks[2]))
-        && (data.contactLinks.size() <= 3 || isValidContactLinkEntry(data.contactLinks[3]))
-        && (data.contactLinks.size() <= 4 || isValidContactLinkEntry(data.contactLinks[4]))
-        && (data.contactLinks.size() <= 5 || isValidContactLinkEntry(data.contactLinks[5]))
-        && (data.contactLinks.size() <= 6 || isValidContactLinkEntry(data.contactLinks[6]))
-        && (data.contactLinks.size() <= 7 || isValidContactLinkEntry(data.contactLinks[7]))
-        && data.releaseVersionCode is number && data.releaseVersionCode >= 1 && data.releaseVersionCode <= 1000000
-        && isReqStr(data, 'releaseVersionLabel', 1, 32)
+        && (data.releaseVersionCode is int || data.releaseVersionCode is float)
+        && data.releaseVersionCode >= 1
+        && data.releaseVersionCode <= 1000000
+        && isReqStr(data, 'releaseVersionLabel', 0, 32)
         && isReqStr(data, 'releaseTitle', 0, 120)
         && isReqStr(data, 'releaseNotes', 0, 600)
         && isReqStr(data, 'apkDownloadUrl', 0, 500)
@@ -706,32 +716,32 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // 4. Connection Probe Document
+    // 4. Connection Diagnostic Collection
     match /test/connection {
-      allow get: if isVerifiedUser();
+      allow get: if isActiveAuthSession();
+      allow list, write: if false;
     }
 
-    // 5. Schools Collection
+    // 5. Canonical School Metadata
     match /schools/{schoolId} {
-      allow get: if isValidId(schoolId) && isActiveAuthSession();
+      allow get: if isValidId(schoolId) && schoolId == 'main_school' && isActiveAuthSession();
       allow list: if isAdmin();
-      allow create: if isActiveAuthSession()
+      allow create: if isVerifiedUser()
+        && isBootstrappedAdmin()
         && isValidId(schoolId)
+        && schoolId == 'main_school'
         && isValidSchool(incoming())
         && incoming().id == schoolId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow update: if isActiveAuthSession()
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
+      allow update: if isPrimaryAdmin()
         && isValidId(schoolId)
+        && schoolId == 'main_school'
         && isValidSchool(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) && isDirectorOrPrimary())
-          || (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'primaryAdminEmail', 'updatedAt']) && isPrimaryAdmin())
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'primaryAdminEmail', 'updatedAt'])
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if false;
     }
 
@@ -747,39 +757,25 @@ service cloud.firestore {
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
-            isVerifiedUser()
-            && userId == request.auth.uid
-            && incoming().role == 'admin'
-            && (
-              isBootstrappedAdmin()
-              || existsAfter(/databases/$(database)/documents/admins/$(userId))
-              || (
-                ('linkedAdminId' in incoming())
-                && isValidId(incoming().linkedAdminId)
-                && exists(/databases/$(database)/documents/admins/$(incoming().linkedAdminId))
-                && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.active == true
-                && isValidId(incoming().claimId)
-                && exists(/databases/$(database)/documents/adminInvites/$(incoming().claimId))
-                && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.email == request.auth.token.email
-                && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.targetAdminId == incoming().linkedAdminId
-              )
-            )
-          )
-          || (
             userId == request.auth.uid
-            && isActiveAuthSession()
             && incoming().role == 'admin'
             && ('linkedAdminId' in incoming())
             && isValidId(incoming().linkedAdminId)
             && isValidId(incoming().claimId)
-            && exists(/databases/$(database)/documents/adminInvites/$(incoming().claimId))
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.inviteType == 'code'
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.status in ['pending', 'claimed']
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.targetAdminId == incoming().linkedAdminId
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.schoolId == incoming().schoolId
             && exists(/databases/$(database)/documents/admins/$(incoming().linkedAdminId))
             && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.active == true
-            && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.claimId == incoming().claimId
+            && ('claimId' in get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data)
+            && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.claimId is string
+            && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.claimId.trim() == incoming().claimId.trim()
+          )
+          || (
+            userId == request.auth.uid
+            && incoming().role == 'student'
+            && isValidId(incoming().linkedStudentId)
+            && isValidId(incoming().claimId)
+            && exists(/databases/$(database)/documents/students/$(incoming().linkedStudentId))
+            && ('claimId' in get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data)
+            && get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data.claimId == incoming().claimId
           )
           || (
             isVerifiedUser()
@@ -789,29 +785,20 @@ service cloud.firestore {
             && isValidId(incoming().claimId)
             && exists(/databases/$(database)/documents/studentClaims/$(incoming().claimId))
             && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.status == 'pending'
-            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.studentId == incoming().linkedStudentId
-            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.schoolId == incoming().schoolId
-            && (
-              get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.claimType == 'code'
-              || get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.expectedEmail == request.auth.token.email
-            )
             && getAfter(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.status == 'claimed'
-            && getAfter(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.claimedByUid == request.auth.uid
           )
           || (
-            userId == request.auth.uid
-            && isActiveAuthSession()
-            && incoming().role == 'student'
-            && isValidId(incoming().linkedStudentId)
+            isVerifiedUser()
+            && userId == request.auth.uid
+            && incoming().role == 'admin'
+            && ('linkedAdminId' in incoming())
+            && isValidId(incoming().linkedAdminId)
             && isValidId(incoming().claimId)
-            && exists(/databases/$(database)/documents/studentClaims/$(incoming().claimId))
-            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.claimType == 'code'
-            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.status in ['pending', 'claimed']
-            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.studentId == incoming().linkedStudentId
-            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.schoolId == incoming().schoolId
-            && exists(/databases/$(database)/documents/students/$(incoming().linkedStudentId))
-            && get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data.claimId == incoming().claimId
+            && exists(/databases/$(database)/documents/adminInvites/$(incoming().claimId))
+            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.status == 'claimed'
           )
+          || isBootstrappedAdmin()
           || isAdmin()
         );
       allow update: if isActiveAuthSession()
@@ -823,64 +810,45 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'linkedStudentId', 'linkedAdminId', 'schoolId', 'claimId', 'updatedAt']))
           || (
-            isVerifiedUser()
-            && userId == request.auth.uid
-            && incoming().role == 'admin'
-            && ('linkedAdminId' in incoming())
-            && isValidId(incoming().linkedAdminId)
-            && isValidId(incoming().claimId)
-            && exists(/databases/$(database)/documents/admins/$(incoming().linkedAdminId))
-            && get(/databases/$(database)/documents/admins/$(incoming().linkedAdminId)).data.active == true
-            && exists(/databases/$(database)/documents/adminInvites/$(incoming().claimId))
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.email == request.auth.token.email
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().claimId)).data.targetAdminId == incoming().linkedAdminId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'linkedStudentId', 'linkedAdminId', 'schoolId', 'claimId', 'updatedAt'])
-          )
-          || (
             userId == request.auth.uid
             && incoming().role == existing().role
             && incoming().linkedStudentId == existing().linkedStudentId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'linkedAdminId', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'linkedAdminId', 'claimId', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
     }
 
-    // 7. Admins Collection (PII isolated)
+    // 7. Admins / Directors / Supervisors Profiles (PII Isolated from Students)
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && isActiveAuthSession() && (request.auth.uid == adminId || myAdminId() == adminId || isAdmin());
+      allow get: if isValidId(adminId) && (
+        isAdmin()
+        || (isActiveAuthSession() && hasUserDoc() && hasLinkedAdminDoc(userDocData()) && userDocData().linkedAdminId == adminId)
+        || (isVerifiedUser() && request.auth.uid == adminId)
+      );
       allow list: if isAdmin();
-      allow create: if isActiveAuthSession()
+      allow create: if isVerifiedUser()
         && isValidId(adminId)
         && isValidAdminProfile(incoming())
         && incoming().id == adminId
         && isValidWriteTimestamp(incoming().createdAt)
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (
+          isDirectorOrPrimary()
+          || (
             isBootstrappedAdmin()
             && adminId == request.auth.uid
             && incoming().roleLevel == 'primary'
             && incoming().isPrimary == true
-            && incoming().active == true
           )
           || (
-            isVerifiedUser()
-            && adminId == request.auth.uid
+            adminId == request.auth.uid
             && incoming().isPrimary == false
-            && incoming().active == true
             && isValidId(incoming().inviteId)
             && exists(/databases/$(database)/documents/adminInvites/$(incoming().inviteId))
             && get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.status == 'pending'
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.email == request.auth.token.email
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.roleLevel == incoming().roleLevel
-            && get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.schoolId == incoming().schoolId
+            && get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.email.lower() == request.auth.token.email.lower()
             && getAfter(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.status == 'claimed'
-            && getAfter(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.claimedByUid == request.auth.uid
-          )
-          || (
-            isDirectorOrPrimary()
-            && (incoming().isPrimary == false || isPrimaryAdmin())
           )
         );
       allow update: if isActiveAuthSession()
@@ -893,44 +861,52 @@ service cloud.firestore {
         && (
           (
             isPrimaryAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'roleLevel', 'isPrimary', 'subjects', 'active', 'schoolName', 'username', 'accessCode', 'claimId', 'inviteId', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'username', 'accessCode', 'claimId',
+              'roleLevel', 'isPrimary', 'subjects', 'active', 'updatedAt'
+            ])
           )
           || (
             isDirectorOrPrimary()
-            && existing().isPrimary == false
+            && existing().roleLevel != 'primary'
+            && incoming().roleLevel == 'supervisor'
             && incoming().isPrimary == false
-            && incoming().roleLevel in ['director', 'supervisor']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'roleLevel', 'subjects', 'active', 'schoolName', 'username', 'accessCode', 'claimId', 'inviteId', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'username', 'accessCode', 'claimId',
+              'roleLevel', 'subjects', 'active', 'updatedAt'
+            ])
           )
           || (
-            (adminId == request.auth.uid || adminId == myAdminId())
-            && isAdmin()
-            && incoming().isPrimary == existing().isPrimary
+            isAdmin()
+            && (adminId == request.auth.uid || adminId == myAdminId())
             && incoming().roleLevel == existing().roleLevel
+            && incoming().isPrimary == existing().isPrimary
             && incoming().active == existing().active
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'subjects', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'username', 'accessCode', 'claimId', 'subjects', 'updatedAt'
+            ])
           )
         );
-      allow delete: if isDirectorOrPrimary() && isValidId(adminId) && existing().isPrimary == false && adminId != request.auth.uid && adminId != myAdminId();
+      allow delete: if isDirectorOrPrimary()
+        && isValidId(adminId)
+        && existing().roleLevel != 'primary'
+        && adminId != request.auth.uid
+        && adminId != myAdminId();
     }
 
-    // 8. Public Non-PII School Contacts Collection
+    // 8. Public Non-PII Staff Contacts Projection (Student Messaging Recipient Picker)
     match /schoolContacts/{contactId} {
-      allow get: if isValidId(contactId) && (isAdmin() || (isLinkedStudentUser() && existing().schoolId == 'main_school' && existing().active == true));
-      allow list: if isAdmin() || (isLinkedStudentUser() && resource.data.schoolId == 'main_school' && resource.data.active == true);
+      allow get: if isValidId(contactId) && isActiveAuthSession();
+      allow list: if isActiveAuthSession() && resource.data.active == true;
       allow create: if isActiveAuthSession()
         && isValidId(contactId)
         && isValidSchoolContact(incoming())
         && incoming().id == contactId
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (isDirectorOrPrimary() && (incoming().isPrimary == false || isPrimaryAdmin()))
-          || (
-            isVerifiedUser()
-            && contactId == request.auth.uid
-            && incoming().isPrimary == false
-            && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
-          )
+          isDirectorOrPrimary()
+          || isBootstrappedAdmin()
+          || (isAdmin() && (contactId == request.auth.uid || contactId == myAdminId()))
         );
       allow update: if isActiveAuthSession()
         && isValidId(contactId)
@@ -945,29 +921,48 @@ service cloud.firestore {
           )
           || (
             isDirectorOrPrimary()
-            && existing().isPrimary == false
+            && existing().roleLevel != 'primary'
             && incoming().isPrimary == false
-            && incoming().roleLevel in ['director', 'supervisor']
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'roleLevel', 'subjects', 'active', 'updatedAt'])
           )
           || (
-            (contactId == request.auth.uid || contactId == myAdminId())
-            && isAdmin()
-            && incoming().isPrimary == existing().isPrimary
+            isAdmin()
+            && (contactId == request.auth.uid || contactId == myAdminId())
             && incoming().roleLevel == existing().roleLevel
+            && incoming().isPrimary == existing().isPrimary
             && incoming().active == existing().active
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'subjects', 'updatedAt'])
           )
         );
-      allow delete: if isDirectorOrPrimary() && isValidId(contactId) && existing().isPrimary == false;
+      allow delete: if isDirectorOrPrimary()
+        && isValidId(contactId)
+        && existing().roleLevel != 'primary'
+        && contactId != request.auth.uid
+        && contactId != myAdminId();
     }
 
-    // 9. Admin Invites Collection
+    // 9. Admin Invites (Keyed by SHA-256 of email or admincode:username:code)
     match /adminInvites/{inviteId} {
       allow get: if isValidId(inviteId) && (
         isAdmin()
-        || (isVerifiedUser() && existing().email == request.auth.token.email)
-        || (isActiveAuthSession() && ('inviteType' in existing()) && existing().inviteType == 'code' && existing().status in ['pending', 'claimed'])
+        || (
+          isVerifiedUser()
+          && resource != null
+          && ('email' in existing())
+          && existing().email is string
+          && existing().email.lower() == request.auth.token.email.lower()
+        )
+        || (
+          isActiveAuthSession()
+          && (
+            resource == null
+            || (
+              ('inviteType' in existing())
+              && existing().inviteType == 'code'
+              && existing().status in ['pending', 'claimed']
+            )
+          )
+        )
       );
       allow list: if isAdmin();
       allow create: if isActiveAuthSession()
@@ -975,12 +970,17 @@ service cloud.firestore {
         && isValidAdminInvite(incoming())
         && incoming().id == inviteId
         && incoming().createdByUid == request.auth.uid
-        && incoming().status == 'pending'
         && isValidWriteTimestamp(incoming().createdAt)
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (incoming().roleLevel in ['director', 'supervisor'] && isDirectorOrPrimary())
-          || (incoming().roleLevel == 'primary' && isPrimaryAdmin())
+          isDirectorOrPrimary()
+          || (
+            isAdmin()
+            && ('targetAdminId' in incoming())
+            && incoming().targetAdminId == myAdminId()
+            && ('inviteType' in incoming())
+            && incoming().inviteType == 'code'
+          )
         );
       allow update: if isActiveAuthSession()
         && isValidId(inviteId)
@@ -991,38 +991,37 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (isDirectorOrPrimary() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'roleLevel', 'subjects', 'status', 'targetAdminId', 'inviteType', 'updatedAt']))
+          (
+            isDirectorOrPrimary()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'roleLevel', 'subjects', 'status', 'claimedByUid', 'updatedAt'])
+          )
           || (
             isVerifiedUser()
             && existing().status == 'pending'
-            && existing().email == request.auth.token.email
+            && existing().email.lower() == request.auth.token.email.lower()
             && incoming().status == 'claimed'
             && incoming().claimedByUid == request.auth.uid
-            && incoming().email == existing().email
-            && incoming().roleLevel == existing().roleLevel
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
-            && (
-              existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
-              || (
-                ('targetAdminId' in existing())
-                && isValidId(existing().targetAdminId)
-                && exists(/databases/$(database)/documents/admins/$(existing().targetAdminId))
-                && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
-              )
-            )
           )
         );
-      allow delete: if isDirectorOrPrimary() && isValidId(inviteId);
+      allow delete: if isValidId(inviteId) && (
+        isDirectorOrPrimary()
+        || (
+          isAdmin()
+          && resource != null
+          && ('targetAdminId' in existing())
+          && existing().targetAdminId == myAdminId()
+        )
+      );
     }
 
     // 10. Students Collection
     match /students/{studentId} {
       allow get: if isValidId(studentId) && (
         isAdmin()
-        || (isVerifiedUser() && existing().linkedUid == request.auth.uid)
-        || (isLinkedStudentUser() && myStudentId() == studentId)
+        || isOwnerStudentOf(studentId)
       );
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.linkedUid == request.auth.uid);
+      allow list: if isAdmin();
       allow create: if isActiveAuthSession()
         && isAdmin()
         && isValidId(studentId)
@@ -1056,21 +1055,16 @@ service cloud.firestore {
           )
           || (
             isVerifiedUser()
-            && (!('linkedUid' in existing()) || existing().linkedUid == '')
-            && ('linkedEmail' in existing())
-            && existing().linkedEmail != ''
-            && existing().linkedEmail == request.auth.token.email
+            && existing().linkedUid == ''
+            && isValidId(incoming().claimId)
+            && exists(/databases/$(database)/documents/studentClaims/$(incoming().claimId))
+            && get(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/studentClaims/$(incoming().claimId)).data.status == 'claimed'
             && incoming().linkedUid == request.auth.uid
-            && isValidId(incoming().linkedUid)
             && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
-            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.linkedStudentId == studentId
           )
           || (
-            (
-              (isLinkedStudentUser() && myStudentId() == studentId)
-              || (isVerifiedUser() && ('linkedUid' in existing()) && existing().linkedUid == request.auth.uid)
-            )
+            isOwnerStudentOf(studentId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['hasAvatar', 'birthDate', 'birthdayPublic', 'updatedAt'])
           )
         );
@@ -1082,25 +1076,33 @@ service cloud.firestore {
       allow get: if isValidId(claimId) && (
         isAdmin()
         || (
-          isActiveAuthSession()
-          && existing().claimType == 'code'
-          && existing().status in ['pending', 'claimed']
+          isVerifiedUser()
+          && resource != null
+          && ('expectedEmail' in existing())
+          && existing().expectedEmail is string
+          && existing().expectedEmail.lower() == request.auth.token.email.lower()
         )
         || (
-          isVerifiedUser()
-          && existing().expectedEmail == request.auth.token.email
+          isActiveAuthSession()
+          && (
+            resource == null
+            || (
+              ('claimType' in existing())
+              && existing().claimType == 'code'
+              && existing().status in ['pending', 'claimed']
+            )
+          )
         )
       );
       allow list: if isAdmin();
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(claimId)
         && isValidStudentClaim(incoming())
         && incoming().id == claimId
         && incoming().createdByUid == request.auth.uid
-        && incoming().status == 'pending'
         && isValidWriteTimestamp(incoming().createdAt)
-        && isValidWriteTimestamp(incoming().updatedAt)
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
         && isValidId(claimId)
         && isValidStudentClaim(incoming())
@@ -1111,121 +1113,114 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expectedEmail', 'claimedByUid', 'updatedAt']))
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
+          )
           || (
             isVerifiedUser()
             && existing().status == 'pending'
-            && (
-              existing().claimType == 'code'
-              || existing().expectedEmail == request.auth.token.email
-            )
+            && existing().expectedEmail.lower() == request.auth.token.email.lower()
             && incoming().status == 'claimed'
             && incoming().claimedByUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
-            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.linkedStudentId == existing().studentId
           )
         );
       allow delete: if isAdmin() && isValidId(claimId);
     }
 
-    // 12. Student Avatars Collection
+    // 12. Student Avatars
     match /studentAvatars/{studentId} {
-      allow get: if isValidId(studentId) && (isAdmin() || (hasMyStudentDoc() && myStudentId() == studentId));
+      allow get: if isValidId(studentId) && (isAdmin() || isOwnerStudentOf(studentId));
       allow list: if isAdmin();
       allow create: if isActiveAuthSession()
         && isValidId(studentId)
         && isValidStudentAvatar(incoming())
         && incoming().studentId == studentId
         && incoming().updatedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (hasMyStudentDoc() && myStudentId() == studentId));
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt)
+        && (isAdmin() || isOwnerStudentOf(studentId));
       allow update: if isActiveAuthSession()
         && isValidId(studentId)
         && isValidStudentAvatar(incoming())
         && incoming().studentId == existing().studentId
         && incoming().schoolId == existing().schoolId
-        && incoming().updatedByUid == request.auth.uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && incoming().updatedByUid == request.auth.uid
+        && isValidWriteTimestamp(incoming().updatedAt)
         && incoming().diff(existing()).affectedKeys().hasOnly(['mimeType', 'dataBase64', 'updatedByUid', 'updatedAt'])
-        && (isAdmin() || (hasMyStudentDoc() && myStudentId() == studentId));
-      allow delete: if isActiveAuthSession() && isValidId(studentId) && (isAdmin() || (hasMyStudentDoc() && myStudentId() == studentId));
+        && (isAdmin() || isOwnerStudentOf(studentId));
+      allow delete: if isActiveAuthSession()
+        && isValidId(studentId)
+        && (isAdmin() || isOwnerStudentOf(studentId));
     }
 
     // 13. Grades Collection
     match /grades/{gradeId} {
-      allow get: if isValidId(gradeId) && (isAdmin() || (isLinkedStudentUser() && existing().studentId == myStudentId()));
+      allow get: if isValidId(gradeId) && (isAdmin() || (isActiveAuthSession() && isOwnerStudentOf(resource.data.studentId)));
       allow list: if isAdmin() || (isLinkedStudentUser() && resource.data.studentId == myStudentId());
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(gradeId)
         && isValidGrade(incoming())
         && incoming().id == gradeId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(gradeId)
         && isValidGrade(incoming())
         && incoming().id == existing().id
         && incoming().schoolId == existing().schoolId
         && incoming().studentId == existing().studentId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'score', 'maxScore', 'term', 'teacherNote', 'studentFullName', 'gradeLevel', 'section', 'updatedAt'])
-        && isAdmin();
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'score', 'maxScore', 'term', 'teacherNote', 'updatedAt'])
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if isAdmin() && isValidId(gradeId);
     }
 
-    // 14. Section Schedules Collection
+    // 14. Section Schedules (Shared Timetable per Grade/Section)
     match /sectionSchedules/{scheduleId} {
-      allow get: if isValidId(scheduleId) && (
-        isAdmin()
-        || (hasMyStudentDoc() && existing().schoolId == myStudentData().schoolId && existing().gradeLevel == myStudentData().gradeLevel && existing().section == myStudentData().section)
-      );
-      allow list: if isAdmin() || (
-        hasMyStudentDoc()
-        && resource.data.schoolId == myStudentData().schoolId
-        && resource.data.gradeLevel == myStudentData().gradeLevel
-        && resource.data.section == myStudentData().section
-      );
+      allow get: if isValidId(scheduleId) && (isAdmin() || isLinkedStudentUser());
+      allow list: if isAdmin() || (isLinkedStudentUser() && resource.data.schoolId == 'main_school');
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(scheduleId)
         && isValidSectionSchedule(incoming())
         && incoming().id == scheduleId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(scheduleId)
         && isValidSectionSchedule(incoming())
         && incoming().id == existing().id
         && incoming().schoolId == existing().schoolId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['gradeLevel', 'section', 'dayOfWeek', 'periodOrder', 'startTime', 'endTime', 'subject', 'teacherName', 'room', 'updatedAt'])
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if isAdmin() && isValidId(scheduleId);
     }
 
-    // 15. Student Individual Schedules Collection
+    // 15. Individual Student Schedules
     match /studentSchedules/{scheduleId} {
-      allow get: if isValidId(scheduleId) && (isAdmin() || (isLinkedStudentUser() && existing().studentId == myStudentId()));
+      allow get: if isValidId(scheduleId) && (isAdmin() || isOwnerStudentOf(resource.data.studentId));
       allow list: if isAdmin() || (isLinkedStudentUser() && resource.data.studentId == myStudentId());
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(scheduleId)
         && isValidStudentSchedule(incoming())
         && incoming().id == scheduleId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(scheduleId)
         && isValidStudentSchedule(incoming())
         && incoming().id == existing().id
@@ -1233,26 +1228,26 @@ service cloud.firestore {
         && incoming().studentId == existing().studentId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['dayOfWeek', 'periodOrder', 'startTime', 'endTime', 'subject', 'teacherName', 'room', 'updatedAt'])
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if isAdmin() && isValidId(scheduleId);
     }
 
     // 16. Exams Collection
     match /exams/{examId} {
-      allow get: if isValidId(examId) && (isAdmin() || (isLinkedStudentUser() && existing().studentId == myStudentId()));
+      allow get: if isValidId(examId) && (isAdmin() || isOwnerStudentOf(resource.data.studentId));
       allow list: if isAdmin() || (isLinkedStudentUser() && resource.data.studentId == myStudentId());
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(examId)
         && isValidExam(incoming())
         && incoming().id == examId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(examId)
         && isValidExam(incoming())
         && incoming().id == existing().id
@@ -1260,25 +1255,24 @@ service cloud.firestore {
         && incoming().studentId == existing().studentId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'examDate', 'examTime', 'hall', 'syllabus', 'updatedAt'])
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if isAdmin() && isValidId(examId);
     }
 
     // 17. Notices Collection
     match /notices/{noticeId} {
-      allow get: if isValidId(noticeId) && (isAdmin() || (isLinkedStudentUser() && existing().studentId == myStudentId()));
+      allow get: if isValidId(noticeId) && (isAdmin() || isOwnerStudentOf(resource.data.studentId));
       allow list: if isAdmin() || (isLinkedStudentUser() && resource.data.studentId == myStudentId());
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(noticeId)
         && isValidNotice(incoming())
         && incoming().id == noticeId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
         && isValidId(noticeId)
         && isValidNotice(incoming())
@@ -1287,148 +1281,179 @@ service cloud.firestore {
         && incoming().studentId == existing().studentId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt']))
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'])
+          )
           || (
-            isLinkedStudentUser()
-            && existing().studentId == myStudentId()
-            && (
-              (
-                incoming().isRead == true
-                && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
-              )
-              || (
-                ('hiddenByStudent' in incoming())
-                && incoming().hiddenByStudent == true
-                && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
-              )
-            )
+            isOwnerStudentOf(existing().studentId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+          )
+          || (
+            isOwnerStudentOf(existing().studentId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(noticeId);
     }
 
-    // 18. School Files Metadata + Master-Gated Chunks
-    function canStudentReadScopedDoc(docData) {
-      return hasMyStudentDoc()
-        && docData.schoolId == myStudentData().schoolId
-        && (
-          docData.targetScope == 'school'
-          || (docData.targetScope == 'grade' && docData.targetGrade == myStudentData().gradeLevel)
-          || (docData.targetScope == 'section' && docData.targetGrade == myStudentData().gradeLevel && docData.targetSection == myStudentData().section)
-          || (docData.targetScope == 'student' && docData.targetStudentId == myStudentId())
-        );
-    }
-
+    // 18. School Files & Chunked Binary Payloads
     match /schoolFiles/{fileId} {
-      allow get: if isValidId(fileId) && (isAdmin() || canStudentReadScopedDoc(existing()));
-      allow list: if isAdmin() || canStudentReadScopedDoc(resource.data);
+      allow get: if isValidId(fileId) && (
+        isAdmin()
+        || (
+          isLinkedStudentUser()
+          && resource.data.schoolId == 'main_school'
+          && (
+            resource.data.targetScope == 'school'
+            || (resource.data.targetScope == 'grade' && resource.data.targetGrade == myStudentData().gradeLevel)
+            || (resource.data.targetScope == 'section' && resource.data.targetGrade == myStudentData().gradeLevel && resource.data.targetSection == myStudentData().section)
+            || (resource.data.targetScope == 'student' && resource.data.targetStudentId == myStudentId())
+          )
+        )
+      );
+      allow list: if isAdmin() || (
+        isLinkedStudentUser()
+        && resource.data.schoolId == 'main_school'
+        && (
+          resource.data.targetScope == 'school'
+          || resource.data.targetScope == 'grade'
+          || resource.data.targetScope == 'section'
+          || (resource.data.targetScope == 'student' && resource.data.targetStudentId == myStudentId())
+        )
+      );
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(fileId)
         && isValidSchoolFile(incoming())
         && incoming().id == fileId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(fileId)
         && isValidSchoolFile(incoming())
         && incoming().id == existing().id
         && incoming().schoolId == existing().schoolId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt'])
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if isAdmin() && isValidId(fileId);
 
       match /chunks/{chunkId} {
         allow get: if isValidId(fileId) && isValidId(chunkId) && (
           isAdmin()
           || (
-            exists(/databases/$(database)/documents/schoolFiles/$(fileId))
-            && canStudentReadScopedDoc(get(/databases/$(database)/documents/schoolFiles/$(fileId)).data)
+            isLinkedStudentUser()
+            && exists(/databases/$(database)/documents/schoolFiles/$(fileId))
+            && get(/databases/$(database)/documents/schoolFiles/$(fileId)).data.schoolId == 'main_school'
           )
         );
         allow list: if isValidId(fileId) && (
           isAdmin()
           || (
-            exists(/databases/$(database)/documents/schoolFiles/$(fileId))
-            && canStudentReadScopedDoc(get(/databases/$(database)/documents/schoolFiles/$(fileId)).data)
+            isLinkedStudentUser()
+            && exists(/databases/$(database)/documents/schoolFiles/$(fileId))
+            && get(/databases/$(database)/documents/schoolFiles/$(fileId)).data.schoolId == 'main_school'
           )
         );
         allow create: if isActiveAuthSession()
+          && isAdmin()
           && isValidId(fileId)
           && isValidId(chunkId)
           && isValidFileChunk(incoming())
           && incoming().createdByUid == request.auth.uid
-          && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/schoolFiles/$(fileId))
-          && isAdmin();
+          && isValidWriteTimestamp(incoming().createdAt);
         allow update: if false;
         allow delete: if isAdmin() && isValidId(fileId) && isValidId(chunkId);
       }
     }
 
-    // 19. Schedule Images Metadata + Master-Gated Chunks
+    // 19. Schedule Timetable Images & Chunked Binary Payloads
     match /scheduleImages/{imageId} {
-      allow get: if isValidId(imageId) && (isAdmin() || canStudentReadScopedDoc(existing()));
-      allow list: if isAdmin() || canStudentReadScopedDoc(resource.data);
+      allow get: if isValidId(imageId) && (
+        isAdmin()
+        || (
+          isLinkedStudentUser()
+          && resource.data.schoolId == 'main_school'
+          && (
+            resource.data.targetScope == 'school'
+            || (resource.data.targetScope == 'grade' && resource.data.targetGrade == myStudentData().gradeLevel)
+            || (resource.data.targetScope == 'section' && resource.data.targetGrade == myStudentData().gradeLevel && resource.data.targetSection == myStudentData().section)
+            || (resource.data.targetScope == 'student' && resource.data.targetStudentId == myStudentId())
+          )
+        )
+      );
+      allow list: if isAdmin() || (
+        isLinkedStudentUser()
+        && resource.data.schoolId == 'main_school'
+        && (
+          resource.data.targetScope == 'school'
+          || resource.data.targetScope == 'grade'
+          || resource.data.targetScope == 'section'
+          || (resource.data.targetScope == 'student' && resource.data.targetStudentId == myStudentId())
+        )
+      );
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(imageId)
         && isValidScheduleImage(incoming())
         && incoming().id == imageId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(imageId)
         && isValidScheduleImage(incoming())
         && incoming().id == existing().id
         && incoming().schoolId == existing().schoolId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
-        && isAdmin();
+        && isValidWriteTimestamp(incoming().updatedAt);
       allow delete: if isAdmin() && isValidId(imageId);
 
       match /chunks/{chunkId} {
         allow get: if isValidId(imageId) && isValidId(chunkId) && (
           isAdmin()
           || (
-            exists(/databases/$(database)/documents/scheduleImages/$(imageId))
-            && canStudentReadScopedDoc(get(/databases/$(database)/documents/scheduleImages/$(imageId)).data)
+            isLinkedStudentUser()
+            && exists(/databases/$(database)/documents/scheduleImages/$(imageId))
+            && get(/databases/$(database)/documents/scheduleImages/$(imageId)).data.schoolId == 'main_school'
           )
         );
         allow list: if isValidId(imageId) && (
           isAdmin()
           || (
-            exists(/databases/$(database)/documents/scheduleImages/$(imageId))
-            && canStudentReadScopedDoc(get(/databases/$(database)/documents/scheduleImages/$(imageId)).data)
+            isLinkedStudentUser()
+            && exists(/databases/$(database)/documents/scheduleImages/$(imageId))
+            && get(/databases/$(database)/documents/scheduleImages/$(imageId)).data.schoolId == 'main_school'
           )
         );
         allow create: if isActiveAuthSession()
+          && isAdmin()
           && isValidId(imageId)
           && isValidId(chunkId)
           && isValidFileChunk(incoming())
           && incoming().createdByUid == request.auth.uid
-          && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/scheduleImages/$(imageId))
-          && isAdmin();
+          && isValidWriteTimestamp(incoming().createdAt);
         allow update: if false;
         allow delete: if isAdmin() && isValidId(imageId) && isValidId(chunkId);
       }
     }
 
-    // 20. Private Direct Messages Collection
+    // 20. Private Direct Messages (1-to-1 between Student & Recipient Supervisor/Director)
     match /directMessages/{messageId} {
       allow get: if isValidId(messageId) && isActiveAuthSession() && (
-        (isAdmin() && ('recipientAdminId' in existing()) && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId() || isDirectorOrPrimary()))
-        || (('studentId' in existing()) && isOwnerStudentOf(existing().studentId))
+        (isAdmin() && (resource.data.recipientAdminId == request.auth.uid || resource.data.recipientAdminId == myAdminId()))
+        || isOwnerStudentOf(resource.data.studentId)
       );
       allow list: if isActiveAuthSession() && (
         (isAdmin() && (resource.data.recipientAdminId == request.auth.uid || resource.data.recipientAdminId == myAdminId()))
@@ -1439,87 +1464,70 @@ service cloud.firestore {
         && isValidDirectMessage(incoming())
         && incoming().id == messageId
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isValidWriteTimestamp(incoming().createdAt)
+        && isValidWriteTimestamp(incoming().updatedAt)
         && exists(/databases/$(database)/documents/students/$(incoming().studentId))
         && exists(/databases/$(database)/documents/schoolContacts/$(incoming().recipientAdminId))
         && (
           (
-            incoming().senderRole == 'student'
-            && isLinkedStudentUser()
-            && incoming().studentId == myStudentId()
-            && myStudentData().messagingBlocked == false
-            && incoming().senderAdminId == ''
-            && incoming().isReadByStudent == true
-            && incoming().isReadByAdmin == false
+            isAdmin()
+            && incoming().senderRole == 'admin'
+            && (incoming().recipientAdminId == request.auth.uid || incoming().recipientAdminId == myAdminId())
           )
           || (
-            incoming().senderRole == 'admin'
-            && isAdmin()
-            && (incoming().recipientAdminId == request.auth.uid || incoming().recipientAdminId == myAdminId())
-            && (incoming().senderAdminId == request.auth.uid || incoming().senderAdminId == myAdminId())
-            && incoming().isReadByAdmin == true
-            && incoming().isReadByStudent == false
+            isOwnerStudentOf(incoming().studentId)
+            && incoming().senderRole == 'student'
+            && (!('messagingBlocked' in myStudentData()) || myStudentData().messagingBlocked == false)
           )
         );
       allow update: if isActiveAuthSession()
         && isValidId(messageId)
         && isValidDirectMessageUpdate(incoming())
-        && (!('id' in existing()) || incoming().id == existing().id)
-        && (!('schoolId' in existing()) || incoming().schoolId == existing().schoolId)
-        && (!('studentId' in existing()) || incoming().studentId == existing().studentId)
-        && (!('recipientAdminId' in existing()) || incoming().recipientAdminId == existing().recipientAdminId)
-        && (!('senderRole' in existing()) || incoming().senderRole == existing().senderRole)
-        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
-        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
-        && incoming().updatedAt == request.time
+        && incoming().id == existing().id
+        && incoming().schoolId == existing().schoolId
+        && incoming().studentId == existing().studentId
+        && incoming().recipientAdminId == existing().recipientAdminId
+        && incoming().senderRole == existing().senderRole
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['isReadByAdmin', 'updatedAt'])
-            && ('isReadByAdmin' in incoming())
-            && incoming().isReadByAdmin == true
-            && isAdmin()
-            && ('recipientAdminId' in existing())
-            && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId() || isDirectorOrPrimary())
+            isAdmin()
+            && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByAdmin', 'updatedAt'])
           )
           || (
-            ('studentId' in existing())
-            && isOwnerStudentOf(existing().studentId)
-            && (
-              (
-                ('isReadByStudent' in incoming())
-                && incoming().isReadByStudent == true
-                && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByStudent', 'updatedAt'])
-              )
-              || (
-                ('hiddenByStudent' in incoming())
-                && incoming().hiddenByStudent == true
-                && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
-              )
-            )
+            isOwnerStudentOf(existing().studentId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByStudent', 'updatedAt'])
+          )
+          || (
+            isOwnerStudentOf(existing().studentId)
+            && incoming().hiddenByStudent == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
           )
         );
-      allow delete: if isActiveAuthSession() && isValidId(messageId) && (
-        (
-          ('studentId' in existing())
-          && ('senderRole' in existing())
-          && existing().senderRole == 'student'
-          && (!('isReadByAdmin' in existing()) || existing().isReadByAdmin == false)
-          && isOwnerStudentOf(existing().studentId)
-        )
-        || (
-          isAdmin()
-          && (isDirectorOrPrimary() || (('recipientAdminId' in existing()) && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())))
-        )
-      );
+      allow delete: if isActiveAuthSession()
+        && isValidId(messageId)
+        && (
+          (
+            isAdmin()
+            && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())
+          )
+          || (
+            isOwnerStudentOf(existing().studentId)
+            && existing().senderRole == 'student'
+            && (!('isReadByAdmin' in existing()) || existing().isReadByAdmin == false)
+          )
+        );
     }
 
-    // 21. Public Non-PII Birthday Celebrations & Wishes Subcollection
+    // 21. Public Zero-PII Birthday Celebrations & Greetings Subcollection
     match /birthdayCelebrations/{studentId} {
       allow get: if isValidId(studentId) && (
         isAdmin()
-        || (isActiveAuthSession() && existing().isPublic == true)
-        || (isLinkedStudentUser() && myStudentId() == studentId)
+        || isOwnerStudentOf(studentId)
+        || (isActiveAuthSession() && resource != null && resource.data.isPublic == true)
       );
       allow list: if isAdmin() || (isActiveAuthSession() && resource.data.isPublic == true);
       allow create: if isActiveAuthSession()
@@ -1527,27 +1535,27 @@ service cloud.firestore {
         && isValidBirthdayCelebration(incoming())
         && incoming().id == studentId
         && incoming().studentId == studentId
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isLinkedStudentUser() && myStudentId() == studentId));
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && isValidWriteTimestamp(incoming().updatedAt)
+        && (isAdmin() || isOwnerStudentOf(studentId));
       allow update: if isActiveAuthSession()
         && isValidId(studentId)
         && isValidBirthdayCelebration(incoming())
-        && (!('id' in existing()) || incoming().id == existing().id)
-        && (!('studentId' in existing()) || incoming().studentId == existing().studentId)
-        && (!('schoolId' in existing()) || incoming().schoolId == existing().schoolId)
-        && incoming().updatedAt == request.time
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().schoolId == existing().schoolId
+        && isValidWriteTimestamp(incoming().updatedAt)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'fullName', 'gradeLevel', 'section', 'birthMonth', 'birthDay', 'zodiacSign', 'isPublic', 'updatedAt'
         ])
-        && (isAdmin() || (isLinkedStudentUser() && myStudentId() == studentId));
+        && (isAdmin() || isOwnerStudentOf(studentId));
       allow delete: if isActiveAuthSession()
         && isValidId(studentId)
-        && (isAdmin() || (isLinkedStudentUser() && myStudentId() == studentId));
+        && (isAdmin() || isOwnerStudentOf(studentId));
 
       match /greetings/{greetingId} {
         allow get: if isValidId(studentId) && isValidId(greetingId) && (
           isAdmin()
-          || (isLinkedStudentUser() && myStudentId() == studentId)
           || (
             isActiveAuthSession()
             && exists(/databases/$(database)/documents/birthdayCelebrations/$(studentId))
@@ -1556,7 +1564,6 @@ service cloud.firestore {
         );
         allow list: if isValidId(studentId) && (
           isAdmin()
-          || (isLinkedStudentUser() && myStudentId() == studentId)
           || (
             isActiveAuthSession()
             && exists(/databases/$(database)/documents/birthdayCelebrations/$(studentId))
@@ -1570,46 +1577,46 @@ service cloud.firestore {
           && incoming().id == greetingId
           && incoming().targetStudentId == studentId
           && incoming().senderUid == request.auth.uid
-          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/birthdayCelebrations/$(studentId))
+          && get(/databases/$(database)/documents/birthdayCelebrations/$(studentId)).data.isPublic == true
+          && isValidWriteTimestamp(incoming().createdAt)
           && (
             (isAdmin() && incoming().senderRole == 'admin')
             || (isLinkedStudentUser() && incoming().senderRole == 'student')
-          )
-          && exists(/databases/$(database)/documents/birthdayCelebrations/$(studentId))
-          && get(/databases/$(database)/documents/birthdayCelebrations/$(studentId)).data.isPublic == true;
+          );
         allow update: if false;
         allow delete: if isActiveAuthSession()
           && isValidId(studentId)
           && isValidId(greetingId)
           && (
             isAdmin()
-            || (isLinkedStudentUser() && myStudentId() == studentId)
             || existing().senderUid == request.auth.uid
+            || isOwnerStudentOf(studentId)
           );
       }
     }
 
-    // 22. Public School Branding, Editable Credits, Social Contacts, App Icon & OTA Release Config
+    // 22. Public Zero-PII School Branding & OTA Release Config
     match /publicConfig/{configId} {
       allow get: if isValidId(configId) && (configId == 'main_school' || configId == 'app_icon');
       allow list: if false;
       allow create: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(configId)
-        && incoming().id == configId
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (configId == 'main_school' && isValidPublicConfig(incoming()))
           || (configId == 'app_icon' && isValidAppIconConfig(incoming()) && incoming().updatedByUid == request.auth.uid)
-        )
-        && isAdmin();
+        );
       allow update: if isActiveAuthSession()
+        && isAdmin()
         && isValidId(configId)
-        && incoming().id == existing().id
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
             configId == 'main_school'
             && isValidPublicConfig(incoming())
+            && incoming().id == existing().id
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'supervisorCredit', 'preparerCredit', 'contactLinks',
               'releaseVersionCode', 'releaseVersionLabel', 'releaseTitle',
@@ -1619,47 +1626,46 @@ service cloud.firestore {
           || (
             configId == 'app_icon'
             && isValidAppIconConfig(incoming())
+            && incoming().id == existing().id
             && incoming().updatedByUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'mimeType', 'dataBase64', 'iconHash', 'updatedByUid', 'updatedAt'
             ])
           )
-        )
-        && isAdmin();
-      allow delete: if isAdmin() && isValidId(configId) && configId == 'app_icon';
+        );
+      allow delete: if isAdmin() && configId == 'app_icon';
     }
 
-    // 23. Device Push Notification Tokens (owner-scoped write, admin-readable for dispatch)
+    // 23. Push Notification Device Tokens
     match /pushTokens/{tokenId} {
-      allow get: if isValidId(tokenId) && isActiveAuthSession() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(tokenId) && (
+        isAdmin()
+        || (isActiveAuthSession() && resource != null && existing().ownerUid == request.auth.uid)
+      );
       allow list: if isAdmin();
       allow create: if isActiveAuthSession()
         && isValidId(tokenId)
         && isValidPushToken(incoming())
         && incoming().id == tokenId
         && incoming().ownerUid == request.auth.uid
-        && incoming().schoolId == 'main_school'
         && isValidWriteTimestamp(incoming().createdAt)
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
-          (incoming().role == 'admin' && isAdmin() && incoming().studentId == '')
-          || (incoming().role == 'student' && isLinkedStudentUser() && incoming().studentId == myStudentId() && incoming().adminId == '')
+          (isAdmin() && incoming().role == 'admin')
+          || (isLinkedStudentUser() && incoming().role == 'student' && incoming().studentId == myStudentId())
         );
       allow update: if isActiveAuthSession()
         && isValidId(tokenId)
         && isValidPushToken(incoming())
         && incoming().id == existing().id
         && incoming().ownerUid == existing().ownerUid
-        && incoming().schoolId == existing().schoolId
+        && existing().ownerUid == request.auth.uid
         && incoming().createdAt == existing().createdAt
         && isValidWriteTimestamp(incoming().updatedAt)
-        && existing().ownerUid == request.auth.uid
-        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'studentId', 'adminId', 'platform', 'token', 'updatedAt'])
-        && (
-          (incoming().role == 'admin' && isAdmin() && incoming().studentId == '')
-          || (incoming().role == 'student' && isLinkedStudentUser() && incoming().studentId == myStudentId() && incoming().adminId == '')
-        );
-      allow delete: if isValidId(tokenId) && isActiveAuthSession() && (existing().ownerUid == request.auth.uid || isAdmin());
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'studentId', 'adminId', 'platform', 'token', 'updatedAt']);
+      allow delete: if isActiveAuthSession()
+        && isValidId(tokenId)
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
     }
   }
 }

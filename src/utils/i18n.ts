@@ -73,6 +73,7 @@ export interface AppTranslations {
   authSigningIn: string;
   authSignIn: string;
   authAdminSignIn: string;
+  authAdminGoogleRecovery: string;
   authMissingStudentCreds: string;
   authMissingAdminCreds: string;
   authInvalidCredsFallback: string;
@@ -353,6 +354,7 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     authSigningIn: 'جاري تسجيل الدخول...',
     authSignIn: 'تسجيل الدخول',
     authAdminSignIn: 'دخول الإدارة',
+    authAdminGoogleRecovery: 'الدخول بحساب Google الإداري (للإعداد الأول أو الاسترداد)',
     authMissingStudentCreds: 'يرجى إدخال اسم المستخدم وكلمة المرور التي زودتكِ بها المدرسة.',
     authMissingAdminCreds: 'يرجى إدخال اسم المستخدم وكلمة المرور الإدارية.',
     authInvalidCredsFallback: 'اسم المستخدم أو كلمة المرور غير صحيحة، يرجى التحقق والمحاولة مرة أخرى.',
@@ -647,6 +649,7 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     authSigningIn: 'Signing in...',
     authSignIn: 'Sign In',
     authAdminSignIn: 'Admin Sign In',
+    authAdminGoogleRecovery: 'Sign in with Admin Google Account (Setup / Recovery)',
     authMissingStudentCreds: 'Please enter the username and password provided by the school.',
     authMissingAdminCreds: 'Please enter your admin username and password.',
     authInvalidCredsFallback: 'Invalid username or password. Please verify and try again.',
@@ -940,6 +943,7 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     authSigningIn: 'چوونەژوورەوە...',
     authSignIn: 'چوونەژوورەوە',
     authAdminSignIn: 'چوونەژوورەوەی کارگێڕی',
+    authAdminGoogleRecovery: 'چوونەژوورەوە بە هەژماری Google کارگێڕی (ڕێکخستنی سەرەتا / گەڕاندنەوە)',
     authMissingStudentCreds: 'تکایە ناوی بەکارهێنەر و وشەی تێپەڕی قوتابخانە بنووسە.',
     authMissingAdminCreds: 'تکایە ناوی بەکارهێنەر و وشەی تێپەڕی کارگێڕی بنووسە.',
     authInvalidCredsFallback: 'ناوی بەکارهێنەر یان وشەی تێپەڕ هەڵەیە، تکایە دڵنیابە و دووبارە هەوڵبدە.',

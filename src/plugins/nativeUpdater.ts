@@ -37,15 +37,39 @@ export interface NativeInstallResult {
   fileReady: boolean;
 }
 
+export interface BackgroundSyncContextPayload {
+  githubRepo: string;
+  apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
+  studentId?: string;
+  studentUid?: string;
+  schoolId?: string;
+  gradeLevel?: string;
+  section?: string;
+  refreshToken?: string;
+  snapshotJson?: string;
+}
+
+export interface PendingLaunchAction {
+  targetTab?: string;
+  action?: string;
+}
+
 interface NativeUpdaterPluginInterface {
   getAppInfo(): Promise<NativeAppInfo>;
-  downloadAndInstallApk(options: { url: string }): Promise<NativeInstallResult>;
+  fetchLatestRelease?(options: { repoSlug: string }): Promise<{ payloadJson?: string }>;
+  downloadAndInstallApk(options: { url: string; fallbackUrl?: string }): Promise<NativeInstallResult>;
   installCachedApk(): Promise<NativeInstallResult>;
   installIpaUpdate(options: {
     ipaUrl: string;
     plistUrl?: string;
     preferOtaManifest?: boolean;
   }): Promise<NativeInstallResult>;
+  syncBackgroundContext?(options: BackgroundSyncContextPayload): Promise<{ ok: boolean }>;
+  clearStudentBackgroundContext?(): Promise<{ ok: boolean }>;
+  clearUpdateNotification?(): Promise<{ ok: boolean }>;
+  consumePendingLaunchAction?(): Promise<PendingLaunchAction>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (progress: NativeDownloadProgress) => void
@@ -129,41 +153,56 @@ export async function getNativeUpdaterInfo(): Promise<NativeAppInfo> {
 export async function fetchLatestGithubRelease(
   repoUrls: GithubReleaseAssetUrls | null
 ): Promise<GithubReleaseMetadata | null> {
-  // 1. Prefer server-side streaming proxy (supports private GitHub repos via server GITHUB_TOKEN)
+  const isNative = (() => {
+    try {
+      return Capacitor.isNativePlatform();
+    } catch {
+      return false;
+    }
+  })();
+
+  // 1. On native mobile apps, prefer zero-CORS native HTTP fetcher first (no browser redirect/CORS block!)
+  if (isNative && repoUrls?.repoSlug && typeof NativeUpdater.fetchLatestRelease === 'function') {
+    try {
+      const nativeRes = await NativeUpdater.fetchLatestRelease({ repoSlug: repoUrls.repoSlug });
+      if (nativeRes?.payloadJson) {
+        const parsed = parseGithubReleasePayload(JSON.parse(nativeRes.payloadJson));
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Fall through to server proxy
+    }
+  }
+
+  // 2. Try server-side streaming proxy (supports private GitHub repos via server GITHUB_TOKEN)
   try {
     const querySuffix = repoUrls?.repoSlug
       ? `?repo=${encodeURIComponent(repoUrls.repoSlug)}`
       : '';
-    const { targetUrl } = resolveApiEndpointUrl(`/api/app/release/latest${querySuffix}`);
-    const proxyRes = await fetch(targetUrl, {
-      cache: 'no-store',
-    });
-    if (proxyRes.ok) {
-      const text = await proxyRes.text();
-      const parsed = parseGithubReleasePayload(JSON.parse(text));
-      if (parsed) return parsed;
+    const { targetUrl, isCrossOriginNative } = resolveApiEndpointUrl(
+      `/api/app/release/latest${querySuffix}`
+    );
+    if (!isNative || isCrossOriginNative) {
+      const proxyRes = await fetch(targetUrl, {
+        cache: 'no-store',
+      });
+      if (proxyRes.ok) {
+        const text = await proxyRes.text();
+        const json = JSON.parse(text) as Record<string, unknown> | null;
+        if (json && json.available === false) {
+          return null;
+        }
+        const parsed = parseGithubReleasePayload(json);
+        if (parsed) return parsed;
+      }
     }
   } catch {
-    // Fall through to direct public GitHub release URLs
+    // Fall through to direct GitHub Releases REST API
   }
 
   if (!repoUrls) return null;
 
-  // 2. Try direct app-release.json from public latest release assets
-  try {
-    const manifestRes = await fetch(repoUrls.releaseJsonUrl, {
-      cache: 'no-store',
-    });
-    if (manifestRes.ok) {
-      const text = await manifestRes.text();
-      const parsed = parseGithubReleasePayload(JSON.parse(text));
-      if (parsed) return parsed;
-    }
-  } catch {
-    // Fall through to GitHub REST API
-  }
-
-  // 3. Fallback to public GitHub Releases REST API
+  // 3. Fallback to public GitHub Releases REST API (supports browser CORS cleanly)
   try {
     const apiRes = await fetch(repoUrls.apiLatestUrl, {
       cache: 'no-store',
@@ -179,4 +218,52 @@ export async function fetchLatestGithubRelease(
   }
 }
 
+export async function syncNativeBackgroundContext(
+  payload: BackgroundSyncContextPayload
+): Promise<void> {
+  try {
+    if (!Capacitor.isNativePlatform()) return;
+    if (typeof NativeUpdater.syncBackgroundContext === 'function') {
+      await NativeUpdater.syncBackgroundContext(payload);
+    }
+  } catch {
+    // ignore outside supported native runtime
+  }
+}
+
+export async function clearNativeStudentBackgroundContext(): Promise<void> {
+  try {
+    if (!Capacitor.isNativePlatform()) return;
+    if (typeof NativeUpdater.clearStudentBackgroundContext === 'function') {
+      await NativeUpdater.clearStudentBackgroundContext();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function clearNativeUpdateNotification(): Promise<void> {
+  try {
+    if (!Capacitor.isNativePlatform()) return;
+    if (typeof NativeUpdater.clearUpdateNotification === 'function') {
+      await NativeUpdater.clearUpdateNotification();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function consumeNativePendingLaunchAction(): Promise<PendingLaunchAction | null> {
+  try {
+    if (!Capacitor.isNativePlatform()) return null;
+    if (typeof NativeUpdater.consumePendingLaunchAction === 'function') {
+      return await NativeUpdater.consumePendingLaunchAction();
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export { NativeUpdater };
+

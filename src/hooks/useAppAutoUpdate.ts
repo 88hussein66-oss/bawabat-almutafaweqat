@@ -7,9 +7,11 @@ import {
   APP_SEEN_BUILD_STORAGE_KEY,
   APP_SEEN_ICON_STORAGE_KEY,
   APP_SEEN_RELEASE_CODE_STORAGE_KEY,
+  CANONICAL_GITHUB_REPO,
   type AppReleaseConfig,
   type GithubReleaseMetadata,
   buildGithubReleaseAssetUrls,
+  buildPendingAppUpdateNotification,
   buildVersionedAssetUrl,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
@@ -19,13 +21,16 @@ import {
 } from '../utils/schoolLogic';
 import {
   NativeUpdater,
+  clearNativeUpdateNotification,
   fetchLatestGithubRelease,
   getBakedGithubRepoSlug,
   getBakedNativeVersionCode,
   getNativeUpdaterInfo,
+  syncNativeBackgroundContext,
   type NativeAppInfo,
   type NativeDownloadProgress,
 } from '../plugins/nativeUpdater';
+import { showOsLocalNotifications } from '../utils/nativeNotifications';
 import { usePublicSchoolConfig } from './usePublicSchoolConfig';
 
 interface AppVersionPayload {
@@ -52,7 +57,7 @@ export interface ReleaseBroadcastPayload {
 
 export const APP_UPDATES_CHANNEL = 'mutafawiqat_app_updates';
 const AUTO_RELOAD_THROTTLE_KEY = 'abu_edwad_baneen_last_auto_reload';
-const GITHUB_CHECK_MIN_INTERVAL_MS = 30_000;
+const GITHUB_CHECK_MIN_INTERVAL_MS = 15_000;
 
 function checkIsNativeCapacitor(): boolean {
   try {
@@ -192,11 +197,14 @@ export function useAppAutoUpdate() {
   const reloadingRef = useRef(false);
   const lastGithubCheckAtRef = useRef<number>(0);
   const waitingInstallPermissionRef = useRef(false);
+  const lastOsNotifiedReleaseKeyRef = useRef<string | null>(null);
+  const applyUpdateNowRef = useRef<(() => Promise<void>) | null>(null);
 
   const resolvedRepoSlug = useMemo(() => {
     return (
       getBakedGithubRepoSlug() ||
-      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl)
+      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
+      CANONICAL_GITHUB_REPO
     );
   }, [publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl]);
 
@@ -218,6 +226,13 @@ export function useAppAutoUpdate() {
       }),
     [nativePlatform, nativeAppInfo?.versionCode, publicConfig, githubRelease, repoUrls]
   );
+
+  const fallbackApkUrl = useMemo(() => {
+    const primary = effectiveResolution.apkUrl ?? '';
+    const rawFallback = githubRelease?.fallbackApkUrl || repoUrls?.apkUrl || '';
+    if (!rawFallback || rawFallback === primary) return undefined;
+    return rawFallback;
+  }, [effectiveResolution.apkUrl, githubRelease?.fallbackApkUrl, repoUrls?.apkUrl]);
 
   const performSilentReload = useCallback(async () => {
     if (reloadingRef.current || checkIsNativeCapacitor()) return;
@@ -306,6 +321,12 @@ export function useAppAutoUpdate() {
     };
   }, [isNativePlatform]);
 
+  // Sync repository slug to native background updater service even before login
+  useEffect(() => {
+    if (!isNativePlatform || !resolvedRepoSlug) return;
+    void syncNativeBackgroundContext({ githubRepo: resolvedRepoSlug });
+  }, [isNativePlatform, resolvedRepoSlug]);
+
   // Periodically check server release proxy / GitHub Releases for newer APK / IPA builds
   useEffect(() => {
     let active = true;
@@ -329,24 +350,29 @@ export function useAppAutoUpdate() {
       if (document.visibilityState === 'visible') {
         void checkGithubRelease(false);
       }
-    }, 300_000);
+    }, 120_000);
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void checkGithubRelease(false);
       }
     };
+    const onFocus = () => {
+      void checkGithubRelease(false);
+    };
     const onOnline = () => {
       void checkGithubRelease(true);
     };
 
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
 
     return () => {
       active = false;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
     };
   }, [repoUrls, publicConfig.releaseVersionCode]);
@@ -379,15 +405,38 @@ export function useAppAutoUpdate() {
       setPackageDownloadUrl(pkgUrl);
       setDismissed(false);
       setUpdateAvailable(true);
+
+      const notifEval = buildPendingAppUpdateNotification({
+        hasUpdate: true,
+        targetVersionCode:
+          effectiveResolution.targetNativeVersionCode ??
+          (publicConfig.releaseVersionCode > 1 ? publicConfig.releaseVersionCode : null),
+        nextVersionLabel: effectiveResolution.nextVersionLabel,
+        releaseTitle: effectiveResolution.releaseTitle,
+        releaseNotes: effectiveResolution.releaseNotes,
+        lastNotifiedKey: lastOsNotifiedReleaseKeyRef.current,
+      });
+      if (notifEval.shouldNotify && notifEval.alert) {
+        lastOsNotifiedReleaseKeyRef.current = notifEval.versionKey;
+        void showOsLocalNotifications([notifEval.alert], undefined, () => {
+          void applyUpdateNowRef.current?.();
+        });
+      }
     } else if (!swNeedRefreshRef.current) {
+      lastOsNotifiedReleaseKeyRef.current = null;
       setUpdateAvailable(false);
       setHasBinaryUpdate(false);
       setPackageDownloadUrl(null);
       setDownloadProgress(null);
       setNeedsInstallPermission(false);
       setNextVersion(null);
+      void clearNativeUpdateNotification();
     }
-  }, [effectiveResolution, nativePlatform, publicConfig.releaseVersionCode]);
+  }, [
+    effectiveResolution,
+    nativePlatform,
+    publicConfig.releaseVersionCode,
+  ]);
 
   const resumeCachedInstall = useCallback(async () => {
     if (!isNativePlatform || nativePlatform !== 'android') return;
@@ -404,6 +453,7 @@ export function useAppAutoUpdate() {
       } else if (result.status === 'missing_cached_file' && effectiveResolution.apkUrl) {
         const dlRes = await NativeUpdater.downloadAndInstallApk({
           url: effectiveResolution.apkUrl,
+          ...(fallbackApkUrl ? { fallbackUrl: fallbackApkUrl } : {}),
         });
         if (dlRes.status === 'needs_install_permission') {
           setNeedsInstallPermission(true);
@@ -420,7 +470,7 @@ export function useAppAutoUpdate() {
     } finally {
       setInstalling(false);
     }
-  }, [effectiveResolution.apkUrl, isNativePlatform, nativePlatform]);
+  }, [effectiveResolution.apkUrl, fallbackApkUrl, isNativePlatform, nativePlatform]);
 
   const applyUpdateNow = useCallback(async () => {
     if (installing) return;
@@ -439,6 +489,7 @@ export function useAppAutoUpdate() {
           });
           const res = await NativeUpdater.downloadAndInstallApk({
             url: effectiveResolution.apkUrl,
+            ...(fallbackApkUrl ? { fallbackUrl: fallbackApkUrl } : {}),
           });
           if (res.status === 'needs_install_permission') {
             setNeedsInstallPermission(true);
@@ -551,7 +602,11 @@ export function useAppAutoUpdate() {
     } finally {
       setInstalling(false);
     }
-  }, [effectiveResolution, installing, nativePlatform]);
+  }, [effectiveResolution, fallbackApkUrl, installing, nativePlatform]);
+
+  useEffect(() => {
+    applyUpdateNowRef.current = applyUpdateNow;
+  }, [applyUpdateNow]);
 
   const dismissPrompt = useCallback(() => {
     setDismissed(true);
@@ -658,6 +713,20 @@ export function useAppAutoUpdate() {
           swNeedRefreshRef.current = true;
           setDismissed(false);
           setUpdateAvailable(true);
+          const swEval = buildPendingAppUpdateNotification({
+            hasUpdate: true,
+            targetVersionCode: null,
+            nextVersionLabel: null,
+            releaseTitle: null,
+            releaseNotes: null,
+            lastNotifiedKey: lastOsNotifiedReleaseKeyRef.current,
+          });
+          if (swEval.shouldNotify && swEval.alert) {
+            lastOsNotifiedReleaseKeyRef.current = swEval.versionKey;
+            void showOsLocalNotifications([swEval.alert], undefined, () => {
+              void applyUpdateNowRef.current?.();
+            });
+          }
         },
         onRegisteredSW(_swUrl, registration) {
           if (!registration) return;

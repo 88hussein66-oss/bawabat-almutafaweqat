@@ -140,10 +140,10 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
           </div>
           <div>
             <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100">
-              تفعيل الإشعارات الفورية وشهادة Firebase
+              تفعيل الإشعارات الفورية والتنبيهات عند إغلاق التطبيق
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-              تفعيل إذن التنبيهات على هذا الجهاز وتهيئة استقبال إشعارات الدرجات والتبليغات والجداول.
+              تفعيل إذن التنبيهات لاستقبال إشعارات الدرجات والتبليغات والامتحانات والملفات والجداول والرسائل وتحديثات التطبيق تلقائياً.
             </p>
           </div>
         </div>
@@ -187,11 +187,10 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
 
       <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
         <p className="font-extrabold text-slate-900 dark:text-slate-100">
-          متطلبات وصول الإشعارات والتطبيق مغلق تماماً (تُضاف من حساب مالك التطبيق):
+          آلية التنبيهات أثناء إغلاق التطبيق:
         </p>
-        <p>1. لأجهزة أندرويد: إضافة ملف <span dir="ltr" className="font-mono font-bold">google-services.json</span> من لوحة Firebase إلى مجلد تطبيق أندرويد ثم إعادة البناء.</p>
-        <p>2. لأجهزة آيفون: رفع مفتاح/شهادة <span dir="ltr" className="font-mono font-bold">APNs (.p8)</span> في Firebase Cloud Messaging وتفعيل خاصية Push Notifications في Xcode.</p>
-        <p>3. لتسليم التنبيهات أثناء إغلاق التطبيق: ربط خدمة الإرسال السحابية على مشروع Firebase مملوك لكم لإرسال الرسائل إلى رموز الأجهزة المحفوظة تلقائياً.</p>
+        <p>1. على أندرويد: يعمل فاحص الخلفية المدمج تلقائياً دون أي كلفة إضافية لفحص الدرجات والتبليغات والامتحانات والملفات وتحديثات GitHub وإظهار إشعارات منبثقة حتى عند إغلاق التطبيق.</p>
+        <p>2. للإرسال اللحظي الفوري عبر FCM: أضف <span dir="ltr" className="font-mono font-bold">google-services.json</span> لمجلد أندرويد ومفتاح <span dir="ltr" className="font-mono font-bold">APNs (.p8)</span> للآيفون في لوحة Firebase.</p>
       </div>
     </div>
   );

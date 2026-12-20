@@ -6,6 +6,7 @@ import {
   APP_PREPARED_BY_STUDENT_EN,
   APP_SUPERVISOR_EN,
   buildGithubReleaseAssetUrls,
+  buildPendingAppUpdateNotification,
   buildPushTokenDocId,
   buildUsernameConflictAlert,
   buildVersionedAssetUrl,
@@ -2153,6 +2154,340 @@ test('push token validation and deterministic safe document ID generation', () =
   assert.equal(docId1, docId2);
   assert.match(docId1, /^pt_[a-f0-9]{48}$/);
 });
+
+test('detectNewStudentNotifications alerts on new/updated exams, files, unread admin messages, and incoming birthdays without false alerts on v1 snapshot migration', () => {
+  const student = {
+    id: 'st-full',
+    linkedUid: 'uid-student-1',
+  };
+
+  // Legacy v1 snapshot stored before exam/file/message/birthday tracking existed
+  const legacyV1Snapshot = parseStudentNotificationSnapshot(
+    JSON.stringify({
+      studentId: 'st-full',
+      unreadNoticeIds: [],
+      gradeSignatures: {},
+      scheduleSignatures: {},
+      scheduleImageIds: [],
+    }),
+    'st-full'
+  );
+  assert.ok(legacyV1Snapshot);
+
+  // First open after upgrading must silently populate missing exam/file/message buckets without spurious alerts
+  const hydrated = detectNewStudentNotifications(
+    legacyV1Snapshot,
+    {
+      student,
+      grades: [],
+      weeklySchedule: [],
+      notices: [],
+      examSchedule: [
+        {
+          id: 'ex-1',
+          studentId: 'st-full',
+          subject: 'الكيمياء',
+          examDate: '2026-12-22',
+          examTime: '08:30',
+          hall: 'قاعة 1',
+          syllabus: 'الفصل الأول',
+        },
+      ],
+      files: [
+        {
+          id: 'f-1',
+          schoolId: 'main_school',
+          targetScope: 'school',
+          targetGrade: '',
+          targetSection: '',
+          targetStudentId: null,
+          title: 'ملخص الكيمياء',
+          description: '',
+          originalName: 'chem.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 2048,
+          createdAt: '2026-12-10T08:00:00.000Z',
+        },
+      ],
+      directMessages: [
+        {
+          id: 'dm-old',
+          schoolId: 'main_school',
+          studentId: 'st-full',
+          studentFullName: 'زهراء',
+          studentGradeLevel: 'الثاني المتوسط',
+          studentSection: 'أ',
+          recipientAdminId: 'adm-1',
+          recipientAdminName: 'إدارة المدرسة',
+          recipientAdminRole: 'primary',
+          senderRole: 'admin',
+          senderAdminId: 'adm-1',
+          senderDisplayName: 'إدارة المدرسة',
+          subject: 'تنويه سابق',
+          body: 'رسالة قديمة',
+          isReadByAdmin: true,
+          isReadByStudent: false,
+          createdAt: '2026-12-10T08:00:00.000Z',
+        },
+      ],
+      // Undefined birthdayGreetings simulates async stream still loading
+    },
+    '2026-12-20T09:00:00.000Z'
+  );
+  assert.equal(hydrated.alerts.length, 0);
+  assert.equal(hydrated.nextSnapshot.birthdayGreetingIds, undefined);
+
+  // Subsequent birthday baseline loads silently
+  const bdayLoaded = detectNewStudentNotifications(
+    hydrated.nextSnapshot,
+    {
+      student,
+      grades: [],
+      weeklySchedule: [],
+      notices: [],
+      examSchedule: [
+        {
+          id: 'ex-1',
+          studentId: 'st-full',
+          subject: 'الكيمياء',
+          examDate: '2026-12-22',
+          examTime: '08:30',
+          hall: 'قاعة 1',
+          syllabus: 'الفصل الأول',
+        },
+      ],
+      files: [
+        {
+          id: 'f-1',
+          schoolId: 'main_school',
+          targetScope: 'school',
+          targetGrade: '',
+          targetSection: '',
+          targetStudentId: null,
+          title: 'ملخص الكيمياء',
+          description: '',
+          originalName: 'chem.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 2048,
+          createdAt: '2026-12-10T08:00:00.000Z',
+        },
+      ],
+      directMessages: [],
+      birthdayGreetings: [
+        {
+          id: 'bg-old',
+          targetStudentId: 'st-full',
+          schoolId: 'main_school',
+          senderUid: 'uid-peer-1',
+          senderRole: 'student',
+          senderName: 'مريم',
+          senderGradeInfo: 'الثاني المتوسط',
+          message: 'كل عام وأنتِ بخير',
+          celebrationYear: 2026,
+          createdAt: '2026-12-19T08:00:00.000Z',
+        },
+      ],
+    },
+    '2026-12-20T09:01:00.000Z'
+  );
+  // Old birthday wish stays silent, but unreadMessageIds initialized now without false alert
+  assert.equal(bdayLoaded.alerts.length, 0);
+  assert.deepEqual(bdayLoaded.nextSnapshot.birthdayGreetingIds, ['bg-old']);
+
+  // New exam, new file, new unread admin reply, new incoming birthday wish (while ignoring own birthday reply & student-sent msg)
+  const withEvents = detectNewStudentNotifications(
+    bdayLoaded.nextSnapshot,
+    {
+      student,
+      grades: [],
+      weeklySchedule: [],
+      notices: [],
+      examSchedule: [
+        {
+          id: 'ex-1',
+          studentId: 'st-full',
+          subject: 'الكيمياء',
+          examDate: '2026-12-23',
+          examTime: '09:00',
+          hall: 'قاعة 2',
+          syllabus: 'الفصل الأول والثاني',
+        },
+      ],
+      files: [
+        {
+          id: 'f-1',
+          schoolId: 'main_school',
+          targetScope: 'school',
+          targetGrade: '',
+          targetSection: '',
+          targetStudentId: null,
+          title: 'ملخص الكيمياء',
+          description: '',
+          originalName: 'chem.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 2048,
+          createdAt: '2026-12-10T08:00:00.000Z',
+        },
+        {
+          id: 'f-2',
+          schoolId: 'main_school',
+          targetScope: 'school',
+          targetGrade: '',
+          targetSection: '',
+          targetStudentId: null,
+          title: 'أسئلة الرياضيات',
+          description: '',
+          originalName: 'math.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 4096,
+          createdAt: '2026-12-20T10:00:00.000Z',
+        },
+      ],
+      directMessages: [
+        {
+          id: 'dm-self',
+          schoolId: 'main_school',
+          studentId: 'st-full',
+          studentFullName: 'زهراء',
+          studentGradeLevel: 'الثاني المتوسط',
+          studentSection: 'أ',
+          recipientAdminId: 'adm-1',
+          recipientAdminName: 'إدارة المدرسة',
+          recipientAdminRole: 'primary',
+          senderRole: 'student',
+          senderAdminId: null,
+          senderDisplayName: 'زهراء',
+          subject: 'سؤال',
+          body: 'سؤالي',
+          isReadByAdmin: false,
+          isReadByStudent: true,
+          createdAt: '2026-12-20T10:00:00.000Z',
+        },
+        {
+          id: 'dm-new',
+          schoolId: 'main_school',
+          studentId: 'st-full',
+          studentFullName: 'زهراء',
+          studentGradeLevel: 'الثاني المتوسط',
+          studentSection: 'أ',
+          recipientAdminId: 'adm-1',
+          recipientAdminName: 'المشرفة شهرزاد',
+          recipientAdminRole: 'supervisor',
+          senderRole: 'admin',
+          senderAdminId: 'adm-1',
+          senderDisplayName: 'المشرفة شهرزاد',
+          subject: 'الدرجات',
+          body: 'تمت مراجعة درجتكِ',
+          isReadByAdmin: true,
+          isReadByStudent: false,
+          createdAt: '2026-12-20T10:05:00.000Z',
+        },
+      ],
+      birthdayGreetings: [
+        {
+          id: 'bg-old',
+          targetStudentId: 'st-full',
+          schoolId: 'main_school',
+          senderUid: 'uid-peer-1',
+          senderRole: 'student',
+          senderName: 'مريم',
+          senderGradeInfo: 'الثاني المتوسط',
+          message: 'كل عام وأنتِ بخير',
+          celebrationYear: 2026,
+          createdAt: '2026-12-19T08:00:00.000Z',
+        },
+        {
+          id: 'bg-self',
+          targetStudentId: 'st-full',
+          schoolId: 'main_school',
+          senderUid: 'uid-student-1',
+          senderRole: 'student',
+          senderName: 'زهراء',
+          senderGradeInfo: 'الثاني المتوسط',
+          message: 'شكراً جزيلاً',
+          celebrationYear: 2026,
+          createdAt: '2026-12-20T10:06:00.000Z',
+        },
+        {
+          id: 'bg-admin',
+          targetStudentId: 'st-full',
+          schoolId: 'main_school',
+          senderUid: 'uid-admin-1',
+          senderRole: 'admin',
+          senderName: 'إدارة المدرسة',
+          senderGradeInfo: 'الإدارة',
+          message: 'عيد ميلاد سعيد ومبارك التفوق',
+          celebrationYear: 2026,
+          createdAt: '2026-12-20T10:07:00.000Z',
+        },
+      ],
+    },
+    '2026-12-20T10:10:00.000Z'
+  );
+
+  assert.deepEqual(
+    withEvents.alerts.map((a) => `${a.type}:${a.targetTab}`),
+    ['exam:exams', 'file:files', 'message:messages', 'birthday:profile']
+  );
+
+  const restored = parseStudentNotificationSnapshot(
+    serializeStudentNotificationSnapshot(withEvents.nextSnapshot),
+    'st-full'
+  );
+  assert.deepEqual(restored, withEvents.nextSnapshot);
+});
+
+test('buildPendingAppUpdateNotification emits once per new GitHub version, repeats on reopen if not yet installed, and clears once installed', () => {
+  const firstOpen = buildPendingAppUpdateNotification({
+    hasUpdate: true,
+    targetVersionCode: 22,
+    nextVersionLabel: '1.0.22',
+    releaseTitle: 'تحديث جديد من GitHub',
+    releaseNotes: 'تحسين التنبيهات المباشرة',
+    lastNotifiedKey: null,
+  });
+  assert.equal(firstOpen.shouldNotify, true);
+  assert.equal(firstOpen.versionKey, 'vcode_22');
+  assert.equal(firstOpen.alert?.type, 'update');
+  assert.match(firstOpen.alert?.title ?? '', /1\.0\.22/);
+
+  // Same open session does not spam duplicate OS popups
+  const sameOpen = buildPendingAppUpdateNotification({
+    hasUpdate: true,
+    targetVersionCode: 22,
+    nextVersionLabel: '1.0.22',
+    releaseTitle: 'تحديث جديد من GitHub',
+    releaseNotes: 'تحسين التنبيهات المباشرة',
+    lastNotifiedKey: firstOpen.versionKey,
+  });
+  assert.equal(sameOpen.shouldNotify, false);
+
+  // Next cold app launch (lastNotifiedKey: null) alerts again until installed, then clears cleanly
+  const afterInstalled = buildPendingAppUpdateNotification({
+    hasUpdate: false,
+    targetVersionCode: 22,
+    nextVersionLabel: '1.0.22',
+    releaseTitle: null,
+    releaseNotes: null,
+    lastNotifiedKey: 'vcode_22',
+  });
+  assert.equal(afterInstalled.shouldNotify, false);
+  assert.equal(afterInstalled.alert, null);
+});
+
+test('parseGithubReleasePayload preserves proxy fallbackApkUrl when present', () => {
+  const parsed = parseGithubReleasePayload({
+    versionCode: 25,
+    versionName: '1.0.25',
+    releaseTitle: 'إصدار جديد',
+    apkUrl: 'https://portal.example.org/api/app/release/download/android?repo=88hussein66-oss%2Fbawabat-almutafaweqat',
+    fallbackApkUrl: 'https://github.com/88hussein66-oss/bawabat-almutafaweqat/releases/latest/download/BawabatAlMutafaweqat-android.apk',
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.versionCode, 25);
+  assert.match(parsed.fallbackApkUrl ?? '', /github\.com\/88hussein66-oss\/bawabat-almutafaweqat/);
+});
+
 
 
 

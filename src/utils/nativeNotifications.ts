@@ -1,13 +1,18 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
-import type { StudentNotificationAlert } from './schoolLogic';
+import {
+  isValidStudentTargetTab,
+  type StudentNotificationAlert,
+  type StudentTargetTab,
+} from './schoolLogic';
 
 export type OsNotificationPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
 const DEFAULT_CHANNEL_ID = 'mutafawiqat_alerts';
+const UPDATES_CHANNEL_ID = 'mutafawiqat_updates';
 
-let nativeChannelInitialized = false;
+let nativeChannelsInitialized = false;
 let localNotificationIdSeq = Math.floor(Date.now() % 1000000);
 
 export function isNativeNotificationPlatform(): boolean {
@@ -19,17 +24,27 @@ export function isNativeNotificationPlatform(): boolean {
 }
 
 export async function ensureOsNotificationChannel(): Promise<void> {
-  await ensureAndroidChannel();
+  await ensureAndroidChannels();
 }
 
-async function ensureAndroidChannel(): Promise<void> {
-  if (nativeChannelInitialized || !isNativeNotificationPlatform()) return;
+async function ensureAndroidChannels(): Promise<void> {
+  if (nativeChannelsInitialized || !isNativeNotificationPlatform()) return;
   try {
     if (Capacitor.getPlatform() === 'android') {
       await LocalNotifications.createChannel({
         id: DEFAULT_CHANNEL_ID,
         name: 'تنبيهات بوابة المتفوقات',
-        description: 'إشعارات التبليغات والدرجات والجداول المدرسية',
+        description: 'إشعارات الدرجات والامتحانات والتبليغات والملفات والجداول والرسائل',
+        importance: 5,
+        visibility: 1,
+        vibration: true,
+        sound: 'default',
+        lights: true,
+      });
+      await LocalNotifications.createChannel({
+        id: UPDATES_CHANNEL_ID,
+        name: 'تحديثات التطبيق',
+        description: 'إشعارات توفر إصدارات أحدث من بوابة المتفوقات',
         importance: 5,
         visibility: 1,
         vibration: true,
@@ -37,7 +52,7 @@ async function ensureAndroidChannel(): Promise<void> {
         lights: true,
       });
     }
-    nativeChannelInitialized = true;
+    nativeChannelsInitialized = true;
   } catch {
     // ignore channel setup errors on older Android WebViews
   }
@@ -68,7 +83,7 @@ export async function requestOsNotificationPermission(): Promise<OsNotificationP
 
   if (isNativeNotificationPlatform()) {
     try {
-      await ensureAndroidChannel();
+      await ensureAndroidChannels();
       const result = await LocalNotifications.requestPermissions();
       if (result.display === 'granted') return 'granted';
       if (result.display === 'denied') return 'denied';
@@ -89,9 +104,23 @@ export async function requestOsNotificationPermission(): Promise<OsNotificationP
   }
 }
 
+async function getReadyServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500));
+    const reg = await Promise.race([navigator.serviceWorker.ready, timeout]);
+    return reg ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function showOsLocalNotifications(
   alerts: StudentNotificationAlert[],
-  onOpenTab?: (tab: StudentNotificationAlert['targetTab']) => void
+  onOpenTab?: (tab: StudentTargetTab) => void,
+  onTriggerUpdate?: () => void
 ): Promise<void> {
   if (!alerts.length || typeof window === 'undefined') return;
 
@@ -100,18 +129,24 @@ export async function showOsLocalNotifications(
 
   if (isNativeNotificationPlatform()) {
     try {
-      await ensureAndroidChannel();
-      const items = alerts.slice(0, 5).map((alert) => {
+      await ensureAndroidChannels();
+      const items = alerts.slice(0, 6).map((alert) => {
         localNotificationIdSeq = (localNotificationIdSeq + 1) % 2000000000;
+        const isUpdate = alert.type === 'update';
         return {
-          id: localNotificationIdSeq,
+          id: isUpdate ? 94022 : localNotificationIdSeq,
           title: alert.title,
           body: alert.message,
-          channelId: DEFAULT_CHANNEL_ID,
+          channelId: isUpdate ? UPDATES_CHANNEL_ID : DEFAULT_CHANNEL_ID,
           smallIcon: 'ic_launcher',
           sound: 'default',
           autoCancel: true,
-          extra: { targetTab: alert.targetTab, alertId: alert.id },
+          extra: {
+            targetTab: alert.targetTab,
+            alertId: alert.id,
+            alertType: alert.type,
+            action: isUpdate ? 'open_update' : '',
+          },
           schedule: { at: new Date(Date.now() + 250), allowWhileIdle: true },
         };
       });
@@ -123,53 +158,126 @@ export async function showOsLocalNotifications(
   }
 
   if (!('Notification' in window)) return;
-  for (const alert of alerts.slice(0, 3)) {
+
+  const swReg = await getReadyServiceWorkerRegistration();
+  for (const alert of alerts.slice(0, 4)) {
+    const isUpdate = alert.type === 'update';
+    const notifOptions: NotificationOptions = {
+      body: alert.message,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: alert.id,
+      dir: 'rtl',
+      lang: 'ar',
+      data: {
+        targetTab: alert.targetTab,
+        alertType: alert.type,
+        url: isUpdate ? '/?action=update' : `/?tab=${encodeURIComponent(alert.targetTab)}`,
+      },
+    };
+
     try {
-      const n = new Notification(alert.title, {
-        body: alert.message,
-        icon: '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
-        tag: alert.id,
-        dir: 'rtl',
-        lang: 'ar',
-      });
+      if (swReg && typeof swReg.showNotification === 'function') {
+        await swReg.showNotification(alert.title, {
+          ...notifOptions,
+          renotify: true,
+          vibrate: [200, 100, 200],
+        } as NotificationOptions);
+        continue;
+      }
+    } catch {
+      // Fall back to direct Notification constructor if SW notification fails
+    }
+
+    try {
+      const n = new Notification(alert.title, notifOptions);
       n.onclick = () => {
         try {
           window.focus();
         } catch {
           // ignore
         }
-        onOpenTab?.(alert.targetTab);
+        if (isUpdate) {
+          onTriggerUpdate?.();
+          window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
+        } else {
+          onOpenTab?.(alert.targetTab);
+        }
         n.close();
       };
     } catch {
-      // ignore Web Notification API restriction errors (e.g., mobile Chrome requires SW)
+      // ignore Web Notification API restriction errors
     }
   }
 }
 
 export async function registerOsNotificationTapListener(
-  onOpenTab: (tab: StudentNotificationAlert['targetTab']) => void
+  onOpenTab: (tab: StudentTargetTab) => void,
+  onTriggerUpdate?: () => void
 ): Promise<() => void> {
-  if (!isNativeNotificationPlatform()) return () => {};
-  try {
-    const handle = await LocalNotifications.addListener('localNotificationActionPerformed', (ev) => {
-      const rawTab = (ev.notification?.extra as { targetTab?: string } | undefined)?.targetTab;
-      if (rawTab === 'notices' || rawTab === 'grades' || rawTab === 'schedule') {
-        onOpenTab(rawTab);
+  const cleanups: Array<() => void> = [];
+
+  if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    const onSwMessage = (ev: MessageEvent) => {
+      const data = ev.data as {
+        type?: string;
+        targetTab?: string;
+        alertType?: string;
+      } | null;
+      if (!data || data.type !== 'MUTAFAWIQAT_NOTIFICATION_CLICK') return;
+      if (data.alertType === 'update') {
+        onTriggerUpdate?.();
+        window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
+        return;
       }
-    });
-    return () => {
-      void handle.remove();
+      if (isValidStudentTargetTab(data.targetTab)) {
+        onOpenTab(data.targetTab);
+      }
     };
-  } catch {
-    return () => {};
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    cleanups.push(() => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    });
   }
+
+  if (isNativeNotificationPlatform()) {
+    try {
+      const handle = await LocalNotifications.addListener('localNotificationActionPerformed', (ev) => {
+        const extra = ev.notification?.extra as
+          | { targetTab?: string; alertType?: string; action?: string }
+          | undefined;
+        if (extra?.action === 'open_update' || extra?.alertType === 'update') {
+          onTriggerUpdate?.();
+          window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
+          return;
+        }
+        if (isValidStudentTargetTab(extra?.targetTab)) {
+          onOpenTab(extra.targetTab);
+        }
+      });
+      cleanups.push(() => {
+        void handle.remove();
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  return () => {
+    for (const fn of cleanups) {
+      try {
+        fn();
+      } catch {
+        // ignore
+      }
+    }
+  };
 }
 
 export async function registerDevicePushNotifications(options: {
   onToken: (token: string, platform: 'android' | 'ios') => void | Promise<void>;
-  onOpenTab?: (tab: StudentNotificationAlert['targetTab']) => void;
+  onOpenTab?: (tab: StudentTargetTab) => void;
+  onTriggerUpdate?: () => void;
 }): Promise<() => void> {
   if (!isNativeNotificationPlatform()) return () => {};
   const rawPlatform = Capacitor.getPlatform();
@@ -177,7 +285,7 @@ export async function registerDevicePushNotifications(options: {
 
   const removers: Array<() => void> = [];
   try {
-    await ensureAndroidChannel();
+    await ensureAndroidChannels();
     const perm = await PushNotifications.checkPermissions();
     let granted = perm.receive === 'granted';
     if (!granted && perm.receive === 'prompt') {
@@ -204,11 +312,33 @@ export async function registerDevicePushNotifications(options: {
     });
 
     const recvHandle = await PushNotifications.addListener('pushNotificationReceived', (notification) => {
-      const data = notification.data as { targetTab?: string } | undefined;
-      const targetTab: StudentNotificationAlert['targetTab'] =
-        data?.targetTab === 'grades' || data?.targetTab === 'schedule' || data?.targetTab === 'notices'
-          ? data.targetTab
-          : 'notices';
+      const data = notification.data as { targetTab?: string; alertType?: string } | undefined;
+      const alertType =
+        data?.alertType === 'grade' ||
+        data?.alertType === 'schedule' ||
+        data?.alertType === 'exam' ||
+        data?.alertType === 'file' ||
+        data?.alertType === 'message' ||
+        data?.alertType === 'birthday' ||
+        data?.alertType === 'update'
+          ? data.alertType
+          : 'notice';
+      const targetTab: StudentTargetTab = isValidStudentTargetTab(data?.targetTab)
+        ? data.targetTab
+        : alertType === 'grade'
+        ? 'grades'
+        : alertType === 'schedule'
+        ? 'schedule'
+        : alertType === 'exam'
+        ? 'exams'
+        : alertType === 'file'
+        ? 'files'
+        : alertType === 'message'
+        ? 'messages'
+        : alertType === 'birthday'
+        ? 'profile'
+        : 'notices';
+
       const title = notification.title?.trim() || 'إشعار جديد';
       const message = notification.body?.trim() || '';
       if (title || message) {
@@ -216,14 +346,15 @@ export async function registerDevicePushNotifications(options: {
           [
             {
               id: `push:${Date.now()}`,
-              type: targetTab === 'grades' ? 'grade' : targetTab === 'schedule' ? 'schedule' : 'notice',
+              type: alertType,
               title,
               message,
               createdAt: new Date().toISOString(),
               targetTab,
             },
           ],
-          options.onOpenTab
+          options.onOpenTab,
+          options.onTriggerUpdate
         );
       }
     });
@@ -232,10 +363,14 @@ export async function registerDevicePushNotifications(options: {
     });
 
     const actionHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (ev) => {
-      const data = ev.notification?.data as { targetTab?: string } | undefined;
-      const rawTab = data?.targetTab;
-      if (rawTab === 'notices' || rawTab === 'grades' || rawTab === 'schedule') {
-        options.onOpenTab?.(rawTab);
+      const data = ev.notification?.data as { targetTab?: string; alertType?: string } | undefined;
+      if (data?.alertType === 'update') {
+        options.onTriggerUpdate?.();
+        window.dispatchEvent(new CustomEvent('mutafawiqat:focus-update-banner'));
+        return;
+      }
+      if (isValidStudentTargetTab(data?.targetTab)) {
+        options.onOpenTab?.(data.targetTab);
       }
     });
     removers.push(() => {
@@ -244,7 +379,7 @@ export async function registerDevicePushNotifications(options: {
 
     await PushNotifications.register();
   } catch {
-    // Gracefully stay on local notifications if native push services aren't configured yet
+    // Gracefully stay on local + background notifications if native FCM isn't configured yet
   }
 
   return () => {
@@ -257,4 +392,5 @@ export async function registerDevicePushNotifications(options: {
     }
   };
 }
+
 

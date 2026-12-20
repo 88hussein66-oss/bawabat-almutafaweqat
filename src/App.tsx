@@ -15,10 +15,12 @@ import {
 } from './services/firestoreSchool';
 import { useAppAutoUpdate } from './hooks/useAppAutoUpdate';
 import { useLanguage } from './hooks/useLanguage';
+import { consumeNativePendingLaunchAction } from './plugins/nativeUpdater';
 import {
   CANONICAL_BRAND_NAME,
   CANONICAL_PACKAGE_ID,
   formatDownloadProgressSummary,
+  isValidStudentTargetTab,
   sanitizeUserFacingErrorMessage,
 } from './utils/schoolLogic';
 
@@ -154,6 +156,77 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const dispatchTargetTab = (tab: string) => {
+      if (!isValidStudentTargetTab(tab)) return;
+      try {
+        window.sessionStorage.setItem('mutafawiqat_pending_tab', tab);
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new CustomEvent('mutafawiqat:open-tab', { detail: tab }));
+    };
+
+    const focusBanner = (triggerDownload: boolean) => {
+      window.setTimeout(() => {
+        updateBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (
+          triggerDownload &&
+          autoUpdate.updateAvailable &&
+          !autoUpdate.installing &&
+          !autoUpdate.needsInstallPermission
+        ) {
+          void autoUpdate.applyUpdateNow();
+        }
+      }, 120);
+    };
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      const actionParam = params.get('action');
+      if (tabParam && isValidStudentTargetTab(tabParam)) {
+        dispatchTargetTab(tabParam);
+      }
+      if (actionParam === 'update') {
+        focusBanner(false);
+      }
+      if (tabParam || actionParam) {
+        const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    } catch {
+      // ignore malformed URL params
+    }
+
+    const checkPendingNativeAction = () => {
+      void consumeNativePendingLaunchAction().then((pending) => {
+        if (!pending) return;
+        if (pending.action === 'open_update') {
+          focusBanner(true);
+        } else if (pending.targetTab) {
+          dispatchTargetTab(pending.targetTab);
+        }
+      });
+    };
+
+    checkPendingNativeAction();
+
+    const onFocusBannerEvent = () => focusBanner(false);
+    const onVisibleCheck = () => {
+      if (document.visibilityState === 'visible') {
+        checkPendingNativeAction();
+      }
+    };
+
+    window.addEventListener('mutafawiqat:focus-update-banner', onFocusBannerEvent);
+    document.addEventListener('visibilitychange', onVisibleCheck);
+    return () => {
+      window.removeEventListener('mutafawiqat:focus-update-banner', onFocusBannerEvent);
+      document.removeEventListener('visibilitychange', onVisibleCheck);
+    };
+  }, [autoUpdate.updateAvailable, autoUpdate.installing, autoUpdate.needsInstallPermission, autoUpdate.applyUpdateNow]);
+
   if (integrityLocked) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
@@ -196,14 +269,21 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
-                <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <p className="text-xs sm:text-sm font-extrabold leading-snug">
-                    {t.updateAvailableTitle}
-                  </p>
-                  {autoUpdate.nextVersion && (
-                    <span className="text-[11px] font-mono-num font-bold bg-white/15 px-2 py-0.5 rounded-md">
-                      {t.updateVersionPrefix} {autoUpdate.nextVersion}
-                    </span>
+                <div className="min-w-0 flex flex-col gap-0.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <p className="text-xs sm:text-sm font-extrabold leading-snug">
+                      {autoUpdate.releaseTitle || t.updateAvailableTitle}
+                    </p>
+                    {autoUpdate.nextVersion && (
+                      <span className="text-[11px] font-mono-num font-bold bg-white/15 px-2 py-0.5 rounded-md">
+                        {t.updateVersionPrefix} {autoUpdate.nextVersion}
+                      </span>
+                    )}
+                  </div>
+                  {autoUpdate.releaseNotes && (
+                    <p className="text-[11px] text-sky-100/95 truncate max-w-2xl">
+                      {autoUpdate.releaseNotes}
+                    </p>
                   )}
                 </div>
               </div>

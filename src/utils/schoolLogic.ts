@@ -3022,6 +3022,7 @@ export function formatStudentFacingThreadLabel(
 
 // ---------- Direct In-App APK / IPA & GitHub Releases OTA Helpers ----------
 
+export const CANONICAL_GITHUB_REPO = '88hussein66-oss/bawabat-almutafaweqat';
 export const CANONICAL_ANDROID_APK_ASSET = 'BawabatAlMutafaweqat-android.apk';
 export const CANONICAL_IOS_IPA_ASSET = 'BawabatAlMutafaweqat-ios.ipa';
 export const CANONICAL_RELEASE_MANIFEST_ASSET = 'app-release.json';
@@ -3043,6 +3044,7 @@ export interface GithubReleaseMetadata {
   releaseTitle: string;
   releaseNotes: string;
   apkUrl: string;
+  fallbackApkUrl?: string;
   ipaUrl: string;
   iosPlistUrl: string;
   iosSigned: boolean;
@@ -3144,6 +3146,8 @@ export function parseGithubReleasePayload(raw: unknown): GithubReleaseMetadata |
         : `1.0.${versionCode}`;
     const apkUrl =
       typeof obj.apkUrl === 'string' ? sanitizeHttpsSocialUrl(obj.apkUrl) ?? '' : '';
+    const fallbackApkUrl =
+      typeof obj.fallbackApkUrl === 'string' ? sanitizeHttpsSocialUrl(obj.fallbackApkUrl) ?? '' : '';
     const ipaUrl =
       typeof obj.ipaUrl === 'string' ? sanitizeHttpsSocialUrl(obj.ipaUrl) ?? '' : '';
     const iosPlistUrl =
@@ -3156,6 +3160,7 @@ export function parseGithubReleasePayload(raw: unknown): GithubReleaseMetadata |
       releaseNotes:
         typeof obj.releaseNotes === 'string' ? obj.releaseNotes.trim().slice(0, 600) : '',
       apkUrl,
+      ...(fallbackApkUrl ? { fallbackApkUrl } : {}),
       ipaUrl,
       iosPlistUrl,
       iosSigned: Boolean(obj.iosSigned),
@@ -3339,14 +3344,45 @@ export function resolveEffectiveReleaseUpdate(
   };
 }
 
-export type StudentNotificationAlertType = 'notice' | 'grade' | 'schedule';
+export type StudentTargetTab =
+  | 'profile'
+  | 'grades'
+  | 'schedule'
+  | 'exams'
+  | 'notices'
+  | 'files'
+  | 'messages';
+
+export type StudentNotificationAlertType =
+  | 'notice'
+  | 'grade'
+  | 'schedule'
+  | 'exam'
+  | 'file'
+  | 'message'
+  | 'birthday'
+  | 'update';
+
+export const VALID_STUDENT_TARGET_TABS: readonly StudentTargetTab[] = [
+  'profile',
+  'grades',
+  'schedule',
+  'exams',
+  'notices',
+  'files',
+  'messages',
+];
+
+export function isValidStudentTargetTab(value: unknown): value is StudentTargetTab {
+  return typeof value === 'string' && VALID_STUDENT_TARGET_TABS.includes(value as StudentTargetTab);
+}
 
 export interface StudentNotificationAlert {
   id: string;
   type: StudentNotificationAlertType;
   title: string;
   message: string;
-  targetTab: 'notices' | 'grades' | 'schedule';
+  targetTab: StudentTargetTab;
   createdAt: string;
 }
 
@@ -3356,23 +3392,49 @@ export interface StudentNotificationSnapshot {
   gradeSignatures: Record<string, string>;
   scheduleSignatures: Record<string, string>;
   scheduleImageIds: string[];
+  examSignatures?: Record<string, string>;
+  fileSignatures?: Record<string, string>;
+  unreadMessageIds?: string[];
+  birthdayGreetingIds?: string[];
+}
+
+export interface StudentNotificationInput {
+  student: Pick<StudentProfile, 'id'> & { linkedUid?: string | null };
+  grades: GradeRecord[];
+  weeklySchedule: WeeklyScheduleItem[];
+  scheduleImages?: ScheduleImageItem[];
+  notices: NoticeItem[];
+  examSchedule?: ExamScheduleItem[];
+  files?: SchoolFileItem[];
+  directMessages?: DirectMessageItem[];
+  birthdayGreetings?: BirthdayGreetingItem[];
 }
 
 export function detectNewStudentNotifications(
   prevSnapshot: StudentNotificationSnapshot | null,
-  nextPortal: Pick<
-    StudentPortalData,
-    'student' | 'grades' | 'weeklySchedule' | 'scheduleImages' | 'notices'
-  >,
+  nextPortal: StudentNotificationInput,
   nowIso: string = new Date().toISOString()
 ): { nextSnapshot: StudentNotificationSnapshot; alerts: StudentNotificationAlert[] } {
   const studentId = nextPortal.student.id;
+  const studentUid = nextPortal.student.linkedUid ?? '';
   const unreadNotices = (nextPortal.notices ?? []).filter((n) => !n.isRead && !n.hiddenByStudent);
   const ownGrades = (nextPortal.grades ?? []).filter(
     (g) => !g.studentId || g.studentId === studentId
   );
   const scheduleItems = nextPortal.weeklySchedule ?? [];
   const scheduleImages = nextPortal.scheduleImages ?? [];
+  const examItems = (nextPortal.examSchedule ?? []).filter(
+    (e) => !e.studentId || e.studentId === studentId
+  );
+  const fileItems = nextPortal.files ?? [];
+  const unreadAdminMessages = (nextPortal.directMessages ?? []).filter(
+    (m) => m.senderRole === 'admin' && !m.isReadByStudent && !m.hiddenByStudent
+  );
+  const incomingBirthdayGreetings = (nextPortal.birthdayGreetings ?? []).filter(
+    (g) =>
+      (!g.targetStudentId || g.targetStudentId === studentId) &&
+      (g.senderRole === 'admin' || !studentUid || g.senderUid !== studentUid)
+  );
 
   const gradeSignatures: Record<string, string> = {};
   for (const g of ownGrades) {
@@ -3399,12 +3461,53 @@ export function detectNewStudentNotifications(
     ].join('|');
   }
 
+  const examSignatures: Record<string, string> = {};
+  for (const ex of examItems) {
+    examSignatures[ex.id] = [
+      ex.subject,
+      ex.examDate,
+      ex.examTime,
+      ex.hall,
+      ex.syllabus,
+    ].join('|');
+  }
+
+  const fileSignatures: Record<string, string> = {};
+  for (const f of fileItems) {
+    fileSignatures[f.id] = [
+      f.title,
+      f.originalName,
+      String(f.fileSize),
+      f.createdAt,
+    ].join('|');
+  }
+
   const nextSnapshot: StudentNotificationSnapshot = {
     studentId,
     unreadNoticeIds: unreadNotices.map((n) => n.id),
     gradeSignatures,
     scheduleSignatures,
     scheduleImageIds: scheduleImages.map((img) => img.id),
+    ...(nextPortal.examSchedule !== undefined
+      ? { examSignatures }
+      : prevSnapshot?.examSignatures !== undefined
+      ? { examSignatures: prevSnapshot.examSignatures }
+      : {}),
+    ...(nextPortal.files !== undefined
+      ? { fileSignatures }
+      : prevSnapshot?.fileSignatures !== undefined
+      ? { fileSignatures: prevSnapshot.fileSignatures }
+      : {}),
+    ...(nextPortal.directMessages !== undefined
+      ? { unreadMessageIds: unreadAdminMessages.map((m) => m.id) }
+      : prevSnapshot?.unreadMessageIds !== undefined
+      ? { unreadMessageIds: prevSnapshot.unreadMessageIds }
+      : {}),
+    ...(nextPortal.birthdayGreetings !== undefined
+      ? { birthdayGreetingIds: incomingBirthdayGreetings.map((g) => g.id) }
+      : prevSnapshot?.birthdayGreetingIds !== undefined
+      ? { birthdayGreetingIds: prevSnapshot.birthdayGreetingIds }
+      : {}),
   };
 
   if (!prevSnapshot || prevSnapshot.studentId !== studentId) {
@@ -3489,7 +3592,124 @@ export function detectNewStudentNotifications(
     }
   }
 
+  if (prevSnapshot.examSignatures) {
+    for (const ex of examItems) {
+      const prevSig = prevSnapshot.examSignatures[ex.id];
+      const nextSig = examSignatures[ex.id];
+      if (prevSig === undefined) {
+        alerts.push({
+          id: `exam:new:${ex.id}:${nextSig}`,
+          type: 'exam',
+          title: 'تمت إضافة موعد امتحان جديد',
+          message: `${ex.subject} · ${ex.examDate}${ex.examTime ? ` (${ex.examTime})` : ''}`,
+          targetTab: 'exams',
+          createdAt: nowIso,
+        });
+      } else if (prevSig !== nextSig) {
+        alerts.push({
+          id: `exam:upd:${ex.id}:${nextSig}`,
+          type: 'exam',
+          title: 'تم تحديث موعد امتحان',
+          message: `${ex.subject} · ${ex.examDate}${ex.examTime ? ` (${ex.examTime})` : ''}`,
+          targetTab: 'exams',
+          createdAt: nowIso,
+        });
+      }
+    }
+  }
+
+  if (prevSnapshot.fileSignatures) {
+    for (const f of fileItems) {
+      const prevSig = prevSnapshot.fileSignatures[f.id];
+      const nextSig = fileSignatures[f.id];
+      if (prevSig === undefined || prevSig !== nextSig) {
+        alerts.push({
+          id: `file:${f.id}:${nextSig}`,
+          type: 'file',
+          title: 'تمت إضافة ملف تعليمي جديد',
+          message: (f.title || f.originalName || 'ملف دراسي جديد').trim(),
+          targetTab: 'files',
+          createdAt: f.createdAt || nowIso,
+        });
+      }
+    }
+  }
+
+  if (prevSnapshot.unreadMessageIds) {
+    const prevMsgSet = new Set(prevSnapshot.unreadMessageIds);
+    for (const m of unreadAdminMessages) {
+      if (!prevMsgSet.has(m.id)) {
+        const preview = m.body.trim().slice(0, 72);
+        alerts.push({
+          id: `message:${m.id}`,
+          type: 'message',
+          title: `رد جديد من ${m.recipientAdminName || 'الإدارة'}`,
+          message: m.subject ? `${m.subject} — ${preview}` : preview || 'وصلت رسالة جديدة إليكِ',
+          targetTab: 'messages',
+          createdAt: m.createdAt || nowIso,
+        });
+      }
+    }
+  }
+
+  if (prevSnapshot.birthdayGreetingIds) {
+    const prevGreetingSet = new Set(prevSnapshot.birthdayGreetingIds);
+    for (const g of incomingBirthdayGreetings) {
+      if (!prevGreetingSet.has(g.id)) {
+        alerts.push({
+          id: `birthday:${g.id}`,
+          type: 'birthday',
+          title: 'تهنئة جديدة بمناسبة عيد ميلادكِ',
+          message: `${g.senderName}: ${g.message.trim().slice(0, 72)}`,
+          targetTab: 'profile',
+          createdAt: g.createdAt || nowIso,
+        });
+      }
+    }
+  }
+
   return { nextSnapshot, alerts };
+}
+
+export function buildPendingAppUpdateNotification(input: {
+  hasUpdate: boolean;
+  targetVersionCode: number | null;
+  nextVersionLabel: string | null;
+  releaseTitle: string | null;
+  releaseNotes: string | null;
+  lastNotifiedKey: string | null;
+}): {
+  versionKey: string | null;
+  shouldNotify: boolean;
+  alert: StudentNotificationAlert | null;
+} {
+  if (!input.hasUpdate) {
+    return { versionKey: null, shouldNotify: false, alert: null };
+  }
+  const codePart =
+    typeof input.targetVersionCode === 'number' && input.targetVersionCode >= 1
+      ? `vcode_${input.targetVersionCode}`
+      : '';
+  const labelPart = (input.nextVersionLabel || '').trim();
+  const versionKey = codePart || labelPart || 'latest';
+  if (input.lastNotifiedKey === versionKey) {
+    return { versionKey, shouldNotify: false, alert: null };
+  }
+  const versionText = labelPart ? ` (${labelPart})` : '';
+  return {
+    versionKey,
+    shouldNotify: true,
+    alert: {
+      id: `app_update:${versionKey}`,
+      type: 'update',
+      title: `${input.releaseTitle || 'يتوفر إصدار أحدث من بوابة المتفوقات'}${versionText}`,
+      message:
+        input.releaseNotes ||
+        'اضغطي لتنزيل التحديث وتثبيته مباشرة داخل التطبيق دون الحاجة إلى المتصفح.',
+      targetTab: 'profile',
+      createdAt: new Date().toISOString(),
+    },
+  };
 }
 
 export const STUDENT_NOTIFICATION_SNAPSHOT_STORAGE_PREFIX =
@@ -3520,13 +3740,30 @@ export function parseStudentNotificationSnapshot(
       }
       return out;
     };
-    return {
+    const result: StudentNotificationSnapshot = {
       studentId: expectedStudentId,
       unreadNoticeIds,
       gradeSignatures: normalizeRecord(parsed.gradeSignatures),
       scheduleSignatures: normalizeRecord(parsed.scheduleSignatures),
       scheduleImageIds,
     };
+    if (parsed.examSignatures !== undefined) {
+      result.examSignatures = normalizeRecord(parsed.examSignatures);
+    }
+    if (parsed.fileSignatures !== undefined) {
+      result.fileSignatures = normalizeRecord(parsed.fileSignatures);
+    }
+    if (Array.isArray(parsed.unreadMessageIds)) {
+      result.unreadMessageIds = parsed.unreadMessageIds
+        .filter((id): id is string => typeof id === 'string')
+        .slice(0, 300);
+    }
+    if (Array.isArray(parsed.birthdayGreetingIds)) {
+      result.birthdayGreetingIds = parsed.birthdayGreetingIds
+        .filter((id): id is string => typeof id === 'string')
+        .slice(0, 300);
+    }
+    return result;
   } catch {
     return null;
   }
@@ -3535,13 +3772,26 @@ export function parseStudentNotificationSnapshot(
 export function serializeStudentNotificationSnapshot(
   snapshot: StudentNotificationSnapshot
 ): string {
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     studentId: snapshot.studentId,
     unreadNoticeIds: snapshot.unreadNoticeIds.slice(0, 300),
     gradeSignatures: snapshot.gradeSignatures,
     scheduleSignatures: snapshot.scheduleSignatures,
     scheduleImageIds: snapshot.scheduleImageIds.slice(0, 200),
-  });
+  };
+  if (snapshot.examSignatures !== undefined) {
+    payload.examSignatures = snapshot.examSignatures;
+  }
+  if (snapshot.fileSignatures !== undefined) {
+    payload.fileSignatures = snapshot.fileSignatures;
+  }
+  if (snapshot.unreadMessageIds !== undefined) {
+    payload.unreadMessageIds = snapshot.unreadMessageIds.slice(0, 300);
+  }
+  if (snapshot.birthdayGreetingIds !== undefined) {
+    payload.birthdayGreetingIds = snapshot.birthdayGreetingIds.slice(0, 300);
+  }
+  return JSON.stringify(payload);
 }
 
 export function formatDownloadBytesLabel(bytes: number): string {

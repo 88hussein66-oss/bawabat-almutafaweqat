@@ -27,7 +27,7 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Remove downloaded APK cache files after upgrade finishes
+        // Remove downloaded APK cache files and stale available-update alerts after upgrade finishes
         try {
             File updatesDir = new File(context.getCacheDir(), "updates");
             if (updatesDir.exists() && updatesDir.isDirectory()) {
@@ -41,6 +41,17 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
                     }
                 }
             }
+            context
+                .getSharedPreferences(NativeUpdaterPlugin.BG_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(NativeUpdaterPlugin.PREF_LAST_NOTIFIED_UPDATE_CODE)
+                .apply();
+            NotificationManager manager =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
+            }
+            BackgroundSyncJobService.schedulePeriodic(context);
         } catch (Throwable ignored) {
         }
 
