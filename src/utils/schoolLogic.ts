@@ -3584,3 +3584,140 @@ export function isNewerNativeVersionCode(
   const candidate = Number.isFinite(candidateVersionCode) ? Math.floor(candidateVersionCode) : 0;
   return candidate > installed && candidate >= 1;
 }
+
+const VALID_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const VALID_STUDENT_USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,32}$/;
+
+const STUDENT_CREATE_REQUIRED_KEYS = [
+  'id',
+  'schoolId',
+  'schoolName',
+  'fullName',
+  'gradeLevel',
+  'section',
+  'username',
+  'accessCode',
+  'claimId',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const STUDENT_CREATE_ALLOWED_KEYS = new Set<string>([
+  'id',
+  'schoolId',
+  'schoolName',
+  'adminId',
+  'fullName',
+  'gradeLevel',
+  'section',
+  'parentPhone',
+  'notes',
+  'username',
+  'accessCode',
+  'linkedEmail',
+  'linkedUid',
+  'claimId',
+  'hasAvatar',
+  'birthDate',
+  'birthdayPublic',
+  'messagingBlocked',
+  'messagingBlockedReason',
+  'createdByUid',
+  'createdAt',
+  'updatedAt',
+]);
+
+export function validateStudentCreatePayload(
+  payload: Record<string, unknown>,
+  expectedStudentId: string,
+  expectedAuthUid: string
+): string | null {
+  for (const key of STUDENT_CREATE_REQUIRED_KEYS) {
+    if (!(key in payload)) {
+      return 'بيانات سجل الطالبة غير مكتملة. يرجى التحقق من الحقول المطلوبة والمحاولة مرة أخرى.';
+    }
+  }
+  for (const key of Object.keys(payload)) {
+    if (!STUDENT_CREATE_ALLOWED_KEYS.has(key)) {
+      return 'تحتوي بيانات الطالبة على حقل غير مدعوم. يرجى تحديث التطبيق والمحاولة مرة أخرى.';
+    }
+  }
+  const strLen = (val: unknown, min: number, max: number): boolean =>
+    typeof val === 'string' && val.length >= min && val.length <= max;
+
+  if (typeof payload.id !== 'string' || !VALID_ID_REGEX.test(payload.id) || payload.id !== expectedStudentId) {
+    return 'معرّف سجل الطالبة غير صالح.';
+  }
+  if (typeof payload.schoolId !== 'string' || !VALID_ID_REGEX.test(payload.schoolId)) {
+    return 'معرّف المدرسة غير صالح.';
+  }
+  if (!strLen(payload.schoolName, 2, 120)) {
+    return 'اسم المدرسة غير صالح.';
+  }
+  if ('adminId' in payload && payload.adminId !== null && !strLen(payload.adminId, 0, 128)) {
+    return 'معرّف حساب الإدارة غير صالح.';
+  }
+  if (!strLen(payload.fullName, 2, 80)) {
+    return 'اسم الطالبة يجب أن يكون بين حرفين و80 حرفاً.';
+  }
+  if (!strLen(payload.gradeLevel, 1, 60)) {
+    return 'الصف الدراسي غير صالح.';
+  }
+  if (!strLen(payload.section, 1, 30)) {
+    return 'الشعبة الدراسية غير صالحة.';
+  }
+  if ('parentPhone' in payload && payload.parentPhone !== null && !strLen(payload.parentPhone, 0, 32)) {
+    return 'رقم ولي الأمر يجب ألا يتجاوز 32 حرفاً.';
+  }
+  if ('notes' in payload && payload.notes !== null && !strLen(payload.notes, 0, 1000)) {
+    return 'الملاحظات طويلة جداً.';
+  }
+  if (typeof payload.username !== 'string' || !VALID_STUDENT_USERNAME_REGEX.test(payload.username)) {
+    return 'اسم المستخدم المولّد للطالبة غير صالح.';
+  }
+  if (!strLen(payload.accessCode, 4, 64)) {
+    return 'كلمة مرور الطالبة يجب أن تكون بين 4 و64 حرفاً.';
+  }
+  if ('linkedEmail' in payload && payload.linkedEmail !== null && !strLen(payload.linkedEmail, 0, 160)) {
+    return 'البريد الإلكتروني المرتبط غير صالح.';
+  }
+  if ('linkedUid' in payload && payload.linkedUid !== null && !strLen(payload.linkedUid, 0, 128)) {
+    return 'بيانات ربط الحساب غير صالحة.';
+  }
+  if (!strLen(payload.claimId, 1, 128) || !VALID_ID_REGEX.test(payload.claimId as string)) {
+    return 'رمز الدخول المولّد للطالبة غير صالح.';
+  }
+  if ('hasAvatar' in payload && payload.hasAvatar !== null && typeof payload.hasAvatar !== 'boolean') {
+    return 'حالة الصورة الشخصية غير صالحة.';
+  }
+  if ('messagingBlocked' in payload && payload.messagingBlocked !== null && typeof payload.messagingBlocked !== 'boolean') {
+    return 'حالة المراسلة غير صالحة.';
+  }
+  if (
+    'messagingBlockedReason' in payload &&
+    payload.messagingBlockedReason !== null &&
+    !strLen(payload.messagingBlockedReason, 0, 300)
+  ) {
+    return 'سبب تقييد المراسلة طويل جداً.';
+  }
+  if (
+    typeof payload.createdByUid !== 'string' ||
+    !VALID_ID_REGEX.test(payload.createdByUid) ||
+    payload.createdByUid !== expectedAuthUid
+  ) {
+    return 'معرّف منشئ السجل لا يطابق الجلسة الحالية.';
+  }
+  return null;
+}
+
+export function isValidPushTokenValue(rawToken: unknown): rawToken is string {
+  if (typeof rawToken !== 'string') return false;
+  const trimmed = rawToken.trim();
+  return trimmed.length >= 16 && trimmed.length <= 4096 && !/\s/.test(trimmed);
+}
+
+export function buildPushTokenDocId(rawToken: string): string {
+  const clean = rawToken.trim();
+  return `pt_${sha256HexSync(`push:${clean}`).slice(0, 48)}`;
+}
+

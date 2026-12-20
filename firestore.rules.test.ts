@@ -33,11 +33,12 @@ test('Blueprint completeness: every Firestore path in firebase-blueprint.json ha
     'match /birthdayCelebrations/{studentId}',
     'match /greetings/{greetingId}',
     'match /publicConfig/{configId}',
+    'match /pushTokens/{tokenId}',
   ];
   for (const matcher of expectedMatchers) {
     assert.ok(rulesText.includes(matcher), `Missing match block: ${matcher}`);
   }
-  assert.equal(Object.keys(blueprint.firestore).length, 21);
+  assert.equal(Object.keys(blueprint.firestore).length, 22);
 });
 
 test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () => {
@@ -137,7 +138,18 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.ok(rulesText.includes("'broadcastId'"));
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'\]\)/);
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/);
+
+  // 16. Trim-safe admin session checks (prevents silent client/rule mismatch on stray whitespace)
+  assert.ok(rulesText.includes('sc.primaryAdminEmail.trim().lower()'));
+  assert.ok(rulesText.includes('adm.claimId.trim() == u.claimId.trim()'));
+  assert.ok(rulesText.includes('isValidId(u.claimId.trim())'));
+
+  // 17. Streamlined students create invariants & owner-scoped pushTokens rules
+  assert.match(
+    rulesText,
+    /match \/students\/\{studentId\}[\s\S]*?allow create:[\s\S]*?isValidStudent\(incoming\(\)\)[\s\S]*?incoming\(\)\.createdByUid == request\.auth\.uid[\s\S]*?isAdmin\(\);/
+  );
+  assert.ok(rulesText.includes('function isValidPushToken(data)'));
+  assert.match(rulesText, /match \/pushTokens\/\{tokenId\}[\s\S]*?allow list: if isAdmin\(\);/);
+  assert.match(rulesText, /match \/pushTokens\/\{tokenId\}[\s\S]*?incoming\(\)\.ownerUid == request\.auth\.uid/);
 });
-
-
-

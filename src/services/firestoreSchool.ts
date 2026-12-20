@@ -19,6 +19,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -74,6 +75,7 @@ import {
   type WeeklyScheduleItem,
   type LoginPortalTab,
   APP_BUNDLED_RELEASE_CODE,
+  buildPushTokenDocId,
   buildUsernameConflictAlert,
   calculateGradeSummary,
   checkLoginRoleTabAccess,
@@ -86,6 +88,7 @@ import {
   getDefaultPublicSchoolConfig,
   getZodiacSignFromDayMonth,
   isStudentImportHeaderName,
+  isValidPushTokenValue,
   normalizeImportedGradeLevel,
   normalizeImportedSection,
   parseBirthDateParts,
@@ -100,6 +103,7 @@ import {
   sortWeeklySchedule,
   validateBirthdayGreetingMessage,
   validateDirectMessageAttachment,
+  validateStudentCreatePayload,
 } from '../utils/schoolLogic';
 
 export const PRIMARY_ADMIN_EMAIL = '88hussein66@gmail.com';
@@ -811,7 +815,7 @@ async function resolveAuthenticatedSessionInternal(
             const adminSnap = await readDocFresh(doc(db, 'admins', linkedAdminId));
             if (adminSnap.exists()) {
               const adm = adminSnap.data();
-              if (adm.active === true && String(adm.claimId || '') === userClaimId) {
+              if (adm.active === true && String(adm.claimId || '').trim() === userClaimId.trim()) {
                 if (expectedTab) {
                   const access = checkLoginRoleTabAccess('admin', expectedTab);
                   if (!access.allowed) {
@@ -1660,7 +1664,7 @@ export async function signInAdminWithCredentialsFirestore(
       throw new Error('تعذر تحميل بيانات الحساب الإداري، يرجى المحاولة مرة أخرى.');
     }
 
-    if (!adminData || adminData.active !== true || String(adminData.claimId || '') !== claimId) {
+    if (!adminData || adminData.active !== true || String(adminData.claimId || '').trim() !== claimId.trim()) {
       await signOut(auth).catch(() => {});
       throw new Error('اسم المستخدم أو كلمة المرور الإدارية غير صحيحة أو تم تغييرها.');
     }
@@ -3353,6 +3357,14 @@ async function verifyActiveAdminSessionFromServer(): Promise<{
       await signOutWithNotice();
       throw new Error(invalidSessionMessage);
     }
+    const tokenResult = await currentUser.getIdTokenResult(false).catch(() => null);
+    if (tokenResult && tokenResult.claims?.email_verified !== true) {
+      const refreshed = await currentUser.getIdTokenResult(true).catch(() => null);
+      if (refreshed && refreshed.claims?.email_verified !== true) {
+        await signOutWithNotice();
+        throw new Error(invalidSessionMessage);
+      }
+    }
 
     const userEmail = normalizeEmail(currentUser.email);
     try {
@@ -3483,9 +3495,78 @@ async function handleAdminWriteError(
       isAnonymous: Boolean(auth.currentUser?.isAnonymous),
       emailVerified: Boolean(auth.currentUser?.emailVerified),
     });
+    if (auth.currentUser) {
+      await auth.currentUser.getIdToken(true).catch(() => {});
+    }
+    const tokenResult = auth.currentUser
+      ? await auth.currentUser.getIdTokenResult(true).catch(() => null)
+      : null;
     // Re-verify active admin session against server so revoked/stale sessions sign out cleanly
     // instead of leaving the admin stuck seeing repeated permission errors.
     await verifyActiveAdminSessionFromServer();
+
+    const isAnonSession = Boolean(auth.currentUser?.isAnonymous);
+    const signInProvider = String(tokenResult?.signInProvider || '');
+    const claimVerified = Boolean(tokenResult?.claims?.email_verified);
+    let diagTag = '';
+
+    if (
+      (op === OperationType.CREATE && path.startsWith('students/')) ||
+      path === `publicConfig/${PUBLIC_SCHOOL_CONFIG_DOC_ID}`
+    ) {
+      let liveListOk = false;
+      try {
+        await getDocsFromServer(query(collection(db, 'students'), limit(1)));
+        liveListOk = true;
+      } catch {
+        liveListOk = false;
+      }
+      if (!isAnonSession && !claimVerified) {
+        diagTag = ' (رمز الفحص: ب-غ)';
+      } else if (isAnonSession && signInProvider && signInProvider !== 'anonymous') {
+        diagTag = ' (رمز الفحص: أ-غ)';
+      } else if (isAnonSession) {
+        diagTag = liveListOk ? ' (رمز الفحص: أ-ك1)' : ' (رمز الفحص: أ-ق1)';
+      } else {
+        diagTag = liveListOk ? ' (رمز الفحص: ب-ك1)' : ' (رمز الفحص: ب-ق1)';
+      }
+    }
+
+    if (op === OperationType.LIST && path === 'students') {
+      throw new Error(
+        'تعذر قراءة سجل الطالبات الحالي للتحقق من عدم تكرار الأسماء. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.'
+      );
+    }
+    if (op === OperationType.LIST && path === 'admins') {
+      throw new Error(
+        'تعذر قراءة قائمة حسابات الإدارة للتحقق من عدم تكرار أسماء المستخدمين. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.'
+      );
+    }
+    if (op === OperationType.CREATE && path.startsWith('students/')) {
+      throw new Error(
+        `تعذر إنشاء سجل الطالبة الجديد بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.${diagTag}`
+      );
+    }
+    if (op === OperationType.CREATE && path.startsWith('studentClaims/')) {
+      throw new Error(
+        'تعذر حفظ رمز الدخول الجديد للطالبة بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.'
+      );
+    }
+    if (path === `publicConfig/${PUBLIC_SCHOOL_CONFIG_DOC_ID}`) {
+      throw new Error(
+        `تعذر حفظ بيانات المدرسة أو روابط التواصل بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.${diagTag}`
+      );
+    }
+    if (path === `publicConfig/${PUBLIC_APP_ICON_DOC_ID}`) {
+      throw new Error(
+        'تعذر تحديث أيقونة التطبيق بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.'
+      );
+    }
+    if (op === OperationType.DELETE && path.startsWith('notices/')) {
+      throw new Error(
+        'تعذر حذف التبليغ من الجميع بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.'
+      );
+    }
     throw new Error(
       'تعذر إتمام الحفظ بسبب صلاحيات الجلسة الحالية. يرجى تسجيل الخروج والدخول مرة أخرى بحساب الإدارة المعتمد.'
     );
@@ -3494,47 +3575,66 @@ async function handleAdminWriteError(
 }
 
 async function fetchSchoolCredentialIndexFirestore(): Promise<AccountCredentialIndexEntry[]> {
+  let studentsSnap: QuerySnapshot<DocumentData>;
   try {
-    const [studentsSnap, adminsSnap] = await runWithTokenRefreshRetry(() =>
-      Promise.all([
-        getDocs(query(collection(db, 'students'), limit(2000))),
-        getDocs(query(collection(db, 'admins'), limit(200))),
-      ])
-    );
-
-    const entries: AccountCredentialIndexEntry[] = [];
-    for (const d of adminsSnap.docs) {
-      const data = d.data();
-      const role: AccountCredentialRole =
-        data.roleLevel === 'primary' || data.isPrimary
-          ? 'primary'
-          : data.roleLevel === 'director'
-          ? 'director'
-          : 'supervisor';
-      const rawUser = String(data.username || '').trim();
-      entries.push({
-        id: d.id,
-        role,
-        displayName: String(data.displayName || ''),
-        usernameLower: rawUser.toLowerCase(),
-        rawUsername: rawUser,
-      });
-    }
-    for (const d of studentsSnap.docs) {
-      const data = d.data();
-      const rawUser = String(data.username || '').trim();
-      entries.push({
-        id: d.id,
-        role: 'student',
-        displayName: String(data.fullName || ''),
-        usernameLower: rawUser.toLowerCase(),
-        rawUsername: rawUser,
-      });
-    }
-    return entries;
+    studentsSnap = await runWithTokenRefreshRetry(async () => {
+      const q = query(collection(db, 'students'), limit(2000));
+      try {
+        return await getDocsFromServer(q);
+      } catch (err) {
+        if (isOfflineNetworkError(err)) return await getDocs(q);
+        throw err;
+      }
+    });
   } catch (err) {
     return await handleAdminWriteError(err, OperationType.LIST, 'students');
   }
+
+  let adminsSnap: QuerySnapshot<DocumentData>;
+  try {
+    adminsSnap = await runWithTokenRefreshRetry(async () => {
+      const q = query(collection(db, 'admins'), limit(200));
+      try {
+        return await getDocsFromServer(q);
+      } catch (err) {
+        if (isOfflineNetworkError(err)) return await getDocs(q);
+        throw err;
+      }
+    });
+  } catch (err) {
+    return await handleAdminWriteError(err, OperationType.LIST, 'admins');
+  }
+
+  const entries: AccountCredentialIndexEntry[] = [];
+  for (const d of adminsSnap.docs) {
+    const data = d.data();
+    const role: AccountCredentialRole =
+      data.roleLevel === 'primary' || data.isPrimary
+        ? 'primary'
+        : data.roleLevel === 'director'
+        ? 'director'
+        : 'supervisor';
+    const rawUser = String(data.username || '').trim();
+    entries.push({
+      id: d.id,
+      role,
+      displayName: String(data.displayName || ''),
+      usernameLower: rawUser.toLowerCase(),
+      rawUsername: rawUser,
+    });
+  }
+  for (const d of studentsSnap.docs) {
+    const data = d.data();
+    const rawUser = String(data.username || '').trim();
+    entries.push({
+      id: d.id,
+      role: 'student',
+      displayName: String(data.fullName || ''),
+      usernameLower: rawUser.toLowerCase(),
+      rawUsername: rawUser,
+    });
+  }
+  return entries;
 }
 
 // ---------- Admin CRUD Mutations (All Live, Instant, Zero Publish Needed) ----------
@@ -3600,31 +3700,35 @@ export async function createStudentsBulkFirestore(input: {
     const studentRef = doc(db, 'students', entry.studentId);
     const claimRef = doc(db, 'studentClaims', entry.claimId);
 
+    const studentPayload = {
+      id: entry.studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      adminId,
+      fullName: entry.fullName,
+      gradeLevel: entry.gradeLevel,
+      section: entry.section,
+      parentPhone: '',
+      notes: '',
+      username: entry.username,
+      accessCode: entry.accessCode,
+      linkedEmail: '',
+      linkedUid: '',
+      claimId: entry.claimId,
+      hasAvatar: false,
+      messagingBlocked: false,
+      messagingBlockedReason: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const payloadError = validateStudentCreatePayload(studentPayload, entry.studentId, uid);
+    if (payloadError) {
+      throw new Error(payloadError);
+    }
+
     try {
-      await runWithTokenRefreshRetry(() =>
-        setDoc(studentRef, {
-          id: entry.studentId,
-          schoolId: CANONICAL_SCHOOL_ID,
-          schoolName: CANONICAL_SCHOOL_NAME,
-          adminId,
-          fullName: entry.fullName,
-          gradeLevel: entry.gradeLevel,
-          section: entry.section,
-          parentPhone: '',
-          notes: '',
-          username: entry.username,
-          accessCode: entry.accessCode,
-          linkedEmail: '',
-          linkedUid: '',
-          claimId: entry.claimId,
-          hasAvatar: false,
-          messagingBlocked: false,
-          messagingBlockedReason: '',
-          createdByUid: uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
+      await runWithTokenRefreshRetry(() => setDoc(studentRef, studentPayload));
     } catch (err) {
       await handleAdminWriteError(err, OperationType.CREATE, `students/${entry.studentId}`);
     }
@@ -3866,33 +3970,37 @@ export async function createSingleStudentFirestore(input: {
   const studentRef = doc(db, 'students', studentId);
   const codeClaimRef = doc(db, 'studentClaims', codeClaimId);
 
+  const studentPayload = {
+    id: studentId,
+    schoolId: CANONICAL_SCHOOL_ID,
+    schoolName: CANONICAL_SCHOOL_NAME,
+    adminId,
+    fullName,
+    gradeLevel,
+    section,
+    parentPhone,
+    notes: '',
+    username,
+    accessCode,
+    linkedEmail,
+    linkedUid: '',
+    claimId: codeClaimId,
+    hasAvatar: false,
+    messagingBlocked: false,
+    messagingBlockedReason: '',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const payloadError = validateStudentCreatePayload(studentPayload, studentId, uid);
+  if (payloadError) {
+    throw new Error(payloadError);
+  }
+
   // Write sequentially (1 document per request) so Android/iOS WebViews and linked/anonymous
   // admin sessions stay well under Firestore rule lookup limits and recover cleanly on refresh.
   try {
-    await runWithTokenRefreshRetry(() =>
-      setDoc(studentRef, {
-        id: studentId,
-        schoolId: CANONICAL_SCHOOL_ID,
-        schoolName: CANONICAL_SCHOOL_NAME,
-        adminId,
-        fullName,
-        gradeLevel,
-        section,
-        parentPhone,
-        notes: '',
-        username,
-        accessCode,
-        linkedEmail,
-        linkedUid: '',
-        claimId: codeClaimId,
-        hasAvatar: false,
-        messagingBlocked: false,
-        messagingBlockedReason: '',
-        createdByUid: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
+    await runWithTokenRefreshRetry(() => setDoc(studentRef, studentPayload));
   } catch (err) {
     await handleAdminWriteError(err, OperationType.CREATE, `students/${studentId}`);
   }
@@ -5666,12 +5774,12 @@ export async function savePublicSchoolBrandingFirestore(input: {
     supervisorCredit,
     preparerCredit,
     contactLinks: sanitizedLinks,
-    releaseVersionCode: current.releaseVersionCode,
-    releaseVersionLabel: current.releaseVersionLabel,
-    releaseTitle: current.releaseTitle,
-    releaseNotes: current.releaseNotes,
-    apkDownloadUrl: current.apkDownloadUrl,
-    iosDownloadUrl: current.iosDownloadUrl,
+    releaseVersionCode: Math.min(1000000, Math.max(1, Math.floor(Number(current.releaseVersionCode) || 1))),
+    releaseVersionLabel: String(current.releaseVersionLabel || '1.0.0').trim().slice(0, 32) || '1.0.0',
+    releaseTitle: String(current.releaseTitle || '').trim().slice(0, 120),
+    releaseNotes: String(current.releaseNotes || '').trim().slice(0, 600),
+    apkDownloadUrl: current.apkDownloadUrl ? sanitizeHttpsSocialUrl(current.apkDownloadUrl) ?? '' : '',
+    iosDownloadUrl: current.iosDownloadUrl ? sanitizeHttpsSocialUrl(current.iosDownloadUrl) ?? '' : '',
     updatedAt: serverTimestamp(),
   };
 
@@ -5881,5 +5989,63 @@ export async function resetPublicAppIconFirestore(): Promise<void> {
     );
   }
 }
+
+export async function saveDevicePushTokenFirestore(input: {
+  token: string;
+  platform: 'android' | 'ios' | 'web';
+  role: 'student' | 'admin';
+  studentId?: string;
+  adminId?: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !isValidPushTokenValue(input.token)) return;
+  const cleanToken = input.token.trim();
+  const tokenId = buildPushTokenDocId(cleanToken);
+  const studentId = input.role === 'student' ? String(input.studentId || '').trim().slice(0, 128) : '';
+  const adminId = input.role === 'admin' ? String(input.adminId || '').trim().slice(0, 128) : '';
+  if (input.role === 'student' && !studentId) return;
+
+  const ref = doc(db, 'pushTokens', tokenId);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists() && snap.data().ownerUid === uid) {
+      await updateDoc(ref, {
+        role: input.role,
+        studentId,
+        adminId,
+        platform: input.platform,
+        token: cleanToken,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (!snap.exists()) {
+      await setDoc(ref, {
+        id: tokenId,
+        ownerUid: uid,
+        schoolId: CANONICAL_SCHOOL_ID,
+        role: input.role,
+        studentId,
+        adminId,
+        platform: input.platform,
+        token: cleanToken,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Silent non-blocking fallback so notification token sync never blocks portal usage
+  }
+}
+
+export async function deleteDevicePushTokenFirestore(rawToken: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !isValidPushTokenValue(rawToken)) return;
+  const tokenId = buildPushTokenDocId(rawToken.trim());
+  try {
+    await deleteDoc(doc(db, 'pushTokens', tokenId));
+  } catch {
+    // Ignore cleanup errors on sign-out
+  }
+}
+
 
 

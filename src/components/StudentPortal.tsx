@@ -38,6 +38,7 @@ import {
   markNoticeReadFirestore,
   markStudentMessagesReadFirestore,
   removeStudentAvatarFirestore,
+  saveDevicePushTokenFirestore,
   sendBirthdayGreetingFirestore,
   sendStudentDirectMessageFirestore,
   subscribeBirthdayGreetingsFirestore,
@@ -46,7 +47,10 @@ import {
   uploadStudentAvatarFirestore,
 } from '../services/firestoreSchool';
 import {
+  ensureOsNotificationChannel,
   getOsNotificationPermissionState,
+  isNativeNotificationPlatform,
+  registerDevicePushNotifications,
   registerOsNotificationTapListener,
   requestOsNotificationPermission,
   showOsLocalNotifications,
@@ -238,6 +242,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = useState<Set<string>>(() => new Set());
   const [optimisticHiddenNoticeIds, setOptimisticHiddenNoticeIds] = useState<Set<string>>(() => new Set());
   const [osNotifPermission, setOsNotifPermission] = useState<OsNotificationPermissionState>('unsupported');
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
+  const autoRequestedNotifRef = useRef(false);
   const [confirmDeleteMsgAction, setConfirmDeleteMsgAction] = useState<{
     id: string;
     mode: 'unsend' | 'self';
@@ -322,9 +328,32 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   useEffect(() => {
     let active = true;
-    void getOsNotificationPermissionState().then((perm) => {
-      if (active) setOsNotifPermission(perm);
-    });
+
+    const refreshAndMaybePrompt = async () => {
+      await ensureOsNotificationChannel();
+      const perm = await getOsNotificationPermissionState();
+      if (!active) return;
+      setOsNotifPermission(perm);
+
+      if (perm === 'prompt' && isNativeNotificationPlatform() && !autoRequestedNotifRef.current) {
+        autoRequestedNotifRef.current = true;
+        const requested = await requestOsNotificationPermission();
+        if (active) setOsNotifPermission(requested);
+      }
+    };
+
+    void refreshAndMaybePrompt();
+
+    const onVisibilityRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        void getOsNotificationPermissionState().then((perm) => {
+          if (active) setOsNotifPermission(perm);
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityRefresh);
+    window.addEventListener('focus', onVisibilityRefresh);
+
     let cleanupTap: (() => void) | null = null;
     void registerOsNotificationTapListener((tab) => {
       if (!active) return;
@@ -338,9 +367,42 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     });
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibilityRefresh);
+      window.removeEventListener('focus', onVisibilityRefresh);
       cleanupTap?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (osNotifPermission !== 'granted' || !isNativeNotificationPlatform()) return;
+    let active = true;
+    let cleanupPush: (() => void) | null = null;
+    void registerDevicePushNotifications({
+      onToken: (token, platform) => {
+        if (!active) return;
+        return saveDevicePushTokenFirestore({
+          token,
+          platform,
+          role: 'student',
+          studentId,
+        });
+      },
+      onOpenTab: (tab) => {
+        if (!active) return;
+        setActiveTab(tab);
+        setShowMobileMoreSheet(false);
+        if (tab === 'grades') setUnseenGradesCount(0);
+        else if (tab === 'schedule') setUnseenScheduleCount(0);
+      },
+    }).then((fn) => {
+      if (!active) fn();
+      else cleanupPush = fn;
+    });
+    return () => {
+      active = false;
+      cleanupPush?.();
+    };
+  }, [osNotifPermission, studentId]);
 
   const handleEnableOsNotifications = useCallback(async () => {
     const next = await requestOsNotificationPermission();
@@ -1381,6 +1443,42 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
         {/* Main Content Area */}
         <main className="lg:col-span-9 space-y-5">
+          {!notifBannerDismissed &&
+            (osNotifPermission === 'prompt' || osNotifPermission === 'denied') && (
+              <div
+                role="region"
+                aria-label="إذن الإشعارات"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 dark:border-sky-900 bg-sky-50/90 dark:bg-sky-950/40 px-4 py-3 text-xs sm:text-sm"
+              >
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <Bell className="w-4 h-4 text-[#0F4C81] dark:text-sky-400 shrink-0 mt-0.5" />
+                  <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
+                    {osNotifPermission === 'prompt'
+                      ? 'فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة عند إضافة أو تعديل الدرجات والجداول والتبليغات.'
+                      : 'الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والتبليغات.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {osNotifPermission === 'prompt' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleEnableOsNotifications()}
+                      className="min-h-[34px] px-3.5 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] cursor-pointer"
+                    >
+                      تفعيل الإشعارات
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNotifBannerDismissed(true)}
+                    aria-label="إخفاء تنبيه الإشعارات"
+                    className="min-h-[34px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-white/70 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    إغلاق
+                  </button>
+                </div>
+              </div>
+            )}
 
           {/* PRIVATE LEVELS & GRADES (ACCOUNT OWNER ONLY) */}
           {activeTab === 'grades' && (
@@ -1838,14 +1936,18 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     {unreadCount} {t.unreadLabel}
                   </span>
                 </div>
-                {osNotifPermission === 'prompt' && (
+                {(osNotifPermission === 'prompt' || osNotifPermission === 'denied') && (
                   <button
                     type="button"
                     onClick={() => void handleEnableOsNotifications()}
                     className="min-h-[34px] px-3 rounded-lg bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] flex items-center gap-1.5 cursor-pointer"
                   >
                     <Bell className="w-3.5 h-3.5" />
-                    <span>تفعيل إشعارات الجهاز</span>
+                    <span>
+                      {osNotifPermission === 'prompt'
+                        ? 'تفعيل إشعارات الجهاز'
+                        : 'إعادة طلب إذن الإشعارات'}
+                    </span>
                   </button>
                 )}
               </div>

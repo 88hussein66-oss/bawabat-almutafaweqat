@@ -52,7 +52,7 @@ export interface ReleaseBroadcastPayload {
 
 export const APP_UPDATES_CHANNEL = 'mutafawiqat_app_updates';
 const AUTO_RELOAD_THROTTLE_KEY = 'abu_edwad_baneen_last_auto_reload';
-const GITHUB_CHECK_MIN_INTERVAL_MS = 60_000;
+const GITHUB_CHECK_MIN_INTERVAL_MS = 30_000;
 
 function checkIsNativeCapacitor(): boolean {
   try {

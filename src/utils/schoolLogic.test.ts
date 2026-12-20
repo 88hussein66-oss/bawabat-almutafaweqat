@@ -6,6 +6,7 @@ import {
   APP_PREPARED_BY_STUDENT_EN,
   APP_SUPERVISOR_EN,
   buildGithubReleaseAssetUrls,
+  buildPushTokenDocId,
   buildUsernameConflictAlert,
   buildVersionedAssetUrl,
   buildWebAppManifestPayload,
@@ -58,6 +59,7 @@ import {
   isImageMimeType,
   isNewerNativeVersionCode,
   isValidBirthDateParts,
+  isValidPushTokenValue,
   normalizeGithubRepoSlug,
   normalizeImportedGradeLevel,
   normalizeUploadMimeType,
@@ -88,6 +90,7 @@ import {
   validateDirectMessageAttachment,
   validateDirectMessageInput,
   validateGradeInput,
+  validateStudentCreatePayload,
   validateStudentInput,
   ZODIAC_SIGN_KEYS,
   type AccountCredentialIndexEntry,
@@ -2088,6 +2091,67 @@ test('notice self-hide filters isolate student vs admin deletion and exclude hid
     '2026-12-03T00:00:00Z'
   );
   assert.deepEqual(after.alerts.map((a) => a.id), ['notice:n2']);
+});
+
+test('validateStudentCreatePayload enforces all Firestore student create invariants', () => {
+  const username = generateShortRandomStudentUsername([]);
+  const accessCode = generateReadableStudentPassword(8);
+  const studentId = 'st_test_123456';
+  const authUid = '5qY2DgId9AUU5YWphOhj3hcUhT62';
+  const claimId = sha256HexSync(`code:${username.toLowerCase()}:${accessCode}`);
+
+  const validPayload: Record<string, unknown> = {
+    id: studentId,
+    schoolId: 'main_school',
+    schoolName: 'ثانوية المتفوقات الثانية في تربية ميسان',
+    adminId: 'adm_primary',
+    fullName: 'زينب علي حسن',
+    gradeLevel: 'الثاني المتوسط',
+    section: 'شعبة أ',
+    parentPhone: '',
+    notes: '',
+    username,
+    accessCode,
+    linkedEmail: '',
+    linkedUid: '',
+    claimId,
+    hasAvatar: false,
+    messagingBlocked: false,
+    messagingBlockedReason: '',
+    createdByUid: authUid,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  assert.equal(validateStudentCreatePayload(validPayload, studentId, authUid), null);
+  assert.notEqual(
+    validateStudentCreatePayload({ ...validPayload, extraField: true }, studentId, authUid),
+    null
+  );
+  assert.notEqual(
+    validateStudentCreatePayload({ ...validPayload, createdByUid: 'other_uid' }, studentId, authUid),
+    null
+  );
+  assert.notEqual(
+    validateStudentCreatePayload({ ...validPayload, username: 'اسم' }, studentId, authUid),
+    null
+  );
+  assert.notEqual(
+    validateStudentCreatePayload({ ...validPayload, accessCode: '12' }, studentId, authUid),
+    null
+  );
+});
+
+test('push token validation and deterministic safe document ID generation', () => {
+  assert.equal(isValidPushTokenValue(''), false);
+  assert.equal(isValidPushTokenValue('short'), false);
+  assert.equal(isValidPushTokenValue('invalid token with spaces'), false);
+  const sampleToken = 'fcm_token_example_1234567890_abcdefghijklmnopqrstuvwxyz';
+  assert.equal(isValidPushTokenValue(sampleToken), true);
+  const docId1 = buildPushTokenDocId(sampleToken);
+  const docId2 = buildPushTokenDocId(`  ${sampleToken}  `);
+  assert.equal(docId1, docId2);
+  assert.match(docId1, /^pt_[a-f0-9]{48}$/);
 });
 
 

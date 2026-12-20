@@ -423,6 +423,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "mimeType", "dataBase64", "iconHash", "updatedByUid", "updatedAt"]
+    },
+    "PushToken": {
+      "title": "PushToken",
+      "description": "Native device push notification registration token (FCM/APNs) scoped strictly to the owning authenticated session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["android", "ios", "web"] },
+        "token": { "type": "string", "minLength": 16, "maxLength": 4096 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "schoolId", "role", "studentId", "adminId", "platform", "token", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -509,6 +527,10 @@
     "/publicConfig/{configId}": {
       "schema": { "$ref": "#/entities/PublicConfig" },
       "description": "Public zero-PII school credits, social contact links (no email), and live OTA update metadata."
+    },
+    "/pushTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/PushToken" },
+      "description": "Device push notification registration tokens (FCM/APNs) for instant closed-app alerts."
     }
   }
 }

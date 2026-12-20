@@ -61,9 +61,9 @@ service cloud.firestore {
     function isBootstrappedAdminWithSchool(sc) {
       return ('primaryAdminEmail' in sc)
         && sc.primaryAdminEmail is string
-        && sc.primaryAdminEmail.size() >= 3
-        ? request.auth.token.email.lower() == sc.primaryAdminEmail.lower()
-        : request.auth.token.email.lower() == '88hussein66@gmail.com';
+        && sc.primaryAdminEmail.trim().size() >= 3
+        ? request.auth.token.email.trim().lower() == sc.primaryAdminEmail.trim().lower()
+        : request.auth.token.email.trim().lower() == '88hussein66@gmail.com';
     }
 
     function isBootstrappedAdmin() {
@@ -104,9 +104,11 @@ service cloud.firestore {
           isVerifiedUser()
           || (
             ('claimId' in u)
-            && isValidId(u.claimId)
+            && u.claimId is string
+            && isValidId(u.claimId.trim())
             && ('claimId' in adm)
-            && adm.claimId == u.claimId
+            && adm.claimId is string
+            && adm.claimId.trim() == u.claimId.trim()
           )
         );
     }
@@ -678,6 +680,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPushToken(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'schoolId', 'role', 'studentId', 'adminId', 'platform', 'token', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'schoolId', 'role', 'studentId', 'adminId', 'platform', 'token', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidId(data.schoolId)
+        && data.role in ['student', 'admin']
+        && isReqStr(data, 'studentId', 0, 128)
+        && isReqStr(data, 'adminId', 0, 128)
+        && data.platform in ['android', 'ios', 'web']
+        && isReqStr(data, 'token', 16, 4096)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Connection Probe Document
     match /test/connection {
       allow get: if isVerifiedUser();
@@ -998,13 +1015,13 @@ service cloud.firestore {
       allow create: if isActiveAuthSession()
         && isValidId(studentId)
         && isValidStudent(incoming())
-        && incoming().keys().hasAll(['id', 'schoolId', 'schoolName', 'adminId', 'fullName', 'gradeLevel', 'section', 'parentPhone', 'notes', 'username', 'accessCode', 'linkedEmail', 'linkedUid', 'claimId', 'hasAvatar', 'messagingBlocked', 'messagingBlockedReason', 'createdByUid', 'createdAt', 'updatedAt'])
+        && ('createdByUid' in incoming())
+        && incoming().createdByUid == request.auth.uid
         && incoming().username.size() >= 3
         && incoming().username.size() <= 32
         && incoming().username.matches('^[a-zA-Z0-9._-]+$')
         && incoming().accessCode.size() >= 4
         && incoming().id == studentId
-        && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isAdmin();
@@ -1599,6 +1616,39 @@ service cloud.firestore {
         )
         && isAdmin();
       allow delete: if isAdmin() && isValidId(configId) && configId == 'app_icon';
+    }
+
+    // 23. Device Push Notification Tokens (owner-scoped write, admin-readable for dispatch)
+    match /pushTokens/{tokenId} {
+      allow get: if isValidId(tokenId) && isActiveAuthSession() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isActiveAuthSession()
+        && isValidId(tokenId)
+        && isValidPushToken(incoming())
+        && incoming().id == tokenId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().schoolId == 'main_school'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'admin' && isAdmin() && incoming().studentId == '')
+          || (incoming().role == 'student' && isLinkedStudentUser() && incoming().studentId == myStudentId() && incoming().adminId == '')
+        );
+      allow update: if isActiveAuthSession()
+        && isValidId(tokenId)
+        && isValidPushToken(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().ownerUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'studentId', 'adminId', 'platform', 'token', 'updatedAt'])
+        && (
+          (incoming().role == 'admin' && isAdmin() && incoming().studentId == '')
+          || (incoming().role == 'student' && isLinkedStudentUser() && incoming().studentId == myStudentId() && incoming().adminId == '')
+        );
+      allow delete: if isValidId(tokenId) && isActiveAuthSession() && (existing().ownerUid == request.auth.uid || isAdmin());
     }
   }
 }
