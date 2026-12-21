@@ -23,6 +23,8 @@ export type NativeDownloadStage =
   | 'verifying'
   | 'needs_permission'
   | 'ready_to_install'
+  | 'installed'
+  | 'canceled'
   | 'error';
 
 export interface NativeDownloadProgress {
@@ -30,6 +32,7 @@ export interface NativeDownloadProgress {
   percent: number;
   bytesRead: number;
   totalBytes: number;
+  message?: string;
 }
 
 export interface NativeInstallResult {
@@ -72,6 +75,7 @@ interface NativeUpdaterPluginInterface {
   getAppInfo(): Promise<NativeAppInfo>;
   fetchLatestRelease?(options: { repoSlug: string }): Promise<{ payloadJson?: string }>;
   downloadAndInstallApk(options: { url: string; fallbackUrl?: string }): Promise<NativeInstallResult>;
+  cancelDownload?(): Promise<{ ok?: boolean }>;
   installCachedApk(): Promise<NativeInstallResult>;
   installIpaUpdate(options: {
     ipaUrl: string;
@@ -414,6 +418,19 @@ export async function runNativeBackgroundCheckNow(): Promise<boolean> {
     if (!Capacitor.isNativePlatform()) return false;
     if (typeof NativeUpdater.runBackgroundCheckNow === 'function') {
       const res = await NativeUpdater.runBackgroundCheckNow();
+      return Boolean(res?.ok);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function cancelNativeApkDownload(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return false;
+    if (typeof NativeUpdater.cancelDownload === 'function') {
+      const res = await NativeUpdater.cancelDownload();
       return Boolean(res?.ok);
     }
   } catch {

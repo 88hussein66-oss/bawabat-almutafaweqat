@@ -61,6 +61,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="iq.edu.abu_edwad_baneen.ACTION_INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".BackgroundSyncJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"

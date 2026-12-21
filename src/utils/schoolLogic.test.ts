@@ -62,6 +62,7 @@ import {
   isNewerNativeVersionCode,
   isValidBirthDateParts,
   isValidPushTokenValue,
+  isValidZipApkHeaderBytes,
   normalizeGithubRepoSlug,
   normalizeImportedGradeLevel,
   normalizeUploadMimeType,
@@ -70,6 +71,7 @@ import {
   parseGradeNumber,
   parseStudentImportRowsFromText,
   parseStudentNotificationSnapshot,
+  pickPreferredReleaseCandidate,
   reconcileOnlineReleaseState,
   resolveEffectiveReleaseUpdate,
   resolveRealtimeSyncPlan,
@@ -2535,6 +2537,64 @@ test('resolveEffectiveReleaseUpdate keeps native cloud binary update visible eve
   assert.equal(resolution.hasBinaryUpdate, true);
   assert.equal(resolution.hasUpdate, true);
   assert.equal(resolution.nextVersionLabel, '1.0.25');
+});
+
+test('pickPreferredReleaseCandidate always selects strictly higher versionCode and prefers uploaded APK on tie', () => {
+  const uploadedV25 = {
+    versionCode: 25,
+    versionName: '1.0.25',
+    releaseTitle: 'Uploaded 25',
+    releaseNotes: 'Direct package',
+    apkUrl: 'https://portal.example.org/api/app/release/download/uploaded?v=25',
+    publishedAt: '2026-12-21T00:00:00.000Z',
+    source: 'uploaded' as const,
+    sizeBytes: 12_345_678,
+  };
+  const githubV24 = {
+    versionCode: 24,
+    versionName: '1.0.24',
+    releaseTitle: 'GitHub 24',
+    releaseNotes: 'Older GH release',
+    apkUrl: 'https://github.com/owner/repo/releases/download/v24/app.apk',
+    ipaUrl: 'https://github.com/owner/repo/releases/download/v24/app.ipa',
+    publishedAt: '2026-12-20T00:00:00.000Z',
+    source: 'github' as const,
+  };
+  const githubV30 = {
+    ...githubV24,
+    versionCode: 30,
+    versionName: '1.0.30',
+    releaseTitle: 'GitHub 30',
+  };
+
+  assert.equal(pickPreferredReleaseCandidate(null, null), null);
+  assert.equal(pickPreferredReleaseCandidate(uploadedV25, null)?.source, 'uploaded');
+  assert.equal(pickPreferredReleaseCandidate(null, githubV24)?.source, 'github');
+
+  // Uploaded higher -> uploaded primary, GitHub APK fallback, preserves iOS IPA URL
+  const pickUploaded = pickPreferredReleaseCandidate(uploadedV25, githubV24);
+  assert.equal(pickUploaded?.source, 'uploaded');
+  assert.equal(pickUploaded?.versionCode, 25);
+  assert.equal(pickUploaded?.fallbackApkUrl, githubV24.apkUrl);
+  assert.equal(pickUploaded?.ipaUrl, githubV24.ipaUrl);
+
+  // Tie -> uploaded preferred
+  const pickTie = pickPreferredReleaseCandidate(uploadedV25, { ...githubV24, versionCode: 25 });
+  assert.equal(pickTie?.source, 'uploaded');
+
+  // GitHub higher -> GitHub primary, uploaded APK fallback
+  const pickGithub = pickPreferredReleaseCandidate(uploadedV25, githubV30);
+  assert.equal(pickGithub?.source, 'github');
+  assert.equal(pickGithub?.versionCode, 30);
+  assert.equal(pickGithub?.fallbackApkUrl, uploadedV25.apkUrl);
+});
+
+test('isValidZipApkHeaderBytes validates PK ZIP/APK magic header strictly', () => {
+  assert.equal(isValidZipApkHeaderBytes(new Uint8Array([0x50, 0x4b, 0x03, 0x04])), true);
+  assert.equal(isValidZipApkHeaderBytes(Buffer.from('PK\x03\x04')), true);
+  assert.equal(isValidZipApkHeaderBytes(new Uint8Array([0x3c, 0x21, 0x44, 0x4f])), false); // <!DO (HTML)
+  assert.equal(isValidZipApkHeaderBytes(new Uint8Array([0x50])), false);
+  assert.equal(isValidZipApkHeaderBytes(new Uint8Array([])), false);
 });
 
 

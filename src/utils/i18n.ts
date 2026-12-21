@@ -308,6 +308,15 @@ export interface AppTranslations {
   installDownloadedBtn: string;
   downloadPackageBtn: string;
   laterBtn: string;
+  cancelUpdateBtn: string;
+  cancelDownloadBtn: string;
+  downloadCanceledMsg: string;
+  updateInPlaceNote: string;
+  updateConnectingLabel: string;
+  updateCurrentVersionLabel: string;
+  updateNextVersionLabel: string;
+  updateRetryBtn: string;
+  updateReopenChipLabel: string;
   updatedBannerToast: string;
   updateRetryError: string;
 }
@@ -604,7 +613,16 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     updatePermissionPrompt: 'تم تنزيل التحديث بنجاح. يرجى تفعيل خيار «السماح بتثبيت التطبيقات» من الإعدادات ثم الضغط على «تثبيت التحديث الآن».',
     installDownloadedBtn: 'تثبيت التحديث الآن',
     downloadPackageBtn: '',
-    laterBtn: 'لاحقاً',
+    laterBtn: 'إلغاء',
+    cancelUpdateBtn: 'إلغاء',
+    cancelDownloadBtn: 'إلغاء التنزيل',
+    downloadCanceledMsg: 'تم إلغاء التنزيل. يمكنك التحديث في أي وقت عند إعادة المحاولة.',
+    updateInPlaceNote: 'تحديث مباشر داخل التطبيق — لن تُحذف أي بيانات أو درجات أو حسابات.',
+    updateConnectingLabel: 'جاري الاتصال بخادم الحزمة...',
+    updateCurrentVersionLabel: 'الحالي',
+    updateNextVersionLabel: 'الجديد',
+    updateRetryBtn: 'إعادة المحاولة',
+    updateReopenChipLabel: 'تحديث متاح',
     updatedBannerToast: 'تم تحديث البوابة وتنزيل أحدث البيانات بنجاح.',
     updateRetryError: 'تعذر تنزيل التحديث حالياً، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.',
   },
@@ -898,7 +916,16 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     updatePermissionPrompt: 'Update downloaded. Enable install permission in Settings, then tap "Install Downloaded Update".',
     installDownloadedBtn: 'Install Downloaded Update',
     downloadPackageBtn: '',
-    laterBtn: 'Later',
+    laterBtn: 'Cancel',
+    cancelUpdateBtn: 'Cancel',
+    cancelDownloadBtn: 'Cancel Download',
+    downloadCanceledMsg: 'Download canceled. You can update anytime by trying again.',
+    updateInPlaceNote: 'Direct in-place update — your account, grades, and data stay intact.',
+    updateConnectingLabel: 'Connecting to package server...',
+    updateCurrentVersionLabel: 'Current',
+    updateNextVersionLabel: 'New',
+    updateRetryBtn: 'Try Again',
+    updateReopenChipLabel: 'Update available',
     updatedBannerToast: 'The portal has been updated successfully.',
     updateRetryError: 'Could not download the update right now. Please check your internet connection and try again.',
   },
@@ -1193,7 +1220,16 @@ const TRANSLATIONS: Record<AppLanguage, AppTranslations> = {
     updatePermissionPrompt: 'نوێکاری داگیرا. تکایە ڕێگەدان بە دامەزراندن لە ڕێکخستنەکان چالاک بکە و پاشان کلیک لە «دامەزراندنی نوێکاری ئێستا» بکە.',
     installDownloadedBtn: 'دامەزراندنی نوێکاری ئێستا',
     downloadPackageBtn: '',
-    laterBtn: 'دواتر',
+    laterBtn: 'هەڵوەشاندنەوە',
+    cancelUpdateBtn: 'هەڵوەشاندنەوە',
+    cancelDownloadBtn: 'ڕاگرتنی داگرتن',
+    downloadCanceledMsg: 'داگرتن ڕاگیرا. دەتوانیت هەر کاتێک بتەوێت دووبارە نوێ بکەیتەوە.',
+    updateInPlaceNote: 'نوێکردنەوەی ڕاستەوخۆ لە ناو ئەپ — هیچ زانیاری و نمرەیەک ناسڕێتەوە.',
+    updateConnectingLabel: 'پەیوەندیکردن بە سێرڤەری پاکێجەوە...',
+    updateCurrentVersionLabel: 'ئێستا',
+    updateNextVersionLabel: 'نوێ',
+    updateRetryBtn: 'دووبارە هەوڵبدە',
+    updateReopenChipLabel: 'نوێکاری بەردەستە',
     updatedBannerToast: 'دەروازە بە سەرکەوتوویی نوێ کرایەوە.',
     updateRetryError: 'لەم کاتەدا نەتوانرا نوێکاری دابگیرێت، تکایە هێڵی ئینتەرنێت بپشکنە و دووبارە هەوڵبدە.',
   },

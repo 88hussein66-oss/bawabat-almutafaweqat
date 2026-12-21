@@ -50,6 +50,7 @@ import {
   countUnreadDirectMessagesForAdmin,
   extractGithubRepoFromUrls,
   findUsernameConflicts,
+  formatDownloadBytesLabel,
   formatFileSize,
   generateReadableStudentPassword,
   generateShortRandomUsernameSuggestions,
@@ -100,6 +101,7 @@ import {
 } from '../utils/nativeNotifications';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../firebase';
+import { resolveApiEndpointUrl } from '../utils/api';
 import {
   getBakedGithubRepoSlug,
   syncNativeBackgroundContext,
@@ -227,6 +229,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   );
   const [publishingOta, setPublishingOta] = useState(false);
   const [otaStatus, setOtaStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [uploadingApk, setUploadingApk] = useState(false);
+  const [apkUploadProgress, setApkUploadProgress] = useState<number>(0);
+  const [uploadedPkgMeta, setUploadedPkgMeta] = useState<{
+    available: boolean;
+    versionCode?: number;
+    versionName?: string;
+    sizeBytes?: number;
+    publishedAt?: string;
+    apkUrl?: string;
+  } | null>(null);
+  const apkFileInputRef = useRef<HTMLInputElement | null>(null);
   const [students, setStudents] = useState<StudentSummary[]>([]);
   const [rawStudents, setRawStudents] = useState<
     Array<StudentProfile & { username?: string; accessCode?: string; linkedEmail?: string }>
@@ -698,6 +711,155 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
     } finally {
       setPublishingOta(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const { targetUrl } = resolveApiEndpointUrl('/api/app/release/uploaded-meta');
+    fetch(targetUrl, { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          available?: boolean;
+          versionCode?: number;
+          versionName?: string;
+          sizeBytes?: number;
+          publishedAt?: string;
+          apkUrl?: string;
+        };
+        if (active && data && typeof data.available === 'boolean') {
+          setUploadedPkgMeta({
+            available: data.available,
+            versionCode: data.versionCode,
+            versionName: data.versionName,
+            sizeBytes: data.sizeBytes,
+            publishedAt: data.publishedAt,
+            apkUrl: data.apkUrl,
+          });
+        }
+      })
+      .catch(() => {
+        // ignore offline errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUploadDirectApk = async (file: File | null) => {
+    if (!file || uploadingApk) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      setOtaStatus({
+        type: 'err',
+        text: 'يرجى اختيار ملف حزمة أندرويد بامتداد .apk فقط.',
+      });
+      return;
+    }
+    if (file.size < 100 * 1024 || file.size > 150 * 1024 * 1024) {
+      setOtaStatus({
+        type: 'err',
+        text: 'حجم ملف الحزمة يجب أن يكون بين 100 كيلوبايت و150 ميجابايت.',
+      });
+      return;
+    }
+
+    setOtaStatus(null);
+    setUploadingApk(true);
+    setApkUploadProgress(0);
+
+    try {
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken(false) : '';
+      const { targetUrl } = resolveApiEndpointUrl('/api/app/release/upload');
+      const uploadRes = await new Promise<{
+        ok: boolean;
+        versionCode: number;
+        versionName: string;
+        sizeBytes: number;
+        publishedAt: string;
+        apkUrl: string;
+      }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', targetUrl, true);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
+        if (idToken) {
+          xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+        }
+        xhr.setRequestHeader('x-release-version-name', encodeURIComponent(otaVersionLabel.trim()));
+        xhr.setRequestHeader('x-release-title', encodeURIComponent(otaTitle.trim() || 'تحديث جديد متاح للبوابة'));
+        xhr.setRequestHeader('x-release-notes', encodeURIComponent(otaNotes.trim()));
+
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            setApkUploadProgress(Math.min(99, Math.round((ev.loaded * 100) / ev.total)));
+          }
+        };
+        xhr.onload = () => {
+          let json: Record<string, unknown> = {};
+          try {
+            json = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>;
+          } catch {
+            // ignore
+          }
+          if (xhr.status >= 200 && xhr.status < 300 && json.ok && typeof json.apkUrl === 'string') {
+            resolve({
+              ok: true,
+              versionCode: Number(json.versionCode || 1),
+              versionName: String(json.versionName || otaVersionLabel.trim() || '1.0.1'),
+              sizeBytes: Number(json.sizeBytes || file.size),
+              publishedAt: String(json.publishedAt || new Date().toISOString()),
+              apkUrl: json.apkUrl,
+            });
+          } else {
+            reject(
+              new Error(
+                typeof json.error === 'string' && json.error
+                  ? json.error
+                  : 'تعذر رفع حزمة التحديث حالياً.'
+              )
+            );
+          }
+        };
+        xhr.onerror = () => reject(new Error('تعذر الاتصال بالخادم أثناء رفع الحزمة.'));
+        xhr.send(file);
+      });
+
+      setApkUploadProgress(100);
+      setOtaApkUrl(uploadRes.apkUrl);
+      setOtaVersionLabel(uploadRes.versionName);
+      setUploadedPkgMeta({
+        available: true,
+        versionCode: uploadRes.versionCode,
+        versionName: uploadRes.versionName,
+        sizeBytes: uploadRes.sizeBytes,
+        publishedAt: uploadRes.publishedAt,
+        apkUrl: uploadRes.apkUrl,
+      });
+
+      // Automatically notify all users via Firestore publicConfig so the in-app Download/Cancel dialog pops up immediately
+      await publishPublicAppReleaseFirestore({
+        releaseVersionLabel: uploadRes.versionName,
+        releaseTitle: otaTitle.trim() || 'تحديث جديد متاح للبوابة',
+        releaseNotes: otaNotes.trim(),
+        apkDownloadUrl: uploadRes.apkUrl,
+        iosDownloadUrl: otaIosUrl,
+      });
+
+      setOtaStatus({
+        type: 'ok',
+        text: `تم رفع الحزمة (${uploadRes.versionName} · ${formatDownloadBytesLabel(uploadRes.sizeBytes)}) وإرسال إشعار التنزيل والتحديث الداخلي لكل المستخدمين فوراً.`,
+      });
+    } catch (err) {
+      setOtaStatus({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(err, 'تعذر رفع حزمة التحديث المباشرة.'),
+      });
+    } finally {
+      setUploadingApk(false);
+      if (apkFileInputRef.current) {
+        apkFileInputRef.current.value = '';
+      }
     }
   };
 
@@ -4724,6 +4886,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="تحسينات في الأداء وإضافة ميزات جديدة..."
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
                     />
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-emerald-950 dark:text-emerald-100">
+                          رفع حزمة APK مباشرة وإرسالها لكل المستخدمين (بدون روابط)
+                        </p>
+                        <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/85 mt-0.5 leading-relaxed">
+                          ارفعي ملف التحديث (.apk) مباشرة من جهازك ليظهر لكل المستخدمين داخل التطبيق مع زري «تنزيل وتحديث» و«إلغاء» ويُثبّت كتحديث مباشر دون حذف التطبيق السابق.
+                        </p>
+                      </div>
+                      <input
+                        ref={apkFileInputRef}
+                        type="file"
+                        accept=".apk,application/vnd.android.package-archive"
+                        onChange={(e) => {
+                          const picked = e.target.files?.[0] ?? null;
+                          void handleUploadDirectApk(picked);
+                        }}
+                        className="sr-only"
+                        id="ota-direct-apk-file"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingApk}
+                        onClick={() => apkFileInputRef.current?.click()}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 transition"
+                      >
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {uploadingApk
+                            ? `جاري رفع الحزمة ${apkUploadProgress}%`
+                            : 'اختيار ورفع ملف APK'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {uploadingApk && (
+                      <div className="h-2 w-full rounded-full bg-emerald-200/70 dark:bg-emerald-900/70 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 transition-all duration-150"
+                          style={{ width: `${Math.max(4, Math.min(100, apkUploadProgress))}%` }}
+                        />
+                      </div>
+                    )}
+
+                    {uploadedPkgMeta?.available && (
+                      <p className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5">
+                        الحزمة المرفوعة حالياً: الإصدار{' '}
+                        <span dir="ltr" className="font-mono-num font-bold">
+                          {uploadedPkgMeta.versionName}
+                        </span>
+                        {uploadedPkgMeta.sizeBytes
+                          ? ` (${formatDownloadBytesLabel(uploadedPkgMeta.sizeBytes)})`
+                          : ''}
+                        {' · '}جاهزة للتنزيل الداخلي المباشر لجميع الأجهزة.
+                      </p>
+                    )}
                   </div>
 
                   <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-sky-200/80 dark:border-sky-800/60 space-y-2">

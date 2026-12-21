@@ -113,11 +113,15 @@ import {
   isAllowedScheduleImageFile,
   isAllowedUploadFile,
   isImageMimeType,
+  isValidZipApkHeaderBytes,
   MAX_AVATAR_FILE_BYTES,
   MAX_UPLOAD_FILE_BYTES,
   type NoticePriority,
   normalizeGithubRepoSlug,
   parseGithubReleasePayload,
+  parseVersionCodeFromString,
+  pickPreferredReleaseCandidate,
+  type ReleaseCandidateMeta,
   parseGradeNumber,
   parseStudentImportRowsFromText,
   type ScheduleScope,
@@ -748,6 +752,9 @@ async function startServer(): Promise<void> {
   const uploadJson = express.json({ limit: '16mb' });
   const gatewayJson = express.json({ limit: '36mb' });
   app.use((req, res, next) => {
+    if (req.path === '/api/app/release/upload' && req.method === 'POST') {
+      return next();
+    }
     if (req.path === '/api/gw' && req.method === 'POST') {
       return gatewayJson(req, res, next);
     }
@@ -1123,91 +1130,533 @@ async function startServer(): Promise<void> {
     return res.ok ? res : null;
   };
 
-  app.get('/api/app/release/latest', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    const target = resolveGithubProxyTarget(req);
-    if (!target) {
-      res.status(404).json({ error: 'RELEASE_REPO_NOT_CONFIGURED' });
-      return;
+  // Direct uploaded APK bundle hosting (allows admin to send the actual APK package directly inside the app)
+  const DIRECT_RELEASES_DIR = path.resolve(process.cwd(), 'data', 'releases');
+  const DIRECT_APK_PATH = path.join(DIRECT_RELEASES_DIR, 'app-release.apk');
+  const DIRECT_MANIFEST_PATH = path.join(DIRECT_RELEASES_DIR, 'app-release.json');
+  const MAX_DIRECT_APK_BYTES = 150 * 1024 * 1024;
+  const MIN_DIRECT_APK_BYTES = 100 * 1024;
+
+  interface DirectReleaseManifest {
+    versionCode: number;
+    versionName: string;
+    releaseTitle: string;
+    releaseNotes: string;
+    sizeBytes: number;
+    sha256: string;
+    publishedAt: string;
+  }
+
+  let cachedFirebaseAppletConfig: {
+    apiKey: string;
+    projectId: string;
+    firestoreDatabaseId: string;
+  } | null = null;
+
+  const getFirebaseAppletConfig = () => {
+    if (cachedFirebaseAppletConfig) return cachedFirebaseAppletConfig;
+    try {
+      const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Record<string, unknown>;
+        const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+        const projectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+        const firestoreDatabaseId =
+          typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
+            ? parsed.firestoreDatabaseId.trim()
+            : '(default)';
+        if (apiKey && projectId) {
+          cachedFirebaseAppletConfig = { apiKey, projectId, firestoreDatabaseId };
+          return cachedFirebaseAppletConfig;
+        }
+      }
+    } catch {
+      // ignore missing/invalid config
+    }
+    return null;
+  };
+
+  const readFirestoreDocRest = async (
+    docPath: string,
+    idToken: string
+  ): Promise<Record<string, { stringValue?: string; booleanValue?: boolean }> | null> => {
+    const fbCfg = getFirebaseAppletConfig();
+    if (!fbCfg) return null;
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        fbCfg.projectId
+      )}/databases/${encodeURIComponent(fbCfg.firestoreDatabaseId)}/documents/${docPath}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        fields?: Record<string, { stringValue?: string; booleanValue?: boolean }>;
+      };
+      return data.fields ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const verifyAdminForReleaseUpload = async (req: Request): Promise<{ ok: boolean; error?: string }> => {
+    // 1. Accept valid Express admin session token (cookie or Bearer)
+    const { token, viaCookie } = extractBearerOrCookieToken(req);
+    if (token && verifyCsrfIfCookieMutating(req, viaCookie)) {
+      const payload = verifyAuthToken(token);
+      if (payload && payload.role === 'admin') {
+        if (payload.sub === 'env_admin' && (process.env.ADMIN_PASSCODE ?? '').trim()) {
+          return { ok: true };
+        }
+        if (getAdminById(payload.sub)) {
+          return { ok: true };
+        }
+      }
+    }
+
+    // 2. Accept Firebase ID token verified directly via Google Identity Toolkit + Firestore REST
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const firebaseToken = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    if (!firebaseToken) {
+      return { ok: false, error: 'صلاحية الإدارة مطلوبة لرفع حزمة التحديث.' };
+    }
+    const fbCfg = getFirebaseAppletConfig();
+    if (!fbCfg) {
+      return { ok: false, error: 'تعذر التحقق من جلسة الإدارة حالياً.' };
     }
     try {
-      const releaseJson = await fetchLatestGithubReleaseJson(target.repoSlug, target.token);
-      if (!releaseJson) {
-        res.status(200).json({ available: false, error: 'RELEASE_NOT_FOUND' });
-        return;
-      }
-      const assets = Array.isArray(releaseJson.assets)
-        ? (releaseJson.assets as Array<Record<string, unknown>>)
-        : [];
-      let manifestData: Record<string, unknown> | null = null;
-      const manifestAsset = assets.find(
-        (a) =>
-          typeof a?.name === 'string' &&
-          a.name.toLowerCase() === CANONICAL_RELEASE_MANIFEST_ASSET.toLowerCase() &&
-          typeof a?.url === 'string'
+      const lookupRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+          fbCfg.apiKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: firebaseToken }),
+          cache: 'no-store',
+        }
       );
-      if (manifestAsset && typeof manifestAsset.url === 'string') {
-        const assetRes = await fetchGithubAssetWithRedirect(manifestAsset.url, target.token);
-        if (assetRes) {
-          try {
-            manifestData = (await assetRes.json()) as Record<string, unknown>;
-          } catch {
-            manifestData = null;
+      if (!lookupRes.ok) {
+        return { ok: false, error: 'انتهت صلاحية جلسة الإدارة، يرجى إعادة تسجيل الدخول.' };
+      }
+      const lookupData = (await lookupRes.json()) as {
+        users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+      };
+      const fbUser = lookupData.users?.[0];
+      const uid = typeof fbUser?.localId === 'string' ? fbUser.localId.trim() : '';
+      if (!uid) {
+        return { ok: false, error: 'تعذر التحقق من هوية حساب الإدارة.' };
+      }
+      const userEmail = typeof fbUser?.email === 'string' ? fbUser.email.trim().toLowerCase() : '';
+      const isEmailVerified = fbUser?.emailVerified === true;
+
+      if (isEmailVerified && userEmail) {
+        const schoolFields = await readFirestoreDocRest('schools/main_school', firebaseToken);
+        const primaryEmail = (schoolFields?.primaryAdminEmail?.stringValue || '88hussein66@gmail.com')
+          .trim()
+          .toLowerCase();
+        if (userEmail === primaryEmail) {
+          return { ok: true };
+        }
+      }
+
+      const directAdmin = await readFirestoreDocRest(`admins/${encodeURIComponent(uid)}`, firebaseToken);
+      if (directAdmin?.active?.booleanValue === true) {
+        return { ok: true };
+      }
+
+      const userFields = await readFirestoreDocRest(`users/${encodeURIComponent(uid)}`, firebaseToken);
+      const userRole = userFields?.role?.stringValue || '';
+      const linkedAdminId = userFields?.linkedAdminId?.stringValue || '';
+      if (userRole === 'admin' && /^[a-zA-Z0-9_-]{1,128}$/.test(linkedAdminId)) {
+        const linkedAdmin = await readFirestoreDocRest(
+          `admins/${encodeURIComponent(linkedAdminId)}`,
+          firebaseToken
+        );
+        if (linkedAdmin?.active?.booleanValue === true) {
+          if (isEmailVerified) {
+            return { ok: true };
+          }
+          const userClaim = (userFields?.claimId?.stringValue || '').trim();
+          const adminClaim = (linkedAdmin?.claimId?.stringValue || '').trim();
+          if (userClaim && adminClaim && timingSafeEqualText(userClaim, adminClaim)) {
+            return { ok: true };
           }
         }
       }
 
-      const parsed =
-        parseGithubReleasePayload(manifestData) ?? parseGithubReleasePayload(releaseJson);
-      if (!parsed) {
-        res.status(200).json({ available: false, error: 'RELEASE_INVALID' });
+      return { ok: false, error: 'الحساب الحالي لا يملك صلاحية الإدارة لرفع الحزمة.' };
+    } catch {
+      return { ok: false, error: 'تعذر التحقق من صلاحية الإدارة حالياً.' };
+    }
+  };
+
+  const readDirectReleaseManifest = (): DirectReleaseManifest | null => {
+    try {
+      if (!fs.existsSync(DIRECT_MANIFEST_PATH) || !fs.existsSync(DIRECT_APK_PATH)) {
+        return null;
+      }
+      const stat = fs.statSync(DIRECT_APK_PATH);
+      if (!stat.isFile() || stat.size < MIN_DIRECT_APK_BYTES) return null;
+      const raw = JSON.parse(fs.readFileSync(DIRECT_MANIFEST_PATH, 'utf8')) as Partial<DirectReleaseManifest>;
+      if (
+        typeof raw.versionCode !== 'number' ||
+        !Number.isFinite(raw.versionCode) ||
+        raw.versionCode < 1
+      ) {
+        return null;
+      }
+      return {
+        versionCode: Math.floor(raw.versionCode),
+        versionName: typeof raw.versionName === 'string' && raw.versionName.trim() ? raw.versionName.trim() : `1.0.${Math.floor(raw.versionCode)}`,
+        releaseTitle: typeof raw.releaseTitle === 'string' ? raw.releaseTitle.trim() : 'تحديث جديد متاح للبوابة',
+        releaseNotes: typeof raw.releaseNotes === 'string' ? raw.releaseNotes.trim() : '',
+        sizeBytes: stat.size,
+        sha256: typeof raw.sha256 === 'string' ? raw.sha256 : '',
+        publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : new Date(stat.mtimeMs).toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const decodeHeaderValue = (raw: unknown, maxLen: number): string => {
+    if (typeof raw !== 'string') return '';
+    try {
+      return decodeURIComponent(raw).trim().slice(0, maxLen);
+    } catch {
+      return raw.trim().slice(0, maxLen);
+    }
+  };
+
+  app.get('/api/app/release/uploaded-meta', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const manifest = readDirectReleaseManifest();
+    if (!manifest) {
+      res.json({ available: false });
+      return;
+    }
+    const origin = buildPublicRequestOrigin(req);
+    const apkUrl = origin
+      ? `${origin}/api/app/release/download/uploaded?v=${manifest.versionCode}`
+      : `/api/app/release/download/uploaded?v=${manifest.versionCode}`;
+    res.json({
+      available: true,
+      ...manifest,
+      apkUrl,
+    });
+  });
+
+  app.post('/api/app/release/upload', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const authResult = await verifyAdminForReleaseUpload(req);
+    if (!authResult.ok) {
+      res.status(403).json({ error: authResult.error || 'صلاحية الإدارة مطلوبة.' });
+      return;
+    }
+
+    const declaredLenRaw = req.headers['content-length'];
+    const declaredLen = typeof declaredLenRaw === 'string' ? Number.parseInt(declaredLenRaw, 10) : 0;
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_DIRECT_APK_BYTES) {
+      res.status(413).json({ error: 'حجم ملف الحزمة يتجاوز الحد المسموح (150 ميجابايت).' });
+      return;
+    }
+
+    const rawVersionName = decodeHeaderValue(
+      req.headers['x-release-version-name'] ?? req.query.versionName,
+      32
+    );
+    const rawVersionCode = decodeHeaderValue(
+      req.headers['x-release-version-code'] ?? req.query.versionCode,
+      16
+    );
+    const releaseTitle =
+      decodeHeaderValue(req.headers['x-release-title'] ?? req.query.releaseTitle, 120) ||
+      'تحديث جديد متاح للبوابة';
+    const releaseNotes = decodeHeaderValue(
+      req.headers['x-release-notes'] ?? req.query.releaseNotes,
+      600
+    );
+
+    const parsedCode =
+      Number.parseInt(rawVersionCode, 10) || parseVersionCodeFromString(rawVersionName) || 0;
+    const prevManifest = readDirectReleaseManifest();
+    const versionCode = Math.min(
+      1_000_000,
+      parsedCode >= 1 ? parsedCode : (prevManifest?.versionCode ?? 20) + 1
+    );
+    const versionName = rawVersionName || `1.0.${versionCode}`;
+
+    fs.mkdirSync(DIRECT_RELEASES_DIR, { recursive: true });
+    const tmpApkPath = path.join(DIRECT_RELEASES_DIR, `app-release-${crypto.randomUUID()}.tmp`);
+    const writeStream = fs.createWriteStream(tmpApkPath);
+    const hash = crypto.createHash('sha256');
+    let totalBytes = 0;
+    let firstBytes = Buffer.alloc(0);
+    let aborted = false;
+
+    const cleanupTmp = () => {
+      try {
+        if (fs.existsSync(tmpApkPath)) fs.unlinkSync(tmpApkPath);
+      } catch {
+        // ignore cleanup error
+      }
+    };
+
+    const failUpload = (status: number, message: string) => {
+      if (aborted) return;
+      aborted = true;
+      writeStream.destroy();
+      cleanupTmp();
+      if (!res.headersSent) {
+        res.status(status).json({ error: message });
+      }
+    };
+
+    req.on('aborted', () => {
+      if (!aborted) {
+        aborted = true;
+        writeStream.destroy();
+        cleanupTmp();
+      }
+    });
+
+    req.on('data', (chunk: Buffer) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_DIRECT_APK_BYTES) {
+        failUpload(413, 'حجم ملف الحزمة يتجاوز الحد المسموح (150 ميجابايت).');
         return;
       }
+      if (firstBytes.length < 4) {
+        const needed = 4 - firstBytes.length;
+        firstBytes = Buffer.concat([firstBytes, chunk.subarray(0, needed)]);
+        if (firstBytes.length >= 2 && !isValidZipApkHeaderBytes(firstBytes)) {
+          failUpload(400, 'الملف المرفوع ليس حزمة Android APK صالحة.');
+          return;
+        }
+      }
+      hash.update(chunk);
+      if (!writeStream.write(chunk)) {
+        req.pause();
+        writeStream.once('drain', () => {
+          if (!aborted) req.resume();
+        });
+      }
+    });
 
-      const hasApkAsset =
-        Boolean(parsed.apkUrl) ||
-        assets.some((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
-      const hasIpaAsset =
-        Boolean(parsed.ipaUrl) ||
-        assets.some((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.ipa'));
+    req.on('end', () => {
+      if (aborted) return;
+      writeStream.end(() => {
+        if (aborted) return;
+        if (totalBytes < MIN_DIRECT_APK_BYTES || !isValidZipApkHeaderBytes(firstBytes)) {
+          failUpload(400, 'الملف المرفوع غير مكتمل أو ليس حزمة APK صالحة.');
+          return;
+        }
+        try {
+          fs.renameSync(tmpApkPath, DIRECT_APK_PATH);
+          const manifest: DirectReleaseManifest = {
+            versionCode,
+            versionName,
+            releaseTitle,
+            releaseNotes,
+            sizeBytes: totalBytes,
+            sha256: hash.digest('hex'),
+            publishedAt: new Date().toISOString(),
+          };
+          const tmpManifestPath = `${DIRECT_MANIFEST_PATH}.tmp`;
+          fs.writeFileSync(tmpManifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+          fs.renameSync(tmpManifestPath, DIRECT_MANIFEST_PATH);
 
-      const origin = buildPublicRequestOrigin(req);
-      const repoParam = encodeURIComponent(target.repoSlug);
-      const proxyApkUrl = hasApkAsset && origin
-        ? `${origin}/api/app/release/download/android?repo=${repoParam}`
-        : '';
-      const proxyIpaUrl = hasIpaAsset && origin
-        ? `${origin}/api/app/release/download/ios?repo=${repoParam}`
-        : '';
-      const proxyPlistUrl = hasIpaAsset && origin
-        ? `${origin}/api/app/release/ios-manifest.plist?repo=${repoParam}`
-        : '';
+          const origin = buildPublicRequestOrigin(req);
+          const apkUrl = origin
+            ? `${origin}/api/app/release/download/uploaded?v=${versionCode}`
+            : `/api/app/release/download/uploaded?v=${versionCode}`;
 
-      // When a private repo token is active on server, stream through proxy;
-      // for public repos, give mobile apps the direct GitHub CDN asset URL first so temporary dev origins never block downloads.
-      const useProxyPrimary = Boolean(target.token) && Boolean(origin);
-      const apkUrl = useProxyPrimary ? proxyApkUrl || parsed.apkUrl : parsed.apkUrl || proxyApkUrl;
-      const ipaUrl = useProxyPrimary ? proxyIpaUrl || parsed.ipaUrl : parsed.ipaUrl || proxyIpaUrl;
-      const iosPlistUrl = useProxyPrimary
-        ? proxyPlistUrl || parsed.iosPlistUrl
-        : parsed.iosPlistUrl || proxyPlistUrl;
+          const versionPayload = buildEffectiveAppVersionPayload();
+          broadcastAppReleaseUpdate({
+            version: versionName,
+            buildId: versionPayload.buildId,
+            assetsBuildId: versionPayload.assetsBuildId,
+            iconHash: versionPayload.iconHash,
+            versionCode,
+            releaseTitle,
+            releaseNotes,
+            supervisorCredit: versionPayload.releaseConfig.supervisorCredit,
+            preparerCredit: versionPayload.releaseConfig.preparerCredit,
+            updatedAt: manifest.publishedAt,
+          });
 
-      res.json({
-        versionCode: parsed.versionCode,
-        versionName: parsed.versionName,
-        releaseTitle: parsed.releaseTitle,
-        releaseNotes: parsed.releaseNotes,
-        apkUrl,
-        fallbackApkUrl: useProxyPrimary ? parsed.apkUrl : proxyApkUrl,
-        ipaUrl,
-        iosPlistUrl,
-        iosSigned: parsed.iosSigned,
-        publishedAt: parsed.publishedAt,
-        proxied: Boolean(target.token),
+          res.json({
+            ok: true,
+            ...manifest,
+            apkUrl,
+          });
+        } catch {
+          failUpload(500, 'تعذر حفظ حزمة التحديث على الخادم.');
+        }
       });
-    } catch {
-      res.status(502).json({ error: 'RELEASE_PROXY_ERROR' });
+    });
+
+    req.on('error', () => {
+      failUpload(500, 'انقطع رفع الحزمة قبل الاكتمال، يرجى المحاولة مرة أخرى.');
+    });
+  });
+
+  app.get('/api/app/release/download/uploaded', (req, res) => {
+    const manifest = readDirectReleaseManifest();
+    if (!manifest || !fs.existsSync(DIRECT_APK_PATH)) {
+      res.status(404).json({ error: 'لا توجد حزمة تحديث مرفوعة حالياً.' });
+      return;
     }
+
+    const totalSize = manifest.sizeBytes;
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${CANONICAL_ANDROID_APK_ASSET}"`);
+
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const rangeMatch = rangeHeader ? /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim()) : null;
+    if (rangeMatch) {
+      const start = rangeMatch[1] ? Number.parseInt(rangeMatch[1], 10) : 0;
+      const end = rangeMatch[2] ? Math.min(totalSize - 1, Number.parseInt(rangeMatch[2], 10)) : totalSize - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < totalSize) {
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        const stream = fs.createReadStream(DIRECT_APK_PATH, { start, end });
+        req.on('close', () => stream.destroy());
+        stream.pipe(res);
+        return;
+      }
+      res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+      return;
+    }
+
+    res.setHeader('Content-Length', String(totalSize));
+    const stream = fs.createReadStream(DIRECT_APK_PATH);
+    req.on('close', () => stream.destroy());
+    stream.pipe(res);
+  });
+
+  app.get('/api/app/release/latest', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const origin = buildPublicRequestOrigin(req);
+    const directManifest = readDirectReleaseManifest();
+    const uploadedCandidate: ReleaseCandidateMeta | null =
+      directManifest && origin
+        ? {
+            versionCode: directManifest.versionCode,
+            versionName: directManifest.versionName,
+            releaseTitle: directManifest.releaseTitle,
+            releaseNotes: directManifest.releaseNotes,
+            apkUrl: `${origin}/api/app/release/download/uploaded?v=${directManifest.versionCode}`,
+            publishedAt: directManifest.publishedAt,
+            source: 'uploaded',
+            sizeBytes: directManifest.sizeBytes,
+          }
+        : null;
+
+    let githubCandidate: ReleaseCandidateMeta | null = null;
+    let usedGithubProxyToken = false;
+    const target = resolveGithubProxyTarget(req);
+    if (target) {
+      usedGithubProxyToken = Boolean(target.token);
+      try {
+        const releaseJson = await fetchLatestGithubReleaseJson(target.repoSlug, target.token);
+        if (releaseJson) {
+          const assets = Array.isArray(releaseJson.assets)
+            ? (releaseJson.assets as Array<Record<string, unknown>>)
+            : [];
+          let manifestData: Record<string, unknown> | null = null;
+          const manifestAsset = assets.find(
+            (a) =>
+              typeof a?.name === 'string' &&
+              a.name.toLowerCase() === CANONICAL_RELEASE_MANIFEST_ASSET.toLowerCase() &&
+              typeof a?.url === 'string'
+          );
+          if (manifestAsset && typeof manifestAsset.url === 'string') {
+            const assetRes = await fetchGithubAssetWithRedirect(manifestAsset.url, target.token);
+            if (assetRes) {
+              try {
+                manifestData = (await assetRes.json()) as Record<string, unknown>;
+              } catch {
+                manifestData = null;
+              }
+            }
+          }
+
+          const parsed =
+            parseGithubReleasePayload(manifestData) ?? parseGithubReleasePayload(releaseJson);
+          if (parsed) {
+            const hasApkAsset =
+              Boolean(parsed.apkUrl) ||
+              assets.some((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
+            const hasIpaAsset =
+              Boolean(parsed.ipaUrl) ||
+              assets.some((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.ipa'));
+
+            const repoParam = encodeURIComponent(target.repoSlug);
+            const proxyApkUrl = hasApkAsset && origin
+              ? `${origin}/api/app/release/download/android?repo=${repoParam}`
+              : '';
+            const proxyIpaUrl = hasIpaAsset && origin
+              ? `${origin}/api/app/release/download/ios?repo=${repoParam}`
+              : '';
+            const proxyPlistUrl = hasIpaAsset && origin
+              ? `${origin}/api/app/release/ios-manifest.plist?repo=${repoParam}`
+              : '';
+
+            const useProxyPrimary = Boolean(target.token) && Boolean(origin);
+            githubCandidate = {
+              versionCode: parsed.versionCode,
+              versionName: parsed.versionName,
+              releaseTitle: parsed.releaseTitle,
+              releaseNotes: parsed.releaseNotes,
+              apkUrl: useProxyPrimary ? proxyApkUrl || parsed.apkUrl : parsed.apkUrl || proxyApkUrl,
+              fallbackApkUrl: useProxyPrimary ? parsed.apkUrl : proxyApkUrl,
+              ipaUrl: useProxyPrimary ? proxyIpaUrl || parsed.ipaUrl : parsed.ipaUrl || proxyIpaUrl,
+              iosPlistUrl: useProxyPrimary
+                ? proxyPlistUrl || parsed.iosPlistUrl
+                : parsed.iosPlistUrl || proxyPlistUrl,
+              iosSigned: parsed.iosSigned,
+              publishedAt: parsed.publishedAt,
+              source: 'github',
+            };
+          }
+        }
+      } catch {
+        // Fall through so direct uploaded package is still served even if GitHub is unreachable
+      }
+    }
+
+    const best = pickPreferredReleaseCandidate(uploadedCandidate, githubCandidate);
+    if (!best) {
+      res.status(200).json({ available: false, error: 'RELEASE_NOT_FOUND' });
+      return;
+    }
+
+    res.json({
+      available: true,
+      versionCode: best.versionCode,
+      versionName: best.versionName,
+      releaseTitle: best.releaseTitle,
+      releaseNotes: best.releaseNotes,
+      apkUrl: best.apkUrl,
+      fallbackApkUrl: best.fallbackApkUrl || '',
+      ipaUrl: best.ipaUrl || '',
+      iosPlistUrl: best.iosPlistUrl || '',
+      iosSigned: Boolean(best.iosSigned),
+      publishedAt: best.publishedAt,
+      sizeBytes: best.sizeBytes || 0,
+      source: best.source,
+      proxied: best.source === 'uploaded' || usedGithubProxyToken,
+    });
   });
 
   app.get('/api/app/release/ios-manifest.plist', async (req, res) => {

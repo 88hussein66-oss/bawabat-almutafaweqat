@@ -3344,6 +3344,50 @@ export function resolveEffectiveReleaseUpdate(
   };
 }
 
+export interface ReleaseCandidateMeta {
+  versionCode: number;
+  versionName: string;
+  releaseTitle: string;
+  releaseNotes: string;
+  apkUrl: string;
+  fallbackApkUrl?: string;
+  ipaUrl?: string;
+  iosPlistUrl?: string;
+  iosSigned?: boolean;
+  publishedAt: string;
+  source: 'uploaded' | 'github';
+  sizeBytes?: number;
+}
+
+export function pickPreferredReleaseCandidate(
+  uploaded: ReleaseCandidateMeta | null,
+  github: ReleaseCandidateMeta | null
+): ReleaseCandidateMeta | null {
+  if (!uploaded && !github) return null;
+  if (uploaded && !github) return uploaded;
+  if (!uploaded && github) return github;
+  const u = uploaded as ReleaseCandidateMeta;
+  const g = github as ReleaseCandidateMeta;
+  // Always choose the strictly higher versionCode; prefer direct uploaded package on tie
+  if (u.versionCode >= g.versionCode) {
+    return {
+      ...u,
+      fallbackApkUrl: u.fallbackApkUrl || g.apkUrl || undefined,
+      ipaUrl: u.ipaUrl || g.ipaUrl || '',
+      iosPlistUrl: u.iosPlistUrl || g.iosPlistUrl || '',
+      iosSigned: Boolean(u.iosSigned || g.iosSigned),
+    };
+  }
+  return {
+    ...g,
+    fallbackApkUrl: g.fallbackApkUrl || u.apkUrl || undefined,
+  };
+}
+
+export function isValidZipApkHeaderBytes(bytes: Uint8Array | Buffer | number[]): boolean {
+  return bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
 export type StudentTargetTab =
   | 'profile'
   | 'grades'

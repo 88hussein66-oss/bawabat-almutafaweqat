@@ -9,7 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -30,9 +33,15 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -67,9 +76,33 @@ public class NativeUpdaterPlugin extends Plugin {
     private static final long MIN_VALID_APK_BYTES = 100L * 1024L;
     private static final int MAX_REDIRECTS = 8;
 
+    private static WeakReference<NativeUpdaterPlugin> activeInstance = new WeakReference<>(null);
+
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService metadataExecutor = Executors.newCachedThreadPool();
     private final AtomicBoolean isDownloading = new AtomicBoolean(false);
+    private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    private volatile HttpURLConnection activeDownloadConn = null;
+
+    @Override
+    public void load() {
+        super.load();
+        activeInstance = new WeakReference<>(this);
+    }
+
+    static void notifyInstallResultFromReceiver(String stage, String errorMessage) {
+        NativeUpdaterPlugin inst = activeInstance.get();
+        if (inst == null) return;
+        JSObject payload = new JSObject();
+        payload.put("stage", stage);
+        payload.put("percent", "error".equals(stage) || "canceled".equals(stage) ? 0 : 100);
+        payload.put("bytesRead", 0L);
+        payload.put("totalBytes", -1L);
+        if (errorMessage != null && !errorMessage.trim().isEmpty()) {
+            payload.put("message", errorMessage.trim());
+        }
+        inst.notifyListeners("downloadProgress", payload);
+    }
 
     @PluginMethod
     public void getAppInfo(PluginCall call) {
@@ -84,13 +117,26 @@ public class NativeUpdaterPlugin extends Plugin {
                 : pInfo.versionCode;
             String versionName = pInfo.versionName != null ? pInfo.versionName : "1.0.0";
 
+            File cachedApk = getTargetApkFile(context);
+            boolean cachedReady = false;
+            if (isValidApkFile(cachedApk)) {
+                String archiveErr = validateArchiveForInPlaceUpgrade(context, cachedApk);
+                if (archiveErr == null) {
+                    cachedReady = true;
+                } else {
+                    // Clean up stale or conflicting cached APK after upgrade
+                    //noinspection ResultOfMethodCallIgnored
+                    cachedApk.delete();
+                }
+            }
+
             JSObject ret = new JSObject();
             ret.put("versionCode", versionCode);
             ret.put("versionName", versionName);
             ret.put("packageName", packageName);
             ret.put("platform", "android");
             ret.put("canRequestPackageInstalls", canInstallPackages(context));
-            ret.put("cachedApkReady", isValidApkFile(getTargetApkFile(context)));
+            ret.put("cachedApkReady", cachedReady);
             call.resolve(ret);
         } catch (Exception ex) {
             call.reject("تعذر قراءة معلومات التطبيق المثبت.", ex);
@@ -226,6 +272,23 @@ public class NativeUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        cancelRequested.set(true);
+        HttpURLConnection conn = activeDownloadConn;
+        if (conn != null) {
+            metadataExecutor.execute(() -> {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
         final String rawUrl = call.getString("url");
         if (rawUrl == null || !rawUrl.trim().toLowerCase().startsWith("https://")) {
@@ -243,6 +306,7 @@ public class NativeUpdaterPlugin extends Plugin {
             call.reject("التنزيل قيد التقدم بالفعل.");
             return;
         }
+        cancelRequested.set(false);
 
         downloadExecutor.execute(() -> {
             File tmpFile = null;
@@ -265,7 +329,12 @@ public class NativeUpdaterPlugin extends Plugin {
                 long downloaded;
                 try {
                     downloaded = downloadUrlToFile(primaryUrl, tmpFile);
+                } catch (CancellationException canceledEx) {
+                    throw canceledEx;
                 } catch (Exception primaryErr) {
+                    if (cancelRequested.get()) {
+                        throw new CancellationException("تم إلغاء التنزيل.");
+                    }
                     if (fallbackUrl != null && !fallbackUrl.equals(primaryUrl)) {
                         if (tmpFile.exists()) {
                             //noinspection ResultOfMethodCallIgnored
@@ -276,6 +345,10 @@ public class NativeUpdaterPlugin extends Plugin {
                     } else {
                         throw primaryErr;
                     }
+                }
+
+                if (cancelRequested.get()) {
+                    throw new CancellationException("تم إلغاء التنزيل.");
                 }
 
                 emitProgress("verifying", 100, downloaded, downloaded);
@@ -317,10 +390,28 @@ public class NativeUpdaterPlugin extends Plugin {
                 res.put("status", "installer_launched");
                 res.put("fileReady", true);
                 call.resolve(res);
+            } catch (CancellationException canceledEx) {
+                if (tmpFile != null && tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+                emitProgress("canceled", 0, 0L, -1L);
+                JSObject res = new JSObject();
+                res.put("status", "canceled");
+                res.put("fileReady", false);
+                call.resolve(res);
             } catch (Exception ex) {
                 if (tmpFile != null && tmpFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     tmpFile.delete();
+                }
+                if (cancelRequested.get()) {
+                    emitProgress("canceled", 0, 0L, -1L);
+                    JSObject res = new JSObject();
+                    res.put("status", "canceled");
+                    res.put("fileReady", false);
+                    call.resolve(res);
+                    return;
                 }
                 emitProgress("error", 0, 0L, -1L);
                 String errMsg = ex.getMessage();
@@ -330,6 +421,8 @@ public class NativeUpdaterPlugin extends Plugin {
                     call.reject("تعذر تنزيل التحديث مباشرة، يرجى المحاولة مرة أخرى.", ex);
                 }
             } finally {
+                activeDownloadConn = null;
+                cancelRequested.set(false);
                 isDownloading.set(false);
             }
         });
@@ -341,11 +434,15 @@ public class NativeUpdaterPlugin extends Plugin {
             String currentUrl = apkUrl;
             int redirectCount = 0;
             while (true) {
+                if (cancelRequested.get()) {
+                    throw new CancellationException("تم إلغاء التنزيل.");
+                }
                 URL parsed = new URL(currentUrl);
                 if (!"https".equalsIgnoreCase(parsed.getProtocol())) {
                     throw new SecurityException("رابط التحديث يجب أن يكون عبر HTTPS.");
                 }
                 conn = (HttpURLConnection) parsed.openConnection();
+                activeDownloadConn = conn;
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(45000);
@@ -367,6 +464,7 @@ public class NativeUpdaterPlugin extends Plugin {
                     String location = conn.getHeaderField("Location");
                     conn.disconnect();
                     conn = null;
+                    activeDownloadConn = null;
                     if (location == null || location.trim().isEmpty()) {
                         throw new IllegalStateException("تعذر تتبع رابط التنزيل المباشر.");
                     }
@@ -403,6 +501,9 @@ public class NativeUpdaterPlugin extends Plugin {
             ) {
                 int read;
                 while ((read = input.read(buffer)) != -1) {
+                    if (cancelRequested.get()) {
+                        throw new CancellationException("تم إلغاء التنزيل.");
+                    }
                     output.write(buffer, 0, read);
                     downloaded += read;
                     long now = System.currentTimeMillis();
@@ -418,6 +519,7 @@ public class NativeUpdaterPlugin extends Plugin {
             }
             return downloaded;
         } finally {
+            activeDownloadConn = null;
             if (conn != null) {
                 conn.disconnect();
             }
@@ -885,16 +987,53 @@ public class NativeUpdaterPlugin extends Plugin {
         }
     }
 
+    private static Set<String> extractSigningCertDigests(PackageInfo info) {
+        Set<String> digests = new HashSet<>();
+        if (info == null) return digests;
+        try {
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                SigningInfo signingInfo = info.signingInfo;
+                if (signingInfo != null) {
+                    sigs = signingInfo.hasMultipleSigners()
+                        ? signingInfo.getApkContentsSigners()
+                        : signingInfo.getSigningCertificateHistory();
+                }
+            } else {
+                //noinspection deprecation
+                sigs = info.signatures;
+            }
+            if (sigs == null) return digests;
+            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+            for (Signature sig : sigs) {
+                if (sig == null) continue;
+                byte[] hash = sha256.digest(sig.toByteArray());
+                StringBuilder hex = new StringBuilder(hash.length * 2);
+                for (byte b : hash) {
+                    hex.append(String.format("%02x", b));
+                }
+                digests.add(hex.toString());
+            }
+        } catch (Throwable ignored) {
+            return new HashSet<>();
+        }
+        return digests;
+    }
+
     private String validateArchiveForInPlaceUpgrade(Context context, File apkFile) {
         try {
             PackageManager pm = context.getPackageManager();
             String installedPkg = context.getPackageName();
-            PackageInfo installedInfo = pm.getPackageInfo(installedPkg, 0);
+            int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+
+            PackageInfo installedInfo = pm.getPackageInfo(installedPkg, sigFlags);
             long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 ? installedInfo.getLongVersionCode()
                 : installedInfo.versionCode;
 
-            PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), sigFlags);
             if (archiveInfo == null || archiveInfo.packageName == null) {
                 return null;
             }
@@ -906,6 +1045,21 @@ public class NativeUpdaterPlugin extends Plugin {
                 : archiveInfo.versionCode;
             if (archiveCode <= installedCode) {
                 return "الإصدار المثبت حالياً أحدث من أو مطابق للتحديث المتاح.";
+            }
+
+            Set<String> installedCerts = extractSigningCertDigests(installedInfo);
+            Set<String> archiveCerts = extractSigningCertDigests(archiveInfo);
+            if (!installedCerts.isEmpty() && !archiveCerts.isEmpty()) {
+                boolean hasMatch = false;
+                for (String digest : archiveCerts) {
+                    if (installedCerts.contains(digest)) {
+                        hasMatch = true;
+                        break;
+                    }
+                }
+                if (!hasMatch) {
+                    return "تعذر التحديث المباشر لأن توقيع الحزمة الجديدة مختلف عن الحزمة المثبتة. يرجى استخدام حزمة موقّعة بنفس المفتاح لمنع تعارض الحزم.";
+                }
             }
             return null;
         } catch (Exception ignored) {
@@ -928,6 +1082,52 @@ public class NativeUpdaterPlugin extends Plugin {
     }
 
     private void launchApkInstaller(Context context, File apkFile) {
+        // Prefer Android PackageInstaller session API (same mechanism used by ReVanced / Obtainium)
+        // for clean in-place upgrades with explicit conflict/storage feedback, and fall back to FileProvider.
+        try {
+            PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            );
+            params.setAppPackageName(context.getPackageName());
+            params.setSize(apkFile.length());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_UNSPECIFIED);
+            }
+
+            int sessionId = installer.createSession(params);
+            try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                try (
+                    InputStream in = new BufferedInputStream(new FileInputStream(apkFile));
+                    OutputStream out = session.openWrite("app-update.apk", 0, apkFile.length())
+                ) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    session.fsync(out);
+                }
+
+                Intent callbackIntent = new Intent(context, UpdateInstallReceiver.class);
+                callbackIntent.setAction(UpdateInstallReceiver.ACTION_INSTALL_RESULT);
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    piFlags |= PendingIntent.FLAG_MUTABLE;
+                }
+                PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    piFlags
+                );
+                session.commit(pendingIntent.getIntentSender());
+                return;
+            }
+        } catch (Throwable ignored) {
+            // Fall back cleanly to FileProvider ACTION_VIEW installer
+        }
+
         Uri contentUri = FileProvider.getUriForFile(
             context,
             context.getPackageName() + ".fileprovider",

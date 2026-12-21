@@ -21,6 +21,7 @@ import {
 } from '../utils/schoolLogic';
 import {
   NativeUpdater,
+  cancelNativeApkDownload,
   clearNativeUpdateNotification,
   fetchLatestGithubRelease,
   getBakedGithubRepoSlug,
@@ -165,6 +166,7 @@ export function useAppAutoUpdate() {
   const [installing, setInstalling] = useState(false);
   const [justUpdated, setJustUpdated] = useState(false);
   const [needsInstallPermission, setNeedsInstallPermission] = useState(false);
+  const [downloadCanceled, setDownloadCanceled] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<NativeDownloadProgress | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
@@ -287,6 +289,32 @@ export function useAppAutoUpdate() {
     let progressHandle: { remove: () => Promise<void> } | null = null;
     void NativeUpdater.addListener('downloadProgress', (progress) => {
       if (!active) return;
+      if (progress.stage === 'canceled') {
+        setInstalling(false);
+        setDownloadProgress(null);
+        setDownloadCanceled(true);
+        return;
+      }
+      if (progress.stage === 'error' && progress.message) {
+        setInstalling(false);
+        setDownloadProgress(null);
+        setUpdateError(
+          sanitizeUserFacingErrorMessage(
+            progress.message,
+            'تعذر إتمام التحديث المباشر، يرجى المحاولة مرة أخرى.'
+          )
+        );
+        return;
+      }
+      if (progress.stage === 'installed') {
+        setInstalling(false);
+        setDownloadProgress(null);
+        setUpdateAvailable(false);
+        setJustUpdated(true);
+        void refreshNativeInfoAndResume();
+        return;
+      }
+      setDownloadCanceled(false);
       setDownloadProgress(progress);
       if (progress.stage === 'needs_permission') {
         setNeedsInstallPermission(true);
@@ -497,6 +525,7 @@ export function useAppAutoUpdate() {
   const applyUpdateNow = useCallback(async () => {
     if (installing) return;
     setUpdateError(null);
+    setDownloadCanceled(false);
     setInstalling(true);
     const isNative = checkIsNativeCapacitor();
 
@@ -513,7 +542,10 @@ export function useAppAutoUpdate() {
             url: effectiveResolution.apkUrl,
             ...(fallbackApkUrl ? { fallbackUrl: fallbackApkUrl } : {}),
           });
-          if (res.status === 'needs_install_permission') {
+          if (res.status === 'canceled') {
+            setDownloadProgress(null);
+            setDownloadCanceled(true);
+          } else if (res.status === 'needs_install_permission') {
             setNeedsInstallPermission(true);
             waitingInstallPermissionRef.current = true;
           } else if (res.status === 'installer_launched') {
@@ -630,8 +662,24 @@ export function useAppAutoUpdate() {
     applyUpdateNowRef.current = applyUpdateNow;
   }, [applyUpdateNow]);
 
+  const cancelDownload = useCallback(async () => {
+    try {
+      await cancelNativeApkDownload();
+    } catch {
+      // ignore cancel errors
+    }
+    setInstalling(false);
+    setDownloadProgress(null);
+    setDownloadCanceled(true);
+    setUpdateError(null);
+  }, []);
+
   const dismissPrompt = useCallback(() => {
     setDismissed(true);
+  }, []);
+
+  const reopenPrompt = useCallback(() => {
+    setDismissed(false);
   }, []);
 
   useEffect(() => {
@@ -922,24 +970,29 @@ export function useAppAutoUpdate() {
 
   return {
     updateAvailable,
+    dismissed,
     isNativePlatform,
     hasBinaryUpdate,
     installing,
     downloadProgress,
+    downloadCanceled,
     needsInstallPermission,
     updateError,
     justUpdated,
     appVersion,
+    installedVersionCode: nativeAppInfo?.versionCode ?? getBakedNativeVersionCode(),
     nextVersion,
     releaseTitle,
     releaseNotes,
     releaseConfig,
     packageDownloadUrl,
     applyUpdateNow,
+    cancelDownload,
     resumeCachedInstall,
     checkForUpdatesNow,
     checkingRelease,
     lastReleaseCheckedAt,
     dismissPrompt,
+    reopenPrompt,
   };
 }

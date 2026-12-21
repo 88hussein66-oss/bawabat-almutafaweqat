@@ -21394,6 +21394,19 @@ var createLucideIcon = (iconName, iconNode) => {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ArrowLeft = createLucideIcon("arrow-left", [["path", {
+	d: "m12 19-7-7 7-7",
+	key: "1l729n"
+}], ["path", {
+	d: "M19 12H5",
+	key: "x3x0zl"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var ArrowRight = createLucideIcon("arrow-right", [["path", {
 	d: "M5 12h14",
 	key: "1ays0h"
@@ -21711,6 +21724,34 @@ var ChevronUp = createLucideIcon("chevron-up", [["path", {
 	d: "m18 15-6-6-6 6",
 	key: "153udz"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var CircleAlert = createLucideIcon("circle-alert", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "10",
+		key: "1mglay"
+	}],
+	["line", {
+		x1: "12",
+		x2: "12",
+		y1: "8",
+		y2: "12",
+		key: "1pkeuh"
+	}],
+	["line", {
+		x1: "12",
+		x2: "12.01",
+		y1: "16",
+		y2: "16",
+		key: "4dfq90"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -23489,7 +23530,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capgo/capacitor-social-login/dist/esm/index.js
-var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-D63vvZFU.js").then((m) => new m.SocialLoginWeb()), []) });
+var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-k3dJxDOE.js").then((m) => new m.SocialLoginWeb()), []) });
 // node_modules/@firebase/webchannel-wrapper/dist/bloom-blob/esm/bloom_blob_es2018.js
 var commonjsGlobal$1 = typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : {};
 var bloom_blob_es2018 = {};
@@ -90121,7 +90162,7 @@ function resolveApiEndpointUrl(url) {
 		isCrossOriginNative: false
 	};
 	if (isNativeCapacitorRuntime$1()) {
-		const remoteOrigin = unsealEndpointUrl("mtf1.2f87c8ca44e59810.5ec6d7f066fa7d3ad8801e36c77633504a4c1b7ca8fd566171f30fb8f290709c9153584993604752b010f81fb65a81206e1b5e55e0486e8c06253988bc7cb93fdd946c0946392bfd.ebea9e5a3f4feec1e573697cd6cc2779");
+		const remoteOrigin = unsealEndpointUrl("mtf1.4d013d3fdff7fea7.f87605b94697ebb50dbae2eea553584d3d2a636fbcee90deb773c6b476ea087d424ce8be3bdea4a309626512d18c0c23ee87854a58d55e0efd104384eea63029020fb84cbda18d5b.2ad07fc412a48c85dfb9adbe3d210de8");
 		if (remoteOrigin) return {
 			targetUrl: `${remoteOrigin}${url}`,
 			isCrossOriginNative: true
@@ -90452,6 +90493,16 @@ async function runNativeBackgroundCheckNow() {
 	} catch {}
 	return false;
 }
+async function cancelNativeApkDownload() {
+	try {
+		if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return false;
+		if (typeof NativeUpdater.cancelDownload === "function") {
+			const res = await NativeUpdater.cancelDownload();
+			return Boolean(res?.ok);
+		}
+	} catch {}
+	return false;
+}
 // node_modules/@capacitor/synapse/dist/synapse.mjs
 function s(t) {
 	t.CapacitorUtils.Synapse = new Proxy({}, { get(e, n) {
@@ -90600,10 +90651,10 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-CG5ZN2rJ.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-B5FsldeB.js").then((m) => new m.FilesystemWeb()), []) });
 f();
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-BaZz8QRF.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-C-kog88A.js").then((m) => new m.ShareWeb()), []) });
 // src/utils/nativeDownload.ts
 function sanitizeDownloadFileName(rawName) {
 	return rawName.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, "_") || `download_${Date.now()}`;
@@ -94826,7 +94877,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-DSDaSOra.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-DGbIUz1L.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativeNotifications.ts
@@ -95416,7 +95467,16 @@ var TRANSLATIONS = {
 		updatePermissionPrompt: "تم تنزيل التحديث بنجاح. يرجى تفعيل خيار «السماح بتثبيت التطبيقات» من الإعدادات ثم الضغط على «تثبيت التحديث الآن».",
 		installDownloadedBtn: "تثبيت التحديث الآن",
 		downloadPackageBtn: "",
-		laterBtn: "لاحقاً",
+		laterBtn: "إلغاء",
+		cancelUpdateBtn: "إلغاء",
+		cancelDownloadBtn: "إلغاء التنزيل",
+		downloadCanceledMsg: "تم إلغاء التنزيل. يمكنك التحديث في أي وقت عند إعادة المحاولة.",
+		updateInPlaceNote: "تحديث مباشر داخل التطبيق — لن تُحذف أي بيانات أو درجات أو حسابات.",
+		updateConnectingLabel: "جاري الاتصال بخادم الحزمة...",
+		updateCurrentVersionLabel: "الحالي",
+		updateNextVersionLabel: "الجديد",
+		updateRetryBtn: "إعادة المحاولة",
+		updateReopenChipLabel: "تحديث متاح",
 		updatedBannerToast: "تم تحديث البوابة وتنزيل أحدث البيانات بنجاح.",
 		updateRetryError: "تعذر تنزيل التحديث حالياً، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى."
 	},
@@ -95698,7 +95758,16 @@ var TRANSLATIONS = {
 		updatePermissionPrompt: "Update downloaded. Enable install permission in Settings, then tap \"Install Downloaded Update\".",
 		installDownloadedBtn: "Install Downloaded Update",
 		downloadPackageBtn: "",
-		laterBtn: "Later",
+		laterBtn: "Cancel",
+		cancelUpdateBtn: "Cancel",
+		cancelDownloadBtn: "Cancel Download",
+		downloadCanceledMsg: "Download canceled. You can update anytime by trying again.",
+		updateInPlaceNote: "Direct in-place update — your account, grades, and data stay intact.",
+		updateConnectingLabel: "Connecting to package server...",
+		updateCurrentVersionLabel: "Current",
+		updateNextVersionLabel: "New",
+		updateRetryBtn: "Try Again",
+		updateReopenChipLabel: "Update available",
 		updatedBannerToast: "The portal has been updated successfully.",
 		updateRetryError: "Could not download the update right now. Please check your internet connection and try again."
 	},
@@ -95980,7 +96049,16 @@ var TRANSLATIONS = {
 		updatePermissionPrompt: "نوێکاری داگیرا. تکایە ڕێگەدان بە دامەزراندن لە ڕێکخستنەکان چالاک بکە و پاشان کلیک لە «دامەزراندنی نوێکاری ئێستا» بکە.",
 		installDownloadedBtn: "دامەزراندنی نوێکاری ئێستا",
 		downloadPackageBtn: "",
-		laterBtn: "دواتر",
+		laterBtn: "هەڵوەشاندنەوە",
+		cancelUpdateBtn: "هەڵوەشاندنەوە",
+		cancelDownloadBtn: "ڕاگرتنی داگرتن",
+		downloadCanceledMsg: "داگرتن ڕاگیرا. دەتوانیت هەر کاتێک بتەوێت دووبارە نوێ بکەیتەوە.",
+		updateInPlaceNote: "نوێکردنەوەی ڕاستەوخۆ لە ناو ئەپ — هیچ زانیاری و نمرەیەک ناسڕێتەوە.",
+		updateConnectingLabel: "پەیوەندیکردن بە سێرڤەری پاکێجەوە...",
+		updateCurrentVersionLabel: "ئێستا",
+		updateNextVersionLabel: "نوێ",
+		updateRetryBtn: "دووبارە هەوڵبدە",
+		updateReopenChipLabel: "نوێکاری بەردەستە",
 		updatedBannerToast: "دەروازە بە سەرکەوتوویی نوێ کرایەوە.",
 		updateRetryError: "لەم کاتەدا نەتوانرا نوێکاری دابگیرێت، تکایە هێڵی ئینتەرنێت بپشکنە و دووبارە هەوڵبدە."
 	}
@@ -102470,6 +102548,10 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 	const [otaGithubRepo, setOtaGithubRepo] = (0, import_react.useState)(() => extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) || getBakedGithubRepoSlug() || "88hussein66-oss/bawabat-almutafaweqat");
 	const [publishingOta, setPublishingOta] = (0, import_react.useState)(false);
 	const [otaStatus, setOtaStatus] = (0, import_react.useState)(null);
+	const [uploadingApk, setUploadingApk] = (0, import_react.useState)(false);
+	const [apkUploadProgress, setApkUploadProgress] = (0, import_react.useState)(0);
+	const [uploadedPkgMeta, setUploadedPkgMeta] = (0, import_react.useState)(null);
+	const apkFileInputRef = (0, import_react.useRef)(null);
 	const [students, setStudents] = (0, import_react.useState)([]);
 	const [rawStudents, setRawStudents] = (0, import_react.useState)([]);
 	const [credentials, setCredentials] = (0, import_react.useState)([]);
@@ -102842,6 +102924,109 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 			});
 		} finally {
 			setPublishingOta(false);
+		}
+	};
+	(0, import_react.useEffect)(() => {
+		let active = true;
+		const { targetUrl } = resolveApiEndpointUrl("/api/app/release/uploaded-meta");
+		fetch(targetUrl, { cache: "no-store" }).then(async (res) => {
+			if (!res.ok || !active) return;
+			const data = await res.json();
+			if (active && data && typeof data.available === "boolean") setUploadedPkgMeta({
+				available: data.available,
+				versionCode: data.versionCode,
+				versionName: data.versionName,
+				sizeBytes: data.sizeBytes,
+				publishedAt: data.publishedAt,
+				apkUrl: data.apkUrl
+			});
+		}).catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, []);
+	const handleUploadDirectApk = async (file) => {
+		if (!file || uploadingApk) return;
+		if (!file.name.toLowerCase().endsWith(".apk")) {
+			setOtaStatus({
+				type: "err",
+				text: "يرجى اختيار ملف حزمة أندرويد بامتداد .apk فقط."
+			});
+			return;
+		}
+		if (file.size < 102400 || file.size > 0x9600000) {
+			setOtaStatus({
+				type: "err",
+				text: "حجم ملف الحزمة يجب أن يكون بين 100 كيلوبايت و150 ميجابايت."
+			});
+			return;
+		}
+		setOtaStatus(null);
+		setUploadingApk(true);
+		setApkUploadProgress(0);
+		try {
+			const idToken = auth.currentUser ? await auth.currentUser.getIdToken(false) : "";
+			const { targetUrl } = resolveApiEndpointUrl("/api/app/release/upload");
+			const uploadRes = await new Promise((resolve, reject) => {
+				const xhr = new XMLHttpRequest();
+				xhr.open("POST", targetUrl, true);
+				xhr.withCredentials = true;
+				xhr.setRequestHeader("Content-Type", "application/vnd.android.package-archive");
+				if (idToken) xhr.setRequestHeader("Authorization", `Bearer ${idToken}`);
+				xhr.setRequestHeader("x-release-version-name", encodeURIComponent(otaVersionLabel.trim()));
+				xhr.setRequestHeader("x-release-title", encodeURIComponent(otaTitle.trim() || "تحديث جديد متاح للبوابة"));
+				xhr.setRequestHeader("x-release-notes", encodeURIComponent(otaNotes.trim()));
+				xhr.upload.onprogress = (ev) => {
+					if (ev.lengthComputable && ev.total > 0) setApkUploadProgress(Math.min(99, Math.round(ev.loaded * 100 / ev.total)));
+				};
+				xhr.onload = () => {
+					let json = {};
+					try {
+						json = JSON.parse(xhr.responseText || "{}");
+					} catch {}
+					if (xhr.status >= 200 && xhr.status < 300 && json.ok && typeof json.apkUrl === "string") resolve({
+						ok: true,
+						versionCode: Number(json.versionCode || 1),
+						versionName: String(json.versionName || otaVersionLabel.trim() || "1.0.1"),
+						sizeBytes: Number(json.sizeBytes || file.size),
+						publishedAt: String(json.publishedAt || (/* @__PURE__ */ new Date()).toISOString()),
+						apkUrl: json.apkUrl
+					});
+					else reject(new Error(typeof json.error === "string" && json.error ? json.error : "تعذر رفع حزمة التحديث حالياً."));
+				};
+				xhr.onerror = () => reject(/* @__PURE__ */ new Error("تعذر الاتصال بالخادم أثناء رفع الحزمة."));
+				xhr.send(file);
+			});
+			setApkUploadProgress(100);
+			setOtaApkUrl(uploadRes.apkUrl);
+			setOtaVersionLabel(uploadRes.versionName);
+			setUploadedPkgMeta({
+				available: true,
+				versionCode: uploadRes.versionCode,
+				versionName: uploadRes.versionName,
+				sizeBytes: uploadRes.sizeBytes,
+				publishedAt: uploadRes.publishedAt,
+				apkUrl: uploadRes.apkUrl
+			});
+			await publishPublicAppReleaseFirestore({
+				releaseVersionLabel: uploadRes.versionName,
+				releaseTitle: otaTitle.trim() || "تحديث جديد متاح للبوابة",
+				releaseNotes: otaNotes.trim(),
+				apkDownloadUrl: uploadRes.apkUrl,
+				iosDownloadUrl: otaIosUrl
+			});
+			setOtaStatus({
+				type: "ok",
+				text: `تم رفع الحزمة (${uploadRes.versionName} · ${formatDownloadBytesLabel(uploadRes.sizeBytes)}) وإرسال إشعار التنزيل والتحديث الداخلي لكل المستخدمين فوراً.`
+			});
+		} catch (err) {
+			setOtaStatus({
+				type: "err",
+				text: sanitizeUserFacingErrorMessage(err, "تعذر رفع حزمة التحديث المباشرة.")
+			});
+		} finally {
+			setUploadingApk(false);
+			if (apkFileInputRef.current) apkFileInputRef.current.value = "";
 		}
 	};
 	const selectedStudentExists = Boolean(selectedStudentId && rawStudents.some((st) => st.id === selectedStudentId));
@@ -106494,6 +106679,66 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 												className: "w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] focus:outline-none"
 											})] }),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-2.5",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "flex flex-wrap items-start justify-between gap-2",
+														children: [
+															/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+																className: "min-w-0",
+																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+																	className: "text-xs font-extrabold text-emerald-950 dark:text-emerald-100",
+																	children: "رفع حزمة APK مباشرة وإرسالها لكل المستخدمين (بدون روابط)"
+																}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+																	className: "text-[11px] text-emerald-900/80 dark:text-emerald-200/85 mt-0.5 leading-relaxed",
+																	children: "ارفعي ملف التحديث (.apk) مباشرة من جهازك ليظهر لكل المستخدمين داخل التطبيق مع زري «تنزيل وتحديث» و«إلغاء» ويُثبّت كتحديث مباشر دون حذف التطبيق السابق."
+																})]
+															}),
+															/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+																ref: apkFileInputRef,
+																type: "file",
+																accept: ".apk,application/vnd.android.package-archive",
+																onChange: (e) => {
+																	const picked = e.target.files?.[0] ?? null;
+																	handleUploadDirectApk(picked);
+																},
+																className: "sr-only",
+																id: "ota-direct-apk-file"
+															}),
+															/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+																type: "button",
+																disabled: uploadingApk,
+																onClick: () => apkFileInputRef.current?.click(),
+																className: "min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 transition",
+																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: uploadingApk ? `جاري رفع الحزمة ${apkUploadProgress}%` : "اختيار ورفع ملف APK" })]
+															})
+														]
+													}),
+													uploadingApk && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+														className: "h-2 w-full rounded-full bg-emerald-200/70 dark:bg-emerald-900/70 overflow-hidden",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+															className: "h-full bg-emerald-600 transition-all duration-150",
+															style: { width: `${Math.max(4, Math.min(100, apkUploadProgress))}%` }
+														})
+													}),
+													uploadedPkgMeta?.available && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+														className: "text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5",
+														children: [
+															"الحزمة المرفوعة حالياً: الإصدار",
+															" ",
+															/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																dir: "ltr",
+																className: "font-mono-num font-bold",
+																children: uploadedPkgMeta.versionName
+															}),
+															uploadedPkgMeta.sizeBytes ? ` (${formatDownloadBytesLabel(uploadedPkgMeta.sizeBytes)})` : "",
+															" · ",
+															"جاهزة للتنزيل الداخلي المباشر لجميع الأجهزة."
+														]
+													})
+												]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 												className: "p-3 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-sky-200/80 dark:border-sky-800/60 space-y-2",
 												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 													htmlFor: "ota-github-repo",
@@ -107483,6 +107728,185 @@ var AppCreditsFooter = ({ bottomNavBreakpoint = "none" }) => {
 				"data-testid": "immutable-preparer-line",
 				className: "text-[11px] sm:text-xs font-semibold tracking-wide text-slate-100 leading-relaxed break-words",
 				children: publicConfig.preparerCredit
+			})]
+		})
+	});
+};
+// src/components/AppUpdateDialog.tsx
+/**
+* ReVanced / YouTube Vanced-style in-app update dialog.
+* - Shows Download & Cancel buttons whenever a newer release is available.
+* - Downloads the package internally inside the app with live bytes/percentage progress and a Cancel Download button.
+* - Automatically triggers Android's in-place Update confirmation dialog without uninstalling or wiping user data.
+* - Dismissing only hides the dialog for the current session; it returns next time the app opens until updated.
+*/
+var AppUpdateDialog = ({ autoUpdate }) => {
+	const { t, dir } = useLanguage();
+	if (!autoUpdate.updateAvailable) return null;
+	const isNativeBinary = autoUpdate.isNativePlatform && autoUpdate.hasBinaryUpdate;
+	const progress = autoUpdate.downloadProgress;
+	const progressSummary = progress ? formatDownloadProgressSummary({
+		bytesRead: progress.bytesRead,
+		totalBytes: progress.totalBytes,
+		percent: progress.percent
+	}) : "";
+	const stageLabel = progress?.stage === "verifying" || progress?.stage === "ready_to_install" ? t.updatePreparingInstallLabel : progress?.stage === "connecting" ? t.updateConnectingLabel : t.updateDownloadingLabel;
+	const progressWidth = progress ? Math.max(6, Math.min(100, progress.percent > 0 ? progress.percent : 16)) : 12;
+	const ArrowIcon = dir === "rtl" ? ArrowLeft : ArrowRight;
+	if (autoUpdate.dismissed && !autoUpdate.installing) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		dir,
+		className: "fixed bottom-4 inset-x-4 sm:inset-x-auto sm:start-4 z-50 flex justify-center sm:justify-start pointer-events-none print:hidden",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+			type: "button",
+			onClick: autoUpdate.reopenPrompt,
+			"data-testid": "ota-update-reopen-chip",
+			className: "pointer-events-auto min-h-[40px] px-4 rounded-2xl bg-[#0F4C81] hover:bg-[#0c3f6b] text-white border border-sky-300/35 shadow-lg inline-flex items-center gap-2 text-xs font-extrabold cursor-pointer transition active:scale-[0.98]",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 text-amber-300 shrink-0" }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.updateReopenChipLabel }),
+				autoUpdate.nextVersion && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+					dir: "ltr",
+					className: "font-mono-num text-[11px] bg-white/15 px-1.5 py-0.5 rounded-md",
+					children: ["v", autoUpdate.nextVersion]
+				})
+			]
+		})
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		dir,
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-labelledby": "ota-update-dialog-title",
+		"data-testid": "ota-update-dialog",
+		className: "fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs print:hidden",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "bg-[#0F4C81] px-5 py-4 text-white flex items-start justify-between gap-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-3 min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "w-11 h-11 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0",
+						children: autoUpdate.installing ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-5 h-5 text-amber-300 animate-spin" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-5 h-5 text-amber-300" })
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							id: "ota-update-dialog-title",
+							className: "text-base font-extrabold leading-snug",
+							children: autoUpdate.releaseTitle || t.updateAvailableTitle
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-[11px] text-sky-100/90 mt-0.5",
+							children: t.brandName
+						})]
+					})]
+				}), !autoUpdate.installing && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: autoUpdate.dismissPrompt,
+					"aria-label": t.cancelUpdateBtn,
+					className: "w-8 h-8 rounded-lg hover:bg-white/15 text-sky-100 flex items-center justify-center shrink-0 cursor-pointer transition",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, { className: "w-4 h-4" })
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "p-5 space-y-4",
+				children: [
+					autoUpdate.nextVersion && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-center gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 px-3 py-2.5 text-xs",
+						children: [autoUpdate.appVersion && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-1.5 text-slate-500 dark:text-slate-400",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.updateCurrentVersionLabel }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								dir: "ltr",
+								className: "font-mono-num font-bold text-slate-700 dark:text-slate-200",
+								children: ["v", autoUpdate.appVersion]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowIcon, { className: "w-3.5 h-3.5 text-slate-400 shrink-0" })] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-1.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-slate-500 dark:text-slate-400",
+								children: t.updateNextVersionLabel
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								dir: "ltr",
+								className: "font-mono-num font-extrabold text-[#0F4C81] dark:text-sky-300",
+								children: ["v", autoUpdate.nextVersion]
+							})]
+						})]
+					}),
+					autoUpdate.releaseNotes && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2.5 max-h-32 overflow-y-auto",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line",
+							children: autoUpdate.releaseNotes
+						})
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-start gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/60 px-3 py-2.5 text-[11px] font-medium text-emerald-900 dark:text-emerald-200 leading-relaxed",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.updateInPlaceNote })]
+					}),
+					autoUpdate.installing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-testid": "ota-update-progress",
+						className: "rounded-xl bg-sky-50 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/60 px-3.5 py-3 space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2 text-xs font-bold text-[#0F4C81] dark:text-sky-200",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: stageLabel }), progressSummary && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								dir: "ltr",
+								className: "font-mono-num text-[11px]",
+								children: progressSummary
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "h-2.5 w-full rounded-full bg-sky-200/70 dark:bg-sky-900/70 overflow-hidden",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: `h-full rounded-full bg-[#0F4C81] dark:bg-sky-400 transition-all duration-150 ${!progress || progress.totalBytes <= 0 && progress.percent <= 0 ? "animate-pulse" : ""}`,
+								style: { width: `${progressWidth}%` }
+							})
+						})]
+					}),
+					autoUpdate.needsInstallPermission && !autoUpdate.installing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.updatePermissionPrompt })]
+					}),
+					autoUpdate.downloadCanceled && !autoUpdate.installing && !autoUpdate.updateError && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-700 dark:text-slate-200",
+						children: t.downloadCanceledMsg
+					}),
+					autoUpdate.updateError && !autoUpdate.installing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						role: "alert",
+						className: "flex items-start gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 px-3 py-2.5 text-xs text-rose-900 dark:text-rose-200 leading-relaxed",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, { className: "w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: autoUpdate.updateError })]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "flex items-center gap-2.5 pt-1",
+						children: autoUpdate.installing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => void autoUpdate.cancelDownload(),
+							"data-testid": "ota-update-abort-btn",
+							className: "w-full min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.99]",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.cancelDownloadBtn })]
+						}) : autoUpdate.needsInstallPermission ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => void autoUpdate.resumeCachedInstall(),
+							"data-testid": "ota-update-install-cached-btn",
+							className: "flex-1 min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.99]",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.installDownloadedBtn })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: autoUpdate.dismissPrompt,
+							"data-testid": "ota-update-cancel-btn",
+							className: "min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer transition",
+							children: t.cancelUpdateBtn
+						})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => void autoUpdate.applyUpdateNow(),
+							"data-testid": "ota-update-apply-btn",
+							className: "flex-1 min-h-[44px] px-4 rounded-xl bg-[#0F4C81] hover:bg-[#0c3f6b] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.99]",
+							children: [isNativeBinary || autoUpdate.hasBinaryUpdate ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: autoUpdate.updateError ? t.updateRetryBtn : isNativeBinary ? t.updateNativeAutoBtn : t.updateNowBtn })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: autoUpdate.dismissPrompt,
+							"data-testid": "ota-update-cancel-btn",
+							className: "min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer transition",
+							children: t.cancelUpdateBtn
+						})] })
+					})
+				]
 			})]
 		})
 	});
@@ -111556,6 +111980,7 @@ function useAppAutoUpdate() {
 	const [installing, setInstalling] = (0, import_react.useState)(false);
 	const [justUpdated, setJustUpdated] = (0, import_react.useState)(false);
 	const [needsInstallPermission, setNeedsInstallPermission] = (0, import_react.useState)(false);
+	const [downloadCanceled, setDownloadCanceled] = (0, import_react.useState)(false);
 	const [updateError, setUpdateError] = (0, import_react.useState)(null);
 	const [downloadProgress, setDownloadProgress] = (0, import_react.useState)(null);
 	const [appVersion, setAppVersion] = (0, import_react.useState)(null);
@@ -111649,6 +112074,27 @@ function useAppAutoUpdate() {
 		let progressHandle = null;
 		NativeUpdater.addListener("downloadProgress", (progress) => {
 			if (!active) return;
+			if (progress.stage === "canceled") {
+				setInstalling(false);
+				setDownloadProgress(null);
+				setDownloadCanceled(true);
+				return;
+			}
+			if (progress.stage === "error" && progress.message) {
+				setInstalling(false);
+				setDownloadProgress(null);
+				setUpdateError(sanitizeUserFacingErrorMessage(progress.message, "تعذر إتمام التحديث المباشر، يرجى المحاولة مرة أخرى."));
+				return;
+			}
+			if (progress.stage === "installed") {
+				setInstalling(false);
+				setDownloadProgress(null);
+				setUpdateAvailable(false);
+				setJustUpdated(true);
+				refreshNativeInfoAndResume();
+				return;
+			}
+			setDownloadCanceled(false);
 			setDownloadProgress(progress);
 			if (progress.stage === "needs_permission") {
 				setNeedsInstallPermission(true);
@@ -111803,6 +112249,7 @@ function useAppAutoUpdate() {
 	const applyUpdateNow = (0, import_react.useCallback)(async () => {
 		if (installing) return;
 		setUpdateError(null);
+		setDownloadCanceled(false);
 		setInstalling(true);
 		const isNative = checkIsNativeCapacitor();
 		try {
@@ -111818,7 +112265,10 @@ function useAppAutoUpdate() {
 						url: effectiveResolution.apkUrl,
 						...fallbackApkUrl ? { fallbackUrl: fallbackApkUrl } : {}
 					});
-					if (res.status === "needs_install_permission") {
+					if (res.status === "canceled") {
+						setDownloadProgress(null);
+						setDownloadCanceled(true);
+					} else if (res.status === "needs_install_permission") {
 						setNeedsInstallPermission(true);
 						waitingInstallPermissionRef.current = true;
 					} else if (res.status === "installer_launched") {
@@ -111914,8 +112364,20 @@ function useAppAutoUpdate() {
 	(0, import_react.useEffect)(() => {
 		applyUpdateNowRef.current = applyUpdateNow;
 	}, [applyUpdateNow]);
+	const cancelDownload = (0, import_react.useCallback)(async () => {
+		try {
+			await cancelNativeApkDownload();
+		} catch {}
+		setInstalling(false);
+		setDownloadProgress(null);
+		setDownloadCanceled(true);
+		setUpdateError(null);
+	}, []);
 	const dismissPrompt = (0, import_react.useCallback)(() => {
 		setDismissed(true);
+	}, []);
+	const reopenPrompt = (0, import_react.useCallback)(() => {
+		setDismissed(false);
 	}, []);
 	(0, import_react.useEffect)(() => {
 		if (!justUpdated) return;
@@ -112122,25 +112584,30 @@ function useAppAutoUpdate() {
 	}, [performSilentReload]);
 	return {
 		updateAvailable,
+		dismissed,
 		isNativePlatform,
 		hasBinaryUpdate,
 		installing,
 		downloadProgress,
+		downloadCanceled,
 		needsInstallPermission,
 		updateError,
 		justUpdated,
 		appVersion,
+		installedVersionCode: nativeAppInfo?.versionCode ?? getBakedNativeVersionCode(),
 		nextVersion,
 		releaseTitle,
 		releaseNotes,
 		releaseConfig,
 		packageDownloadUrl,
 		applyUpdateNow,
+		cancelDownload,
 		resumeCachedInstall,
 		checkForUpdatesNow,
 		checkingRelease,
 		lastReleaseCheckedAt,
-		dismissPrompt
+		dismissPrompt,
+		reopenPrompt
 	};
 }
 // src/App.tsx
@@ -112151,36 +112618,9 @@ function App() {
 	const [authNotice, setAuthNotice] = (0, import_react.useState)(null);
 	const [authReady, setAuthReady] = (0, import_react.useState)(false);
 	const [integrityLocked, setIntegrityLocked] = (0, import_react.useState)(null);
-	const updateBannerRef = (0, import_react.useRef)(null);
 	(0, import_react.useEffect)(() => {
-		const root = document.documentElement;
-		if (!autoUpdate.updateAvailable) {
-			root.style.setProperty("--ota-banner-offset", "0px");
-			return;
-		}
-		const el = updateBannerRef.current;
-		const syncOffset = () => {
-			const h = el ? Math.ceil(el.getBoundingClientRect().height) : 0;
-			root.style.setProperty("--ota-banner-offset", `${h}px`);
-		};
-		syncOffset();
-		if (el && typeof ResizeObserver !== "undefined") {
-			const ro = new ResizeObserver(syncOffset);
-			ro.observe(el);
-			return () => {
-				ro.disconnect();
-				root.style.setProperty("--ota-banner-offset", "0px");
-			};
-		}
-		return () => {
-			root.style.setProperty("--ota-banner-offset", "0px");
-		};
-	}, [
-		autoUpdate.updateAvailable,
-		autoUpdate.installing,
-		autoUpdate.needsInstallPermission,
-		autoUpdate.updateError
-	]);
+		document.documentElement.style.setProperty("--ota-banner-offset", "0px");
+	}, []);
 	(0, import_react.useEffect)(() => {
 		let active = true;
 		fetch("/api/integrity/status", { cache: "no-store" }).then(async (res) => {
@@ -112237,10 +112677,7 @@ function App() {
 		};
 		const focusBanner = (triggerDownload) => {
 			window.setTimeout(() => {
-				updateBannerRef.current?.scrollIntoView({
-					behavior: "smooth",
-					block: "start"
-				});
+				autoUpdate.reopenPrompt();
 				if (triggerDownload && autoUpdate.updateAvailable && !autoUpdate.installing && !autoUpdate.needsInstallPermission) autoUpdate.applyUpdateNow();
 			}, 120);
 		};
@@ -112314,93 +112751,7 @@ function App() {
 		dir,
 		className: "min-h-screen w-full max-w-full overflow-x-clip flex flex-col print:block print:min-h-0 print:overflow-visible",
 		children: [
-			autoUpdate.updateAvailable && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				ref: updateBannerRef,
-				role: "region",
-				"aria-live": "polite",
-				"data-testid": "ota-update-banner",
-				className: "sticky top-0 z-50 bg-[#0F4C81] text-white px-3 py-2 border-b border-sky-400/30 shadow-md print:hidden",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "max-w-5xl mx-auto flex flex-col gap-1.5",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-center justify-between gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center gap-2 min-w-0 flex-1",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-4 h-4 text-amber-300 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "min-w-0 flex flex-col gap-0.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex flex-wrap items-center gap-x-2 gap-y-0.5",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-											className: "text-xs sm:text-sm font-extrabold leading-snug",
-											children: autoUpdate.releaseTitle || t.updateAvailableTitle
-										}), autoUpdate.nextVersion && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "text-[11px] font-mono-num font-bold bg-white/15 px-2 py-0.5 rounded-md",
-											children: [
-												t.updateVersionPrefix,
-												" ",
-												autoUpdate.nextVersion
-											]
-										})]
-									}), autoUpdate.releaseNotes && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-										className: "text-[11px] text-sky-100/95 truncate max-w-2xl",
-										children: autoUpdate.releaseNotes
-									})]
-								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "flex items-center gap-2 shrink-0",
-								children: autoUpdate.needsInstallPermission ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									disabled: autoUpdate.installing,
-									onClick: () => void autoUpdate.resumeCachedInstall(),
-									"data-testid": "ota-update-install-cached-btn",
-									className: "min-h-[34px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.installDownloadedBtn })]
-								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									disabled: autoUpdate.installing,
-									onClick: () => void autoUpdate.applyUpdateNow(),
-									"data-testid": "ota-update-apply-btn",
-									className: "min-h-[34px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition",
-									children: [autoUpdate.installing ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5 shrink-0 animate-spin" }) : autoUpdate.isNativePlatform || autoUpdate.hasBinaryUpdate ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: autoUpdate.installing ? t.updatingNowLabel : autoUpdate.isNativePlatform && autoUpdate.hasBinaryUpdate ? t.updateNativeAutoBtn : t.updateNowBtn })]
-								})
-							})]
-						}),
-						autoUpdate.installing && autoUpdate.downloadProgress && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "space-y-1",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center justify-between gap-2 text-[11px] text-sky-100",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: autoUpdate.downloadProgress.stage === "verifying" || autoUpdate.downloadProgress.stage === "ready_to_install" ? t.updatePreparingInstallLabel : t.updateDownloadingLabel }), (() => {
-									const summary = formatDownloadProgressSummary({
-										bytesRead: autoUpdate.downloadProgress.bytesRead,
-										totalBytes: autoUpdate.downloadProgress.totalBytes,
-										percent: autoUpdate.downloadProgress.percent
-									});
-									return summary ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										dir: "ltr",
-										className: "font-mono-num font-bold",
-										children: summary
-									}) : null;
-								})()]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "h-1.5 w-full rounded-full bg-white/20 overflow-hidden",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: `h-full bg-amber-300 transition-all duration-150 ${autoUpdate.downloadProgress.totalBytes <= 0 && autoUpdate.downloadProgress.percent <= 0 ? "animate-pulse" : ""}`,
-									style: { width: `${Math.max(8, Math.min(100, autoUpdate.downloadProgress.percent || 18))}%` }
-								})
-							})]
-						}),
-						autoUpdate.needsInstallPermission && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-[11px] text-amber-100 bg-white/10 rounded-lg px-2.5 py-1.5 leading-relaxed",
-							children: t.updatePermissionPrompt
-						}),
-						autoUpdate.updateError && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-[11px] text-rose-100 bg-rose-900/50 border border-rose-400/40 rounded-lg px-2.5 py-1.5 leading-relaxed",
-							children: autoUpdate.updateError
-						})
-					]
-				})
-			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AppUpdateDialog, { autoUpdate }),
 			autoUpdate.justUpdated && !autoUpdate.updateAvailable && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				role: "status",
 				className: "relative z-50 bg-emerald-700 text-white px-3 py-2 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 print:hidden",
