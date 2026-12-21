@@ -852,7 +852,7 @@ async function resolveAuthenticatedSessionInternal(
           const studentSnap = await readDocFresh(doc(db, 'students', studentId));
           if (
             studentSnap.exists() &&
-            String(studentSnap.data().claimId || '') === userClaimId
+            String(studentSnap.data().claimId || '').trim() === userClaimId.trim()
           ) {
             if (expectedTab) {
               const access = checkLoginRoleTabAccess('student', expectedTab);

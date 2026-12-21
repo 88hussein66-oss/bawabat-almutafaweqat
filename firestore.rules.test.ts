@@ -78,7 +78,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
 
   // 8. Dirty Dozen #10: Direct messages isolate read/list strictly to studentId or recipientAdminId
   assert.match(rulesText, /resource\.data\.recipientAdminId == request\.auth\.uid/);
-  assert.match(rulesText, /myStudentData\(\)\.messagingBlocked == false/);
+  assert.match(rulesText, /st\.messagingBlocked == false/);
 
   // 9. Dirty Dozen #11: Path ID validation regex enforced
   assert.match(rulesText, /id\.matches\('\^\[a-zA-Z0-9_\\\\-\]\+\$'\)/);
@@ -117,7 +117,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.ok(dmUpdateMatch, 'directMessages update block missing');
   assert.match(
     dmUpdateMatch[0],
-    /isOwnerStudentOf\(existing\(\)\.studentId\)[\s\S]*?hiddenByStudent[\s\S]*?affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/
+    /hiddenByStudent[\s\S]*?affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)[\s\S]*?isOwnerStudentOf\(existing\(\)\.studentId\)/
   );
 
   // 13. Optimized linked-admin doc-passing rule (prevents batch permission limits for username/password sessions) & replyable greetings
@@ -172,9 +172,10 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
     'isValidDirectMessageUpdate must not block narrow flag-only updates on legacy records'
   );
 
-  // 19. Null-safe messagingBlocked / isReadByAdmin & trim-safe student users/{uid} claim linkage
+  // 19. Null-safe messagingBlocked / isReadByAdmin, trim-safe claim linkage & low-read student DM create helper
   assert.ok(rulesText.includes('function isStudentMessagingAllowed(studentId)'));
-  assert.ok(rulesText.includes('myStudentData().messagingBlocked == null'));
+  assert.ok(rulesText.includes('function canStudentCreateDirectMessage(studentId)'));
+  assert.ok(rulesText.includes('st.messagingBlocked == null'));
   assert.ok(rulesText.includes("data.claimId.trim() == incoming().claimId.trim()"));
   assert.ok(rulesText.includes("existing().isReadByAdmin == null || existing().isReadByAdmin == false"));
 });

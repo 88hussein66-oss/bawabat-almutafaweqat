@@ -79,7 +79,7 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "a6321ee14cc08f90f91b5fb29b6a6fa2"
+    "revision": "448237f71177ea112f670c13ca119f1a"
   }, {
     "url": "src/assets/images/school_campus_editorial_1796047577226.jpg",
     "revision": "9d3a37a01d0a94fa226803eaa7a0ef08"
@@ -87,22 +87,22 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Dxeuga9-.js",
     "revision": null
   }, {
-    "url": "assets/web-c0qiVph3.js",
+    "url": "assets/web-_FDoyQ1F.js",
     "revision": null
   }, {
-    "url": "assets/web-KEAf2PG6.js",
+    "url": "assets/web-DepWeP4-.js",
     "revision": null
   }, {
-    "url": "assets/web-JoKksbuX.js",
+    "url": "assets/web-CLg9KQ2S.js",
     "revision": null
   }, {
-    "url": "assets/web-BnzxwgjU.js",
+    "url": "assets/web-BGtREpH3.js",
     "revision": null
   }, {
     "url": "assets/index-vAcHbzsf.css",
     "revision": null
   }, {
-    "url": "assets/index-Ba46bHqb.js",
+    "url": "assets/index-BmNNDzK3.js",
     "revision": null
   }, {
     "url": "assets/aistudio/image_9ad1f249_1ea90514.jpg",

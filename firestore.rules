@@ -188,8 +188,7 @@ service cloud.firestore {
     function matchesLinkedStudentDoc(u, st) {
       return (
         (
-          isVerifiedUser()
-          && ('linkedUid' in st)
+          ('linkedUid' in st)
           && st.linkedUid == request.auth.uid
         )
         || (
@@ -199,6 +198,11 @@ service cloud.firestore {
           && ('claimId' in st)
           && st.claimId is string
           && st.claimId.trim() == u.claimId.trim()
+        )
+        || (
+          ('linkedStudentId' in u)
+          && ('id' in st)
+          && u.linkedStudentId == st.id
         )
       );
     }
@@ -228,10 +232,14 @@ service cloud.firestore {
 
     function isOwnerStudentOf(studentId) {
       return isValidId(studentId) && (
-        (isLinkedStudentUser() && myStudentId() == studentId)
+        (
+          hasUserDoc()
+          && userDocData().role == 'student'
+          && userDocData().linkedStudentId == studentId
+        )
+        || (isLinkedStudentUser() && myStudentId() == studentId)
         || (
-          isVerifiedUser()
-          && exists(/databases/$(database)/documents/students/$(studentId))
+          exists(/databases/$(database)/documents/students/$(studentId))
           && isVerifiedStudentOwnerDoc(get(/databases/$(database)/documents/students/$(studentId)).data)
         )
       );
@@ -246,17 +254,48 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/students/$(myStudentId())).data;
     }
 
+    function isStudentDocMessagingAllowed(st) {
+      return !('messagingBlocked' in st)
+        || st.messagingBlocked == null
+        || st.messagingBlocked == false;
+    }
+
     function isStudentMessagingAllowed(studentId) {
       return hasMyStudentDoc()
-        ? (!('messagingBlocked' in myStudentData()) || myStudentData().messagingBlocked == null || myStudentData().messagingBlocked == false)
+        ? isStudentDocMessagingAllowed(myStudentData())
         : (
           exists(/databases/$(database)/documents/students/$(studentId))
-          && (
-            !('messagingBlocked' in get(/databases/$(database)/documents/students/$(studentId)).data)
-            || get(/databases/$(database)/documents/students/$(studentId)).data.messagingBlocked == null
-            || get(/databases/$(database)/documents/students/$(studentId)).data.messagingBlocked == false
-          )
+          && isStudentDocMessagingAllowed(get(/databases/$(database)/documents/students/$(studentId)).data)
         );
+    }
+
+    function isLinkedStudentDocForId(u, studentId, st) {
+      return ('role' in u)
+        && u.role == 'student'
+        && ('linkedStudentId' in u)
+        && u.linkedStudentId == studentId
+        && matchesLinkedStudentDoc(u, st);
+    }
+
+    function canStudentCreateWithDoc(studentId, st) {
+      return isStudentDocMessagingAllowed(st)
+        && (
+          (
+            isActiveAuthSession()
+            && hasUserDoc()
+            && (
+              (userDocData().role == 'student' && userDocData().linkedStudentId == studentId)
+              || isLinkedStudentDocForId(userDocData(), studentId, st)
+            )
+          )
+          || (isVerifiedUser() && isVerifiedStudentOwnerDoc(st))
+        );
+    }
+
+    function canStudentCreateDirectMessage(studentId) {
+      return isValidId(studentId)
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && canStudentCreateWithDoc(studentId, get(/databases/$(database)/documents/students/$(studentId)).data);
     }
 
     function isReqStr(data, key, minLen, maxLen) {
@@ -1307,24 +1346,30 @@ service cloud.firestore {
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
-            isOwnerStudentOf(existing().studentId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
-            && incoming().isRead is bool
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+                && incoming().isRead is bool
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
+                && incoming().hiddenByStudent is bool
+              )
+            )
+            && isOwnerStudentOf(existing().studentId)
           )
           || (
-            isOwnerStudentOf(existing().studentId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
-            && incoming().hiddenByStudent is bool
-          )
-          || (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByAdmin', 'updatedAt'])
-            && incoming().hiddenByAdmin is bool
-          )
-          || (
-            isAdmin()
-            && isValidNotice(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'])
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByAdmin', 'updatedAt'])
+                && incoming().hiddenByAdmin is bool
+              )
+              || (
+                isValidNotice(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'])
+              )
+            )
+            && isAdmin()
           )
         );
       allow delete: if isAdmin() && isValidId(noticeId);
@@ -1488,6 +1533,7 @@ service cloud.firestore {
       );
       allow list: if isActiveAuthSession() && (
         (isAdmin() && (resource.data.recipientAdminId == request.auth.uid || resource.data.recipientAdminId == myAdminId()))
+        || (hasUserDoc() && userDocData().role == 'student' && resource.data.studentId == userDocData().linkedStudentId)
         || (isLinkedStudentUser() && resource.data.studentId == myStudentId())
       );
       allow create: if isActiveAuthSession()
@@ -1497,18 +1543,20 @@ service cloud.firestore {
         && incoming().createdByUid == request.auth.uid
         && isValidWriteTimestamp(incoming().createdAt)
         && isValidWriteTimestamp(incoming().updatedAt)
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && exists(/databases/$(database)/documents/schoolContacts/$(incoming().recipientAdminId))
+        && (
+          exists(/databases/$(database)/documents/schoolContacts/$(incoming().recipientAdminId))
+          || exists(/databases/$(database)/documents/admins/$(incoming().recipientAdminId))
+        )
         && (
           (
-            isAdmin()
-            && incoming().senderRole == 'admin'
-            && (incoming().recipientAdminId == request.auth.uid || incoming().recipientAdminId == myAdminId())
+            incoming().senderRole == 'student'
+            && canStudentCreateDirectMessage(incoming().studentId)
           )
           || (
-            isOwnerStudentOf(incoming().studentId)
-            && incoming().senderRole == 'student'
-            && isStudentMessagingAllowed(incoming().studentId)
+            incoming().senderRole == 'admin'
+            && (incoming().recipientAdminId == request.auth.uid || incoming().recipientAdminId == myAdminId())
+            && isAdmin()
+            && exists(/databases/$(database)/documents/students/$(incoming().studentId))
           )
         );
       allow update: if isActiveAuthSession()
@@ -1524,20 +1572,23 @@ service cloud.firestore {
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
-            isAdmin()
-            && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByAdmin', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['isReadByAdmin', 'updatedAt'])
             && incoming().isReadByAdmin is bool
+            && isAdmin()
+            && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())
           )
           || (
-            isOwnerStudentOf(existing().studentId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByStudent', 'updatedAt'])
-            && incoming().isReadByStudent is bool
-          )
-          || (
-            isOwnerStudentOf(existing().studentId)
-            && incoming().hiddenByStudent == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['isReadByStudent', 'updatedAt'])
+                && incoming().isReadByStudent is bool
+              )
+              || (
+                incoming().hiddenByStudent == true
+                && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
+              )
+            )
+            && isOwnerStudentOf(existing().studentId)
           )
         );
       allow delete: if isActiveAuthSession()
@@ -1548,9 +1599,9 @@ service cloud.firestore {
             && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())
           )
           || (
-            isOwnerStudentOf(existing().studentId)
-            && existing().senderRole == 'student'
+            existing().senderRole == 'student'
             && (!('isReadByAdmin' in existing()) || existing().isReadByAdmin == null || existing().isReadByAdmin == false)
+            && isOwnerStudentOf(existing().studentId)
           )
         );
     }
