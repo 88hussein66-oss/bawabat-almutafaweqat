@@ -70,6 +70,16 @@ interface NativeUpdaterPluginInterface {
   clearStudentBackgroundContext?(): Promise<{ ok: boolean }>;
   clearUpdateNotification?(): Promise<{ ok: boolean }>;
   consumePendingLaunchAction?(): Promise<PendingLaunchAction>;
+  isFirebaseMessagingConfigured?(): Promise<{ configured?: boolean }>;
+  showLocalAlerts?(options: {
+    alerts: Array<{
+      id: string;
+      type: string;
+      title: string;
+      message: string;
+      targetTab: string;
+    }>;
+  }): Promise<{ shown?: number }>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (progress: NativeDownloadProgress) => void
@@ -263,6 +273,41 @@ export async function consumeNativePendingLaunchAction(): Promise<PendingLaunchA
     // ignore
   }
   return null;
+}
+
+export async function isNativeFirebaseMessagingConfigured(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (Capacitor.getPlatform() !== 'android') return true;
+    if (typeof NativeUpdater.isFirebaseMessagingConfigured === 'function') {
+      const res = await NativeUpdater.isFirebaseMessagingConfigured();
+      return Boolean(res?.configured);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function showAndroidNativeLocalAlerts(
+  alerts: Array<{
+    id: string;
+    type: string;
+    title: string;
+    message: string;
+    targetTab: string;
+  }>
+): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return false;
+    if (typeof NativeUpdater.showLocalAlerts === 'function') {
+      await NativeUpdater.showLocalAlerts({ alerts });
+      return true;
+    }
+  } catch {
+    // fall back cleanly
+  }
+  return false;
 }
 
 export { NativeUpdater };

@@ -234,6 +234,7 @@ jobs:
   publish-github-release:
     name: Publish Direct Release (APK, IPA & OTA Manifest)
     needs: [build-android-apk, build-ios-ipa]
+    if: ${{ !cancelled() && (needs.build-android-apk.result == 'success' || needs.build-ios-ipa.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -267,10 +268,13 @@ jobs:
           ver_name = os.environ["APP_VER_NAME"]
           ios_signed = os.environ.get("IOS_SIGNED", "false").lower() == "true"
 
+          import glob
           base_dl = f"https://github.com/{repo}/releases/latest/download"
-          apk_url = f"{base_dl}/BawabatAlMutafaweqat-android.apk"
-          ipa_url = f"{base_dl}/BawabatAlMutafaweqat-ios.ipa"
-          plist_url = f"{base_dl}/ios-manifest.plist"
+          has_apk = bool(glob.glob("release-assets/*.apk"))
+          has_ipa = bool(glob.glob("release-assets/*.ipa"))
+          apk_url = f"{base_dl}/BawabatAlMutafaweqat-android.apk" if has_apk else ""
+          ipa_url = f"{base_dl}/BawabatAlMutafaweqat-ios.ipa" if has_ipa else ""
+          plist_url = f"{base_dl}/ios-manifest.plist" if (has_ipa and ios_signed) else ""
 
           plist_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -334,6 +338,7 @@ jobs:
             - حزمة الأندرويد: \`BawabatAlMutafaweqat-android.apk\`
             - حزمة الآيفون: \`BawabatAlMutafaweqat-ios.ipa\`
           make_latest: true
+          fail_on_unmatched_files: false
           files: |
             release-assets/*.apk
             release-assets/*.ipa

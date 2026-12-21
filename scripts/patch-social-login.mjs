@@ -104,3 +104,91 @@ if (changed) {
   console.log('[patch-social-login] Applied Android GoogleProvider.java patches');
 }
 
+const pushPluginPath = path.resolve(
+  process.cwd(),
+  'node_modules/@capacitor/push-notifications/android/src/main/java/com/capacitorjs/plugins/pushnotifications/PushNotificationsPlugin.java'
+);
+
+if (fs.existsSync(pushPluginPath)) {
+  let pushSource = fs.readFileSync(pushPluginPath, 'utf8');
+  const pushMarker = '// PATCHED_SAFE_FIREBASE_GUARD';
+  const pushRegisterNeedle =
+    '    @PluginMethod\n' +
+    '    public void register(PluginCall call) {\n' +
+    '        FirebaseMessaging.getInstance().setAutoInitEnabled(true);\n' +
+    '        FirebaseMessaging\n' +
+    '            .getInstance()\n' +
+    '            .getToken()\n' +
+    '            .addOnCompleteListener(\n' +
+    '                task -> {\n' +
+    '                    if (!task.isSuccessful()) {\n' +
+    '                        sendError(task.getException().getLocalizedMessage());\n' +
+    '                        return;\n' +
+    '                    }\n' +
+    '                    sendToken(task.getResult());\n' +
+    '                }\n' +
+    '            );\n' +
+    '        call.resolve();\n' +
+    '    }\n' +
+    '\n' +
+    '    @PluginMethod\n' +
+    '    public void unregister(PluginCall call) {\n' +
+    '        FirebaseMessaging.getInstance().setAutoInitEnabled(false);\n' +
+    '        FirebaseMessaging.getInstance().deleteToken();\n' +
+    '        call.resolve();\n' +
+    '    }';
+
+  const pushRegisterReplacement =
+    '    @PluginMethod\n' +
+    '    public void register(PluginCall call) {\n' +
+    '        ' + pushMarker + '\n' +
+    '        try {\n' +
+    '            Context ctx = getContext();\n' +
+    '            int googleAppId = ctx != null ? ctx.getResources().getIdentifier("google_app_id", "string", ctx.getPackageName()) : 0;\n' +
+    '            if (googleAppId == 0) {\n' +
+    '                sendError("Push messaging is not configured for this build.");\n' +
+    '                call.resolve();\n' +
+    '                return;\n' +
+    '            }\n' +
+    '            FirebaseMessaging.getInstance().setAutoInitEnabled(true);\n' +
+    '            FirebaseMessaging\n' +
+    '                .getInstance()\n' +
+    '                .getToken()\n' +
+    '                .addOnCompleteListener(\n' +
+    '                    task -> {\n' +
+    '                        if (!task.isSuccessful()) {\n' +
+    '                            Exception ex = task.getException();\n' +
+    '                            sendError(ex != null && ex.getLocalizedMessage() != null ? ex.getLocalizedMessage() : "FCM token registration failed");\n' +
+    '                            return;\n' +
+    '                        }\n' +
+    '                        sendToken(task.getResult());\n' +
+    '                    }\n' +
+    '                );\n' +
+    '        } catch (Throwable t) {\n' +
+    '            sendError(t.getLocalizedMessage() != null ? t.getLocalizedMessage() : "FCM unavailable");\n' +
+    '        }\n' +
+    '        call.resolve();\n' +
+    '    }\n' +
+    '\n' +
+    '    @PluginMethod\n' +
+    '    public void unregister(PluginCall call) {\n' +
+    '        try {\n' +
+    '            Context ctx = getContext();\n' +
+    '            int googleAppId = ctx != null ? ctx.getResources().getIdentifier("google_app_id", "string", ctx.getPackageName()) : 0;\n' +
+    '            if (googleAppId != 0) {\n' +
+    '                FirebaseMessaging.getInstance().setAutoInitEnabled(false);\n' +
+    '                FirebaseMessaging.getInstance().deleteToken();\n' +
+    '            }\n' +
+    '        } catch (Throwable ignored) {\n' +
+    '        }\n' +
+    '        call.resolve();\n' +
+    '    }';
+
+  if (!pushSource.includes(pushMarker) && pushSource.includes(pushRegisterNeedle)) {
+    pushSource = pushSource.replace(pushRegisterNeedle, pushRegisterReplacement);
+    fs.writeFileSync(pushPluginPath, pushSource, 'utf8');
+    console.log('[patch-social-login] Applied Android PushNotificationsPlugin.java safe FCM guard');
+  }
+}
+
+

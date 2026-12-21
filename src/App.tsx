@@ -308,7 +308,13 @@ export default function App() {
                     data-testid="ota-update-apply-btn"
                     className="min-h-[34px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${autoUpdate.installing ? 'animate-spin' : ''}`} />
+                    {autoUpdate.installing ? (
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                    ) : autoUpdate.isNativePlatform || autoUpdate.hasBinaryUpdate ? (
+                      <Download className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    )}
                     <span>
                       {autoUpdate.installing
                         ? t.updatingNowLabel

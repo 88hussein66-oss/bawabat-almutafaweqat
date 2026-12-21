@@ -100,7 +100,9 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         CAPPluginMethod(name: "syncBackgroundContext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearStudentBackgroundContext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearUpdateNotification", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "consumePendingLaunchAction", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "consumePendingLaunchAction", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "isFirebaseMessagingConfigured", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "showLocalAlerts", returnType: CAPPluginReturnPromise)
     ]
 
     private static let prefsSuite = "mutafawiqat_bg_prefs"
@@ -256,6 +258,14 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             "targetTab": tab,
             "action": action
         ])
+    }
+
+    @objc func isFirebaseMessagingConfigured(_ call: CAPPluginCall) {
+        call.resolve(["configured": true])
+    }
+
+    @objc func showLocalAlerts(_ call: CAPPluginCall) {
+        call.resolve(["shown": 0])
     }
 
     @objc func downloadAndInstallApk(_ call: CAPPluginCall) {

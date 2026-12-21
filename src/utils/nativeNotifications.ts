@@ -2,6 +2,10 @@ import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import {
+  isNativeFirebaseMessagingConfigured,
+  showAndroidNativeLocalAlerts,
+} from '../plugins/nativeUpdater';
+import {
   isValidStudentTargetTab,
   type StudentNotificationAlert,
   type StudentTargetTab,
@@ -38,7 +42,6 @@ async function ensureAndroidChannels(): Promise<void> {
         importance: 5,
         visibility: 1,
         vibration: true,
-        sound: 'default',
         lights: true,
       });
       await LocalNotifications.createChannel({
@@ -48,7 +51,6 @@ async function ensureAndroidChannels(): Promise<void> {
         importance: 5,
         visibility: 1,
         vibration: true,
-        sound: 'default',
         lights: true,
       });
     }
@@ -129,8 +131,22 @@ export async function showOsLocalNotifications(
 
   if (isNativeNotificationPlatform()) {
     try {
+      const sliced = alerts.slice(0, 6);
+      if (Capacitor.getPlatform() === 'android') {
+        const handled = await showAndroidNativeLocalAlerts(
+          sliced.map((a) => ({
+            id: a.id,
+            type: a.type,
+            title: a.title,
+            message: a.message,
+            targetTab: a.targetTab,
+          }))
+        );
+        if (handled) return;
+      }
+
       await ensureAndroidChannels();
-      const items = alerts.slice(0, 6).map((alert) => {
+      const items = sliced.map((alert) => {
         localNotificationIdSeq = (localNotificationIdSeq + 1) % 2000000000;
         const isUpdate = alert.type === 'update';
         return {
@@ -138,8 +154,6 @@ export async function showOsLocalNotifications(
           title: alert.title,
           body: alert.message,
           channelId: isUpdate ? UPDATES_CHANNEL_ID : DEFAULT_CHANNEL_ID,
-          smallIcon: 'ic_launcher',
-          sound: 'default',
           autoCancel: true,
           extra: {
             targetTab: alert.targetTab,
@@ -147,7 +161,6 @@ export async function showOsLocalNotifications(
             alertType: alert.type,
             action: isUpdate ? 'open_update' : '',
           },
-          schedule: { at: new Date(Date.now() + 250), allowWhileIdle: true },
         };
       });
       await LocalNotifications.schedule({ notifications: items });
@@ -285,6 +298,12 @@ export async function registerDevicePushNotifications(options: {
 
   const removers: Array<() => void> = [];
   try {
+    if (rawPlatform === 'android') {
+      const fcmReady = await isNativeFirebaseMessagingConfigured();
+      if (!fcmReady) {
+        return () => {};
+      }
+    }
     await ensureAndroidChannels();
     const perm = await PushNotifications.checkPermissions();
     let granted = perm.receive === 'granted';

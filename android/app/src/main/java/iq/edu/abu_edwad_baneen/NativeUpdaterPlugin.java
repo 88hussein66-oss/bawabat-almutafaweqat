@@ -1,6 +1,9 @@
 package iq.edu.abu_edwad_baneen;
 
+import android.Manifest;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -9,7 +12,10 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -27,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "NativeUpdater")
 public class NativeUpdaterPlugin extends Plugin {
@@ -524,6 +531,134 @@ public class NativeUpdaterPlugin extends Plugin {
     @PluginMethod
     public void consumePendingLaunchAction(PluginCall call) {
         call.resolve(MainActivity.consumePendingLaunchAction());
+    }
+
+    @PluginMethod
+    public void isFirebaseMessagingConfigured(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            int googleAppId = context.getResources().getIdentifier(
+                "google_app_id",
+                "string",
+                context.getPackageName()
+            );
+            int senderId = context.getResources().getIdentifier(
+                "gcm_defaultSenderId",
+                "string",
+                context.getPackageName()
+            );
+            res.put("configured", googleAppId != 0 && senderId != 0);
+        } catch (Throwable ignored) {
+            res.put("configured", false);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void showLocalAlerts(PluginCall call) {
+        JSObject res = new JSObject();
+        int shown = 0;
+        try {
+            Context context = getContext();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                int perm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                );
+                if (perm != PackageManager.PERMISSION_GRANTED) {
+                    res.put("shown", 0);
+                    call.resolve(res);
+                    return;
+                }
+            }
+
+            NotificationManager manager =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            JSArray alerts = call.getArray("alerts");
+            if (manager == null || alerts == null || alerts.length() == 0) {
+                res.put("shown", 0);
+                call.resolve(res);
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel alertsChannel = new NotificationChannel(
+                    "mutafawiqat_alerts",
+                    "تنبيهات بوابة المتفوقات",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                alertsChannel.enableVibration(true);
+                alertsChannel.enableLights(true);
+                manager.createNotificationChannel(alertsChannel);
+
+                NotificationChannel updatesChannel = new NotificationChannel(
+                    "mutafawiqat_updates",
+                    "تحديثات التطبيق",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                updatesChannel.enableVibration(true);
+                updatesChannel.enableLights(true);
+                manager.createNotificationChannel(updatesChannel);
+            }
+
+            int max = Math.min(alerts.length(), 6);
+            for (int i = 0; i < max; i++) {
+                JSONObject item = alerts.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "alert_" + i).trim();
+                String type = item.optString("type", "notice").trim();
+                String title = item.optString("title", "").trim();
+                String message = item.optString("message", "").trim();
+                String targetTab = item.optString("targetTab", "notices").trim();
+                if (title.isEmpty() && message.isEmpty()) continue;
+
+                boolean isUpdate = "update".equals(type);
+                String channelId = isUpdate ? "mutafawiqat_updates" : "mutafawiqat_alerts";
+                int notifId = isUpdate
+                    ? BackgroundSyncJobService.UPDATE_NOTIFICATION_ID
+                    : 95000 + Math.abs(id.hashCode() % 10000);
+
+                Intent launchIntent = new Intent(context, MainActivity.class);
+                launchIntent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK |
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                );
+                if (isUpdate) {
+                    launchIntent.putExtra("action", "open_update");
+                } else if (!targetTab.isEmpty()) {
+                    launchIntent.putExtra("targetTab", targetTab);
+                }
+
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent pendingIntent = PendingIntent.getActivity(
+                    context,
+                    notifId,
+                    launchIntent,
+                    piFlags
+                );
+
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(!title.isEmpty() ? title : "بوابة المتفوقات")
+                    .setContentText(message)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setAutoCancel(!isUpdate)
+                    .setContentIntent(pendingIntent);
+
+                manager.notify(notifId, builder.build());
+                shown++;
+            }
+        } catch (Throwable ignored) {
+        }
+        res.put("shown", shown);
+        call.resolve(res);
     }
 
     private static void putIfPresent(SharedPreferences.Editor editor, String key, String value) {
