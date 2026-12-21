@@ -3662,95 +3662,141 @@ export async function createStudentsBulkFirestore(input: {
   const createdItems: StudentCredentialDirectoryItem[] = [];
 
   for (let start = 0; start < prepared.length; start += BULK_STUDENTS_BATCH_SIZE) {
-    const chunk = prepared.slice(start, start + BULK_STUDENTS_BATCH_SIZE);
-    const commitChunk = async (useFallbackTimestamp: boolean) => {
-      const ts = useFallbackTimestamp ? Timestamp.now() : serverTimestamp();
-      const batch = writeBatch(db);
-      for (const entry of chunk) {
-        const studentRef = doc(db, 'students', entry.studentId);
-        const claimRef = doc(db, 'studentClaims', entry.claimId);
+    const entry = prepared[start];
+    const studentRef = doc(db, 'students', entry.studentId);
+    const claimRef = doc(db, 'studentClaims', entry.claimId);
 
-        const studentPayload = {
-          id: entry.studentId,
-          schoolId: CANONICAL_SCHOOL_ID,
-          schoolName: CANONICAL_SCHOOL_NAME,
-          adminId,
-          fullName: entry.fullName,
-          gradeLevel: entry.gradeLevel,
-          section: entry.section,
-          parentPhone: '',
-          notes: '',
-          username: entry.username,
-          accessCode: entry.accessCode,
-          linkedEmail: '',
-          linkedUid: '',
-          claimId: entry.claimId,
-          hasAvatar: false,
-          messagingBlocked: false,
-          messagingBlockedReason: '',
-          createdByUid: uid,
-          createdAt: ts,
-          updatedAt: ts,
-        };
-        const payloadError = validateStudentCreatePayload(studentPayload, entry.studentId, uid);
-        if (payloadError) {
-          throw new Error(payloadError);
-        }
+    const studentPayload = {
+      id: entry.studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      schoolName: CANONICAL_SCHOOL_NAME,
+      adminId,
+      fullName: entry.fullName,
+      gradeLevel: entry.gradeLevel,
+      section: entry.section,
+      parentPhone: '',
+      notes: '',
+      username: entry.username,
+      accessCode: entry.accessCode,
+      linkedEmail: '',
+      linkedUid: '',
+      claimId: entry.claimId,
+      hasAvatar: false,
+      messagingBlocked: false,
+      messagingBlockedReason: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const payloadError = validateStudentCreatePayload(studentPayload, entry.studentId, uid);
+    if (payloadError) {
+      throw new Error(payloadError);
+    }
 
-        const claimPayload = {
-          id: entry.claimId,
-          studentId: entry.studentId,
-          schoolId: CANONICAL_SCHOOL_ID,
-          claimType: 'code',
-          expectedEmail: '',
-          status: 'pending',
-          claimedByUid: '',
-          createdByUid: uid,
-          createdAt: ts,
-          updatedAt: ts,
-        };
-
-        batch.set(studentRef, studentPayload);
-        batch.set(claimRef, claimPayload);
-      }
-      await batch.commit();
+    const studentDiagMeta = {
+      source: 'bulk',
+      idMatches: studentPayload.id === entry.studentId,
+      usernameOk: /^[a-zA-Z0-9._-]{3,32}$/.test(studentPayload.username),
+      accessCodeLen: studentPayload.accessCode.length,
+      fullNameLen: studentPayload.fullName.length,
+      createdByUidMatchesAuth: studentPayload.createdByUid === auth.currentUser?.uid,
+      adminIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(studentPayload.adminId),
+      claimIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(studentPayload.claimId),
+      createdCountBeforeError: createdItems.length,
     };
 
     try {
-      await runWithTokenRefreshRetry(() => commitChunk(false));
+      await runWithTokenRefreshRetry(() => setDoc(studentRef, studentPayload));
     } catch (err) {
       if (isPermissionDeniedError(err)) {
         try {
-          await runWithTokenRefreshRetry(() => commitChunk(true));
+          const fallbackNow = Timestamp.now();
+          await runWithTokenRefreshRetry(() =>
+            setDoc(studentRef, {
+              ...studentPayload,
+              createdAt: fallbackNow,
+              updatedAt: fallbackNow,
+            })
+          );
         } catch (retryErr) {
-          await handleAdminWriteError(retryErr, OperationType.CREATE, 'students/bulk', {
-            batchSize: chunk.length,
-          });
+          await handleAdminWriteError(
+            retryErr,
+            OperationType.CREATE,
+            `students/${entry.studentId}`,
+            studentDiagMeta
+          );
         }
       } else {
-        await handleAdminWriteError(err, OperationType.CREATE, 'students/bulk', {
-          batchSize: chunk.length,
-        });
+        await handleAdminWriteError(
+          err,
+          OperationType.CREATE,
+          `students/${entry.studentId}`,
+          studentDiagMeta
+        );
+      }
+    }
+
+    const claimPayload = {
+      id: entry.claimId,
+      studentId: entry.studentId,
+      schoolId: CANONICAL_SCHOOL_ID,
+      claimType: 'code',
+      expectedEmail: '',
+      status: 'pending',
+      claimedByUid: '',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await runWithTokenRefreshRetry(() => setDoc(claimRef, claimPayload));
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        try {
+          const fallbackNow = Timestamp.now();
+          await runWithTokenRefreshRetry(() =>
+            setDoc(claimRef, {
+              ...claimPayload,
+              createdAt: fallbackNow,
+              updatedAt: fallbackNow,
+            })
+          );
+        } catch (retryErr) {
+          await deleteDoc(studentRef).catch(() => {});
+          await handleAdminWriteError(
+            retryErr,
+            OperationType.CREATE,
+            `studentClaims/${entry.claimId}`,
+            studentDiagMeta
+          );
+        }
+      } else {
+        await deleteDoc(studentRef).catch(() => {});
+        await handleAdminWriteError(
+          err,
+          OperationType.CREATE,
+          `studentClaims/${entry.claimId}`,
+          studentDiagMeta
+        );
       }
     }
 
     const nowIso = new Date().toISOString();
-    for (const entry of chunk) {
-      createdItems.push({
-        studentId: entry.studentId,
-        fullName: entry.fullName,
-        gradeLevel: entry.gradeLevel,
-        section: entry.section,
-        username: entry.username,
-        password: entry.accessCode,
-        vaultStatus: 'available',
-        messagingBlocked: false,
-        avatarUrl: null,
-        updatedAt: nowIso,
-      });
-    }
+    createdItems.push({
+      studentId: entry.studentId,
+      fullName: entry.fullName,
+      gradeLevel: entry.gradeLevel,
+      section: entry.section,
+      username: entry.username,
+      password: entry.accessCode,
+      vaultStatus: 'available',
+      messagingBlocked: false,
+      avatarUrl: null,
+      updatedAt: nowIso,
+    });
 
-    input.onProgress?.(Math.min(start + chunk.length, prepared.length), prepared.length);
+    input.onProgress?.(Math.min(start + 1, prepared.length), prepared.length);
   }
 
   return createdItems;

@@ -23489,7 +23489,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capgo/capacitor-social-login/dist/esm/index.js
-var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-D2cIXYZb.js").then((m) => new m.SocialLoginWeb()), []) });
+var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-ByDhmiF7.js").then((m) => new m.SocialLoginWeb()), []) });
 // node_modules/@firebase/webchannel-wrapper/dist/bloom-blob/esm/bloom_blob_es2018.js
 var commonjsGlobal$1 = typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : {};
 var bloom_blob_es2018 = {};
@@ -90121,7 +90121,7 @@ function resolveApiEndpointUrl(url) {
 		isCrossOriginNative: false
 	};
 	if (isNativeCapacitorRuntime$1()) {
-		const remoteOrigin = unsealEndpointUrl("mtf1.9dc55820d18daf65.441c55123a568f071512f7c4b3ad53981363ae27db1afc405e4ea66a1d4e7191e279396e0946f5e394464ca53edf499d62104f4c22de76df25ad44777da52ea3413bac640da16d7a.3abb1d9c36e314e68e131227f0ad65c2");
+		const remoteOrigin = unsealEndpointUrl("mtf1.d77456c751923e24.a340895f5d1d8495fad7f0354b8e5ab09b4e5f0a34e87706de57796122d4ac52a9e778a66d31c0e7887de2f4749a6958e9dcb23a62a263556a6423214a219ddb3115d05172333454.dea35629915b82002a35d1838c2e6a33");
 		if (remoteOrigin) return {
 			targetUrl: `${remoteOrigin}${url}`,
 			isCrossOriginNative: true
@@ -90599,10 +90599,10 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-BE98YIyz.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-NnCQpVyE.js").then((m) => new m.FilesystemWeb()), []) });
 f();
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-BHc4jZgW.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-ypov36nm.js").then((m) => new m.ShareWeb()), []) });
 // src/utils/nativeDownload.ts
 function sanitizeDownloadFileName(rawName) {
 	return rawName.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, "_") || `download_${Date.now()}`;
@@ -93052,66 +93052,92 @@ async function createStudentsBulkFirestore(input) {
 	}
 	const createdItems = [];
 	for (let start = 0; start < prepared.length; start += BULK_STUDENTS_BATCH_SIZE) {
-		const chunk = prepared.slice(start, start + BULK_STUDENTS_BATCH_SIZE);
-		const commitChunk = async (useFallbackTimestamp) => {
-			const ts = useFallbackTimestamp ? Timestamp.now() : serverTimestamp();
-			const batch = writeBatch(db);
-			for (const entry of chunk) {
-				const studentRef = doc(db, "students", entry.studentId);
-				const claimRef = doc(db, "studentClaims", entry.claimId);
-				const studentPayload = {
-					id: entry.studentId,
-					schoolId: CANONICAL_SCHOOL_ID,
-					schoolName: CANONICAL_SCHOOL_NAME,
-					adminId,
-					fullName: entry.fullName,
-					gradeLevel: entry.gradeLevel,
-					section: entry.section,
-					parentPhone: "",
-					notes: "",
-					username: entry.username,
-					accessCode: entry.accessCode,
-					linkedEmail: "",
-					linkedUid: "",
-					claimId: entry.claimId,
-					hasAvatar: false,
-					messagingBlocked: false,
-					messagingBlockedReason: "",
-					createdByUid: uid,
-					createdAt: ts,
-					updatedAt: ts
-				};
-				const payloadError = validateStudentCreatePayload(studentPayload, entry.studentId, uid);
-				if (payloadError) throw new Error(payloadError);
-				const claimPayload = {
-					id: entry.claimId,
-					studentId: entry.studentId,
-					schoolId: CANONICAL_SCHOOL_ID,
-					claimType: "code",
-					expectedEmail: "",
-					status: "pending",
-					claimedByUid: "",
-					createdByUid: uid,
-					createdAt: ts,
-					updatedAt: ts
-				};
-				batch.set(studentRef, studentPayload);
-				batch.set(claimRef, claimPayload);
-			}
-			await batch.commit();
+		const entry = prepared[start];
+		const studentRef = doc(db, "students", entry.studentId);
+		const claimRef = doc(db, "studentClaims", entry.claimId);
+		const studentPayload = {
+			id: entry.studentId,
+			schoolId: CANONICAL_SCHOOL_ID,
+			schoolName: CANONICAL_SCHOOL_NAME,
+			adminId,
+			fullName: entry.fullName,
+			gradeLevel: entry.gradeLevel,
+			section: entry.section,
+			parentPhone: "",
+			notes: "",
+			username: entry.username,
+			accessCode: entry.accessCode,
+			linkedEmail: "",
+			linkedUid: "",
+			claimId: entry.claimId,
+			hasAvatar: false,
+			messagingBlocked: false,
+			messagingBlockedReason: "",
+			createdByUid: uid,
+			createdAt: serverTimestamp(),
+			updatedAt: serverTimestamp()
+		};
+		const payloadError = validateStudentCreatePayload(studentPayload, entry.studentId, uid);
+		if (payloadError) throw new Error(payloadError);
+		const studentDiagMeta = {
+			source: "bulk",
+			idMatches: studentPayload.id === entry.studentId,
+			usernameOk: /^[a-zA-Z0-9._-]{3,32}$/.test(studentPayload.username),
+			accessCodeLen: studentPayload.accessCode.length,
+			fullNameLen: studentPayload.fullName.length,
+			createdByUidMatchesAuth: studentPayload.createdByUid === auth.currentUser?.uid,
+			adminIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(studentPayload.adminId),
+			claimIdValid: /^[a-zA-Z0-9_-]{1,128}$/.test(studentPayload.claimId),
+			createdCountBeforeError: createdItems.length
 		};
 		try {
-			await runWithTokenRefreshRetry(() => commitChunk(false));
+			await runWithTokenRefreshRetry(() => setDoc(studentRef, studentPayload));
 		} catch (err) {
 			if (isPermissionDeniedError(err)) try {
-				await runWithTokenRefreshRetry(() => commitChunk(true));
+				const fallbackNow = Timestamp.now();
+				await runWithTokenRefreshRetry(() => setDoc(studentRef, {
+					...studentPayload,
+					createdAt: fallbackNow,
+					updatedAt: fallbackNow
+				}));
 			} catch (retryErr) {
-				await handleAdminWriteError(retryErr, OperationType.CREATE, "students/bulk", { batchSize: chunk.length });
+				await handleAdminWriteError(retryErr, OperationType.CREATE, `students/${entry.studentId}`, studentDiagMeta);
 			}
-			else await handleAdminWriteError(err, OperationType.CREATE, "students/bulk", { batchSize: chunk.length });
+			else await handleAdminWriteError(err, OperationType.CREATE, `students/${entry.studentId}`, studentDiagMeta);
+		}
+		const claimPayload = {
+			id: entry.claimId,
+			studentId: entry.studentId,
+			schoolId: CANONICAL_SCHOOL_ID,
+			claimType: "code",
+			expectedEmail: "",
+			status: "pending",
+			claimedByUid: "",
+			createdByUid: uid,
+			createdAt: serverTimestamp(),
+			updatedAt: serverTimestamp()
+		};
+		try {
+			await runWithTokenRefreshRetry(() => setDoc(claimRef, claimPayload));
+		} catch (err) {
+			if (isPermissionDeniedError(err)) try {
+				const fallbackNow = Timestamp.now();
+				await runWithTokenRefreshRetry(() => setDoc(claimRef, {
+					...claimPayload,
+					createdAt: fallbackNow,
+					updatedAt: fallbackNow
+				}));
+			} catch (retryErr) {
+				await deleteDoc(studentRef).catch(() => {});
+				await handleAdminWriteError(retryErr, OperationType.CREATE, `studentClaims/${entry.claimId}`, studentDiagMeta);
+			}
+			else {
+				await deleteDoc(studentRef).catch(() => {});
+				await handleAdminWriteError(err, OperationType.CREATE, `studentClaims/${entry.claimId}`, studentDiagMeta);
+			}
 		}
 		const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-		for (const entry of chunk) createdItems.push({
+		createdItems.push({
 			studentId: entry.studentId,
 			fullName: entry.fullName,
 			gradeLevel: entry.gradeLevel,
@@ -93123,7 +93149,7 @@ async function createStudentsBulkFirestore(input) {
 			avatarUrl: null,
 			updatedAt: nowIso
 		});
-		input.onProgress?.(Math.min(start + chunk.length, prepared.length), prepared.length);
+		input.onProgress?.(Math.min(start + 1, prepared.length), prepared.length);
 	}
 	return createdItems;
 }
@@ -94799,7 +94825,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-BUR_fWW0.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CZuY0IYY.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativeNotifications.ts

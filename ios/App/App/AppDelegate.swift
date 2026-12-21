@@ -317,7 +317,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
     }
 
     @objc func showLocalAlerts(_ call: CAPPluginCall) {
-        guard let alerts = call.getArray("alerts") as? [[String: Any]], !alerts.isEmpty else {
+        guard let alerts = call.getArray("alerts", JSObject.self), !alerts.isEmpty else {
             call.resolve(["shown": 0])
             return
         }
@@ -431,8 +431,19 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         let defaults = UserDefaults(suiteName: prefsSuite) ?? .standard
         let repoSlug = normalizeGithubSlug(defaults.string(forKey: "githubRepo")) ?? defaultGithubRepo
         let group = DispatchGroup()
+        let statusLock = NSLock()
         var updStatus = "upd:skip"
         var dataStatus = "data:skip"
+        let setUpdStatus: (String) -> Void = { value in
+            statusLock.lock()
+            updStatus = value
+            statusLock.unlock()
+        }
+        let setDataStatus: (String) -> Void = { value in
+            statusLock.lock()
+            dataStatus = value
+            statusLock.unlock()
+        }
 
         // 1. Check GitHub Releases for newer IPA
         group.enter()
@@ -446,24 +457,24 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       let data = data,
                       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                    updStatus = "upd:no_release"
+                    setUpdStatus("upd:no_release")
                     return
                 }
                 let remoteCode = (obj["versionCode"] as? NSNumber)?.intValue ?? 0
                 let rawBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
                 let installedCode = Int(rawBuild.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1
                 if remoteCode < 1 {
-                    updStatus = "upd:invalid"
+                    setUpdStatus("upd:invalid")
                     return
                 }
                 if installedCode >= remoteCode {
                     defaults.removeObject(forKey: "lastBgNotifiedVersionCode")
                     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["mutafawiqat_update_available"])
-                    updStatus = "upd:up_to_date"
+                    setUpdStatus("upd:up_to_date")
                     return
                 }
                 if defaults.integer(forKey: "lastBgNotifiedVersionCode") == remoteCode {
-                    updStatus = "upd:already_notified"
+                    setUpdStatus("upd:already_notified")
                     return
                 }
                 let verName = (obj["versionName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0.\(remoteCode)"
@@ -478,7 +489,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                     userInfo: ["action": "open_update", "alertType": "update"]
                 )
                 defaults.set(remoteCode, forKey: "lastBgNotifiedVersionCode")
-                updStatus = "upd:notified:\(remoteCode)"
+                setUpdStatus("upd:notified:\(remoteCode)")
             }.resume()
         } else {
             group.leave()
@@ -497,7 +508,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             group.enter()
             exchangeIosRefreshToken(apiKey: apiKey, refreshToken: refreshToken) { idToken, nextRefresh in
                 guard let idToken = idToken, !idToken.isEmpty else {
-                    dataStatus = "fs:token_fail"
+                    setDataStatus("fs:token_fail")
                     group.leave()
                     return
                 }
@@ -508,7 +519,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 if role == "admin" && !adminId.isEmpty {
                     queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "directMessages", field: "recipientAdminId", value: adminId) { rows in
                         defer { group.leave() }
-                        guard let rows = rows else { dataStatus = "adm:query_fail"; return }
+                        guard let rows = rows else { setDataStatus("adm:query_fail"); return }
                         var prevUnread = Set<String>()
                         var hasBaseline = false
                         if let rawSnap = defaults.string(forKey: "adminSnapshotJson"),
@@ -543,11 +554,11 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                            let jsonStr = String(data: jsonData, encoding: .utf8) {
                             defaults.set(jsonStr, forKey: "adminSnapshotJson")
                         }
-                        dataStatus = "adm:sent:\(sent)"
+                        setDataStatus("adm:sent:\(sent)")
                     }
                 } else if !studentId.isEmpty {
                     checkIosStudentAlerts(defaults: defaults, docsParent: docsParent, idToken: idToken, studentId: studentId) { status in
-                        dataStatus = status
+                        setDataStatus(status)
                         group.leave()
                     }
                 } else {
@@ -557,8 +568,12 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         }
 
         group.notify(queue: .main) {
+            statusLock.lock()
+            let finalUpd = updStatus
+            let finalData = dataStatus
+            statusLock.unlock()
             defaults.set(Date().timeIntervalSince1970 * 1000.0, forKey: "lastBgSyncAt")
-            defaults.set("\(updStatus)|\(dataStatus)", forKey: "lastBgSyncStatus")
+            defaults.set("\(finalUpd)|\(finalData)", forKey: "lastBgSyncStatus")
             defaults.synchronize()
             completion(true)
         }
@@ -641,12 +656,14 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             return
         }
         let inner = DispatchGroup()
+        let stateLock = NSLock()
         var sentCount = 0
 
         inner.enter()
         queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "notices", field: "studentId", value: studentId) { rows in
             defer { inner.leave() }
             guard let rows = rows else { return }
+            stateLock.lock()
             let prevSet = Set((snap["unreadNoticeIds"] as? [String]) ?? [])
             var nextIds: [String] = []
             for row in rows {
@@ -660,12 +677,14 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 }
             }
             snap["unreadNoticeIds"] = nextIds
+            stateLock.unlock()
         }
 
         inner.enter()
         queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "grades", field: "studentId", value: studentId) { rows in
             defer { inner.leave() }
             guard let rows = rows else { return }
+            stateLock.lock()
             let prevMap = (snap["gradeSignatures"] as? [String: String]) ?? [:]
             var nextMap: [String: String] = [:]
             for row in rows {
@@ -689,12 +708,14 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 }
             }
             snap["gradeSignatures"] = nextMap
+            stateLock.unlock()
         }
 
         inner.enter()
         queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "directMessages", field: "studentId", value: studentId) { rows in
             defer { inner.leave() }
             guard let rows = rows else { return }
+            stateLock.lock()
             let prevSet = Set((snap["unreadMessageIds"] as? [String]) ?? [])
             var nextIds: [String] = []
             for row in rows {
@@ -708,13 +729,18 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 }
             }
             snap["unreadMessageIds"] = nextIds
+            stateLock.unlock()
         }
 
         inner.notify(queue: .global(qos: .utility)) {
-            if sentCount > 0, let d = try? JSONSerialization.data(withJSONObject: snap), let s = String(data: d, encoding: .utf8) {
+            stateLock.lock()
+            let finalSent = sentCount
+            let finalSnap = snap
+            stateLock.unlock()
+            if finalSent > 0, let d = try? JSONSerialization.data(withJSONObject: finalSnap), let s = String(data: d, encoding: .utf8) {
                 defaults.set(s, forKey: "snapshotJson")
             }
-            completion("stu:sent:\(sentCount)")
+            completion("stu:sent:\(finalSent)")
         }
     }
 
@@ -890,7 +916,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             }
         } catch {
             emitProgress(stage: "error", percent: 0, bytesRead: 0, totalBytes: -1)
-            currentCall?.reject("تعذر حفظ حزمة التحديث داخل الجهاز.", error)
+            currentCall?.reject("تعذر حفظ حزمة التحديث داخل الجهاز.", nil, error)
         }
     }
 
@@ -901,7 +927,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         downloadSession?.invalidateAndCancel()
         downloadSession = nil
         emitProgress(stage: "error", percent: 0, bytesRead: 0, totalBytes: -1)
-        currentCall?.reject("تعذر تنزيل التحديث مباشرة في الوقت الحالي.", error)
+        currentCall?.reject("تعذر تنزيل التحديث مباشرة في الوقت الحالي.", nil, error)
     }
 
     private func presentIpaInstallerSheet(fileUrl: URL) {

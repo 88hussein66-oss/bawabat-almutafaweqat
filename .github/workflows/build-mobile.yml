@@ -154,6 +154,7 @@ jobs:
           VITE_NATIVE_VERSION_NAME: ${{ env.APP_VER_NAME }}
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
+          node scripts/patch-social-login.mjs
           npm run build
           npx cap sync ios
 
@@ -207,6 +208,7 @@ jobs:
               -destination "generic/platform=iOS" \
               -archivePath "$RUNNER_TEMP/App.xcarchive" \
               DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              ENABLE_USER_SCRIPT_SANDBOXING=NO \
               MARKETING_VERSION="$APP_VER_NAME" \
               CURRENT_PROJECT_VERSION="$APP_VER_CODE" \
               archive
@@ -243,6 +245,7 @@ jobs:
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
+              ENABLE_USER_SCRIPT_SANDBOXING=NO \
               MARKETING_VERSION="$APP_VER_NAME" \
               CURRENT_PROJECT_VERSION="$APP_VER_CODE" \
               build

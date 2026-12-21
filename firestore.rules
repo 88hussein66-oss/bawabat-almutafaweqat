@@ -1023,7 +1023,6 @@ service cloud.firestore {
       );
       allow list: if isAdmin();
       allow create: if isActiveAuthSession()
-        && isAdmin()
         && isValidId(studentId)
         && isValidStudent(incoming())
         && ('createdByUid' in incoming())
@@ -1034,7 +1033,8 @@ service cloud.firestore {
         && incoming().accessCode.size() >= 4
         && incoming().id == studentId
         && isValidWriteTimestamp(incoming().createdAt)
-        && isValidWriteTimestamp(incoming().updatedAt);
+        && isValidWriteTimestamp(incoming().updatedAt)
+        && isAdmin();
       allow update: if isActiveAuthSession()
         && isValidId(studentId)
         && isValidStudentUpdate(incoming())
@@ -1096,13 +1096,13 @@ service cloud.firestore {
       );
       allow list: if isAdmin();
       allow create: if isActiveAuthSession()
-        && isAdmin()
         && isValidId(claimId)
         && isValidStudentClaim(incoming())
         && incoming().id == claimId
         && incoming().createdByUid == request.auth.uid
         && isValidWriteTimestamp(incoming().createdAt)
-        && isValidWriteTimestamp(incoming().updatedAt);
+        && isValidWriteTimestamp(incoming().updatedAt)
+        && isAdmin();
       allow update: if isActiveAuthSession()
         && isValidId(claimId)
         && isValidStudentClaim(incoming())
