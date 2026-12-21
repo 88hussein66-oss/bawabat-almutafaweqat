@@ -3045,10 +3045,49 @@ export interface GithubReleaseMetadata {
   releaseNotes: string;
   apkUrl: string;
   fallbackApkUrl?: string;
+  apkSigningSha256?: string;
   ipaUrl: string;
   iosPlistUrl: string;
   iosSigned: boolean;
   publishedAt: string;
+}
+
+export function normalizeSha256Fingerprint(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const clean = raw.replace(/[^0-9a-f]/gi, '').toLowerCase();
+  return /^[0-9a-f]{64}$/.test(clean) ? clean : '';
+}
+
+export function formatShortCertFingerprint(sha256: string | null | undefined): string {
+  const clean = normalizeSha256Fingerprint(sha256);
+  if (!clean) return '';
+  return `${clean.slice(0, 8)}…${clean.slice(-8)}`.toUpperCase();
+}
+
+export interface ApkSignatureConflictInfo {
+  hasConflict: boolean;
+  installedShort: string;
+  incomingShort: string;
+}
+
+export function detectApkSignatureConflict(input: {
+  installedCertSha256?: string | null;
+  incomingCertSha256?: string | null;
+}): ApkSignatureConflictInfo {
+  const installed = normalizeSha256Fingerprint(input.installedCertSha256);
+  const incoming = normalizeSha256Fingerprint(input.incomingCertSha256);
+  if (!installed || !incoming) {
+    return {
+      hasConflict: false,
+      installedShort: installed ? formatShortCertFingerprint(installed) : '',
+      incomingShort: incoming ? formatShortCertFingerprint(incoming) : '',
+    };
+  }
+  return {
+    hasConflict: installed !== incoming,
+    installedShort: formatShortCertFingerprint(installed),
+    incomingShort: formatShortCertFingerprint(incoming),
+  };
 }
 
 export function normalizeGithubRepoSlug(raw: string | null | undefined): string | null {
@@ -3148,6 +3187,10 @@ export function parseGithubReleasePayload(raw: unknown): GithubReleaseMetadata |
       typeof obj.apkUrl === 'string' ? sanitizeHttpsSocialUrl(obj.apkUrl) ?? '' : '';
     const fallbackApkUrl =
       typeof obj.fallbackApkUrl === 'string' ? sanitizeHttpsSocialUrl(obj.fallbackApkUrl) ?? '' : '';
+    const apkSigningSha256 =
+      typeof obj.apkSigningSha256 === 'string'
+        ? normalizeSha256Fingerprint(obj.apkSigningSha256)
+        : '';
     const ipaUrl =
       typeof obj.ipaUrl === 'string' ? sanitizeHttpsSocialUrl(obj.ipaUrl) ?? '' : '';
     const iosPlistUrl =
@@ -3161,6 +3204,7 @@ export function parseGithubReleasePayload(raw: unknown): GithubReleaseMetadata |
         typeof obj.releaseNotes === 'string' ? obj.releaseNotes.trim().slice(0, 600) : '',
       apkUrl,
       ...(fallbackApkUrl ? { fallbackApkUrl } : {}),
+      ...(apkSigningSha256 ? { apkSigningSha256 } : {}),
       ipaUrl,
       iosPlistUrl,
       iosSigned: Boolean(obj.iosSigned),
@@ -3240,6 +3284,7 @@ export interface EffectiveReleaseResolution {
   releaseTitle: string | null;
   releaseNotes: string | null;
   apkUrl: string | null;
+  apkSigningSha256: string | null;
   ipaUrl: string | null;
   iosPlistUrl: string | null;
   iosSigned: boolean;
@@ -3284,6 +3329,7 @@ export function resolveEffectiveReleaseUpdate(
       releaseTitle: null,
       releaseNotes: null,
       apkUrl: null,
+      apkSigningSha256: null,
       ipaUrl: null,
       iosPlistUrl: null,
       iosSigned: false,
@@ -3378,6 +3424,7 @@ export function resolveEffectiveReleaseUpdate(
     releaseTitle,
     releaseNotes,
     apkUrl,
+    apkSigningSha256: gh?.apkSigningSha256 ? normalizeSha256Fingerprint(gh.apkSigningSha256) : null,
     ipaUrl,
     iosPlistUrl,
     iosSigned,
@@ -3393,6 +3440,7 @@ export interface ReleaseCandidateMeta {
   releaseNotes: string;
   apkUrl: string;
   fallbackApkUrl?: string;
+  apkSigningSha256?: string;
   ipaUrl?: string;
   iosPlistUrl?: string;
   iosSigned?: boolean;

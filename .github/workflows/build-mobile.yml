@@ -36,11 +36,49 @@ jobs:
             fi
           fi
 
-      - name: Cache Android debug keystore
+      - name: Cache persistent CI signing keystore (when ANDROID_KEYSTORE_BASE64 is unset)
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-${{ github.repository_id }}-v1
+          path: ${{ github.workspace }}/.ci-keystore
+          key: android-ci-keystore-${{ github.repository_id }}-v2
+          restore-keys: |
+            android-ci-keystore-${{ github.repository_id }}-
+
+      - name: Prepare persistent Android signing keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          mkdir -p "${{ github.workspace }}/.ci-keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/.ci-keystore/release-secret.jks"
+            echo "store_file=${{ github.workspace }}/.ci-keystore/release-secret.jks" >> "$GITHUB_OUTPUT"
+            echo "store_pass=${ANDROID_KEYSTORE_PASS}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=${ANDROID_KEY_ALIAS}" >> "$GITHUB_OUTPUT"
+            echo "key_pass=${ANDROID_KEY_PASS}" >> "$GITHUB_OUTPUT"
+            echo "mode=release_secret" >> "$GITHUB_OUTPUT"
+          else
+            CI_KS="${{ github.workspace }}/.ci-keystore/ci-debug.jks"
+            if [ ! -f "$CI_KS" ]; then
+              keytool -genkeypair -v \
+                -keystore "$CI_KS" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "store_file=${CI_KS}" >> "$GITHUB_OUTPUT"
+            echo "store_pass=android" >> "$GITHUB_OUTPUT"
+            echo "key_alias=androiddebugkey" >> "$GITHUB_OUTPUT"
+            echo "key_pass=android" >> "$GITHUB_OUTPUT"
+            echo "mode=cached_ci_debug" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Compute release version metadata
         run: |
@@ -80,50 +118,74 @@ jobs:
 
       - name: Build Android APK
         working-directory: android
+        env:
+          MTF_STORE_FILE: ${{ steps.keystore.outputs.store_file }}
+          MTF_STORE_PASSWORD: ${{ steps.keystore.outputs.store_pass }}
+          MTF_KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
+          MTF_KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease -PappVersionCode="$APP_VER_CODE" -PappVersionName="$APP_VER_NAME" --no-daemon --stacktrace
+          ./gradlew assembleDebug assembleRelease \
+            -PappVersionCode="$APP_VER_CODE" \
+            -PappVersionName="$APP_VER_NAME" \
+            -PMTF_STORE_FILE="$MTF_STORE_FILE" \
+            -PMTF_STORE_PASSWORD="$MTF_STORE_PASSWORD" \
+            -PMTF_KEY_ALIAS="$MTF_KEY_ALIAS" \
+            -PMTF_KEY_PASSWORD="$MTF_KEY_PASSWORD" \
+            --no-daemon --stacktrace
 
       - name: Prepare APK artifacts
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+          SIGNING_MODE: ${{ steps.keystore.outputs.mode }}
+          MTF_STORE_FILE: ${{ steps.keystore.outputs.store_file }}
+          MTF_STORE_PASSWORD: ${{ steps.keystore.outputs.store_pass }}
+          MTF_KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
+          MTF_KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
         run: |
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/BawabatAlMutafaweqat-android.apk
-          TARGET_APK="release-artifacts/BawabatAlMutafaweqat-android.apk"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
+          if [ "$SIGNING_MODE" = "release_secret" ] && [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release-artifacts/BawabatAlMutafaweqat-android.apk
+          elif [ "$SIGNING_MODE" = "release_secret" ] && [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
             APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
             "$APKSIGNER" sign \
-              --ks release-keystore.jks \
-              --ks-pass "pass:${ANDROID_KEYSTORE_PASS}" \
-              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
-              --key-pass "pass:${ANDROID_KEY_PASS}" \
-              --out release-artifacts/BawabatAlMutafaweqat-android-release.apk \
+              --ks "$MTF_STORE_FILE" \
+              --ks-pass "pass:${MTF_STORE_PASSWORD}" \
+              --ks-key-alias "${MTF_KEY_ALIAS}" \
+              --key-pass "pass:${MTF_KEY_PASSWORD}" \
+              --out release-artifacts/BawabatAlMutafaweqat-android.apk \
               android/app/build/outputs/apk/release/app-release-unsigned.apk
-            rm -f release-keystore.jks
-            cp release-artifacts/BawabatAlMutafaweqat-android-release.apk release-artifacts/BawabatAlMutafaweqat-android.apk
-            TARGET_APK="release-artifacts/BawabatAlMutafaweqat-android-release.apk"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/BawabatAlMutafaweqat-android.apk
           fi
+
+          # Remove secret release keystore after build so it is never persisted to GitHub cache
+          rm -f "${{ github.workspace }}/.ci-keystore/release-secret.jks"
+
+          TARGET_APK="release-artifacts/BawabatAlMutafaweqat-android.apk"
           CERT_INFO=$(keytool -printcert -jarfile "$TARGET_APK" 2>/dev/null || true)
           SHA1=$(echo "$CERT_INFO" | awk '/SHA1:/ {print $2; exit}')
           SHA256=$(echo "$CERT_INFO" | awk '/SHA256:/ {print $2; exit}')
+          SHA256_CLEAN=$(echo "${SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          printf '%s' "$SHA256_CLEAN" > release-artifacts/android-signing-sha256.txt
           {
-            echo "### Android APK Signing Info (Firebase / Google Sign-In)"
+            echo "### Android APK Signing Info (Firebase / OTA Consistency)"
             echo "- Package Name: \`iq.edu.abu_edwad_baneen\`"
             echo "- Version Code: \`${APP_VER_CODE}\` (\`${APP_VER_NAME}\`)"
+            echo "- Signing Mode: \`${SIGNING_MODE}\`"
             echo "- SHA-1: \`${SHA1:-not-found}\`"
             echo "- SHA-256: \`${SHA256:-not-found}\`"
+            if [ "$SIGNING_MODE" != "release_secret" ]; then
+              echo "- Note: Set \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASS\`, \`ANDROID_KEY_ALIAS\`, and \`ANDROID_KEY_PASS\` secrets so updates never fail even if GitHub cache expires."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: BawabatAlMutafaweqat-Android-APK
-          path: release-artifacts/*.apk
+          path: |
+            release-artifacts/*.apk
+            release-artifacts/android-signing-sha256.txt
           retention-days: 30
 
   build-ios-ipa:
@@ -294,8 +356,13 @@ jobs:
             IOS_SIGNED=$(tr -d '[:space:]' < release-assets/ios-signed.txt)
             rm -f release-assets/ios-signed.txt
           fi
+          APK_SIGNING_SHA256=""
+          if [ -f release-assets/android-signing-sha256.txt ]; then
+            APK_SIGNING_SHA256=$(tr -d '[:space:]:' < release-assets/android-signing-sha256.txt | tr '[:upper:]' '[:lower:]')
+            rm -f release-assets/android-signing-sha256.txt
+          fi
 
-          APP_VER_CODE="$APP_VER_CODE" APP_VER_NAME="$APP_VER_NAME" IOS_SIGNED="$IOS_SIGNED" python3 - <<'PY'
+          APP_VER_CODE="$APP_VER_CODE" APP_VER_NAME="$APP_VER_NAME" IOS_SIGNED="$IOS_SIGNED" APK_SIGNING_SHA256="$APK_SIGNING_SHA256" python3 - <<'PY'
           import datetime
           import json
           import os
@@ -304,6 +371,7 @@ jobs:
           ver_code = int(os.environ["APP_VER_CODE"])
           ver_name = os.environ["APP_VER_NAME"]
           ios_signed = os.environ.get("IOS_SIGNED", "false").lower() == "true"
+          apk_signing_sha256 = os.environ.get("APK_SIGNING_SHA256", "").strip()
 
           import glob
           base_dl = f"https://github.com/{repo}/releases/latest/download"
@@ -354,6 +422,7 @@ jobs:
               "releaseTitle": "تحديث جديد متاح للتطبيق",
               "releaseNotes": "نسخة محدثة جاهزة للتنزيل والتثبيت المباشر داخل التطبيق دون متصفح أو متجر.",
               "apkUrl": apk_url,
+              "apkSigningSha256": apk_signing_sha256,
               "ipaUrl": ipa_url,
               "iosPlistUrl": plist_url,
               "iosSigned": ios_signed,

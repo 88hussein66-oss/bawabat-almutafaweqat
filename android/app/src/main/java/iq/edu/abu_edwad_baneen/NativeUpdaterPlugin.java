@@ -2,10 +2,12 @@ package iq.edu.abu_edwad_baneen;
 
 import android.Manifest;
 import android.app.AlarmManager;
+import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -16,7 +18,9 @@ import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -29,6 +33,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -40,12 +45,17 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "NativeUpdater")
@@ -112,21 +122,26 @@ public class NativeUpdaterPlugin extends Plugin {
             Context context = getContext();
             PackageManager pm = context.getPackageManager();
             String packageName = context.getPackageName();
-            PackageInfo pInfo = pm.getPackageInfo(packageName, 0);
+            int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? (PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES)
+                : PackageManager.GET_SIGNATURES;
+            PackageInfo pInfo = pm.getPackageInfo(packageName, sigFlags);
 
             long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 ? pInfo.getLongVersionCode()
                 : pInfo.versionCode;
             String versionName = pInfo.versionName != null ? pInfo.versionName : "1.0.0";
+            Set<String> installedCerts = extractSigningCertDigests(pInfo);
+            String primaryCertSha256 = installedCerts.isEmpty() ? "" : installedCerts.iterator().next();
 
             File cachedApk = getTargetApkFile(context);
             boolean cachedReady = false;
             if (isValidApkFile(cachedApk)) {
-                String archiveErr = validateArchiveForInPlaceUpgrade(context, cachedApk);
-                if (archiveErr == null) {
+                ArchiveValidationResult archiveValidation = validateArchiveForInPlaceUpgrade(context, cachedApk);
+                if (archiveValidation.errorMessage == null && !archiveValidation.signatureConflict) {
                     cachedReady = true;
-                } else {
-                    // Clean up stale or conflicting cached APK after upgrade
+                } else if (!archiveValidation.signatureConflict) {
+                    // Clean up stale cached APK after upgrade
                     //noinspection ResultOfMethodCallIgnored
                     cachedApk.delete();
                 }
@@ -151,6 +166,7 @@ public class NativeUpdaterPlugin extends Plugin {
             ret.put("platform", "android");
             ret.put("canRequestPackageInstalls", canInstallPackages(context));
             ret.put("cachedApkReady", cachedReady);
+            ret.put("signingCertSha256", primaryCertSha256);
             call.resolve(ret);
         } catch (Exception ex) {
             call.reject("تعذر قراءة معلومات التطبيق المثبت.", ex);
@@ -423,11 +439,29 @@ public class NativeUpdaterPlugin extends Plugin {
                     throw new IllegalStateException("الملف الذي تم تنزيله غير صالح للتثبيت.");
                 }
 
-                String archiveError = validateArchiveForInPlaceUpgrade(context, tmpFile);
-                if (archiveError != null) {
+                ArchiveValidationResult validation = validateArchiveForInPlaceUpgrade(context, tmpFile);
+                if (validation.signatureConflict) {
+                    // Export downloaded APK into public Downloads BEFORE rejecting/uninstalling so the user doesn't lose the package!
+                    String conflictFileName = "BawabatAlMutafaweqat-update.apk";
+                    boolean savedPublic = copyFileToPublicDownloads(context, tmpFile, conflictFileName);
+                    if (finalApk.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        finalApk.delete();
+                    }
+                    tmpFile.renameTo(finalApk);
+                    JSObject conflictRes = new JSObject();
+                    conflictRes.put("status", "signature_conflict");
+                    conflictRes.put("fileReady", savedPublic);
+                    conflictRes.put("installedCertSha256", validation.installedCertSha256);
+                    conflictRes.put("incomingCertSha256", validation.incomingCertSha256);
+                    emitProgress("error", 0, downloaded, downloaded);
+                    call.resolve(conflictRes);
+                    return;
+                }
+                if (validation.errorMessage != null) {
                     //noinspection ResultOfMethodCallIgnored
                     tmpFile.delete();
-                    if (archiveError.contains("أحدث من أو مطابق")) {
+                    if (validation.alreadyUpToDate) {
                         SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
                         prefs.edit().remove(PREF_LAST_NOTIFIED_UPDATE_CODE).apply();
                         NotificationManager nm =
@@ -442,7 +476,7 @@ public class NativeUpdaterPlugin extends Plugin {
                         call.resolve(upToDate);
                         return;
                     }
-                    throw new IllegalStateException(archiveError);
+                    throw new IllegalStateException(validation.errorMessage);
                 }
 
                 if (finalApk.exists()) {
@@ -1093,32 +1127,126 @@ public class NativeUpdaterPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void saveApkToDownloadsAndOpenUninstall(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            String url = call.getString("url");
+            String fileName = call.getString("fileName");
+            if (fileName == null || fileName.trim().isEmpty()) {
+                fileName = "BawabatAlMutafaweqat-latest.apk";
+            }
+            fileName = fileName.replaceAll("[^A-Za-z0-9._-]", "_");
+
+            boolean saved = false;
+            boolean openedBrowser = false;
+            File cachedApk = getTargetApkFile(context);
+            if (isValidApkFile(cachedApk)) {
+                saved = copyFileToPublicDownloads(context, cachedApk, fileName);
+            }
+            if (!saved && url != null && url.trim().toLowerCase().startsWith("https://")) {
+                try {
+                    DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url.trim()));
+                        req.setTitle("بوابة المتفوقات — حزمة التحديث");
+                        req.setDescription("جارٍ حفظ حزمة التحديث في التنزيلات");
+                        req.setMimeType("application/vnd.android.package-archive");
+                        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                        req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                        dm.enqueue(req);
+                        saved = true;
+                    }
+                } catch (Throwable dmErr) {
+                    try {
+                        Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+                        viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startIntentSafely(context, viewIntent);
+                        openedBrowser = true;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+
+            boolean openedUninstall = false;
+            try {
+                Intent uninstallIntent = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + context.getPackageName()));
+                uninstallIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startIntentSafely(context, uninstallIntent);
+                openedUninstall = true;
+            } catch (Throwable err) {
+                try {
+                    Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.getPackageName()));
+                    details.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startIntentSafely(context, details);
+                    openedUninstall = true;
+                } catch (Throwable ignored) {
+                }
+            }
+
+            res.put("saved", saved);
+            res.put("openedBrowser", openedBrowser);
+            res.put("openedUninstall", openedUninstall);
+            call.resolve(res);
+        } catch (Throwable ex) {
+            res.put("saved", false);
+            res.put("openedUninstall", false);
+            call.resolve(res);
+        }
+    }
+
+    private boolean copyFileToPublicDownloads(Context context, File sourceFile, String displayName) {
+        if (sourceFile == null || !sourceFile.exists() || !sourceFile.isFile()) return false;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return false;
+                try (
+                    InputStream in = new BufferedInputStream(new FileInputStream(sourceFile));
+                    OutputStream out = context.getContentResolver().openOutputStream(uri)
+                ) {
+                    if (out == null) return false;
+                    byte[] buf = new byte[16 * 1024];
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                    }
+                    out.flush();
+                }
+                ContentValues doneValues = new ContentValues();
+                doneValues.put(MediaStore.Downloads.IS_PENDING, 0);
+                context.getContentResolver().update(uri, doneValues, null, null);
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     private static Set<String> extractSigningCertDigests(PackageInfo info) {
         Set<String> digests = new HashSet<>();
         if (info == null) return digests;
         try {
-            Signature[] sigs = null;
+            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 SigningInfo signingInfo = info.signingInfo;
                 if (signingInfo != null) {
-                    sigs = signingInfo.hasMultipleSigners()
+                    Signature[] sigs = signingInfo.hasMultipleSigners()
                         ? signingInfo.getApkContentsSigners()
                         : signingInfo.getSigningCertificateHistory();
+                    addSignatureDigests(sigs, sha256, digests);
                 }
-            } else {
-                //noinspection deprecation
-                sigs = info.signatures;
             }
-            if (sigs == null) return digests;
-            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-            for (Signature sig : sigs) {
-                if (sig == null) continue;
-                byte[] hash = sha256.digest(sig.toByteArray());
-                StringBuilder hex = new StringBuilder(hash.length * 2);
-                for (byte b : hash) {
-                    hex.append(String.format("%02x", b));
-                }
-                digests.add(hex.toString());
+            if (digests.isEmpty() && info.signatures != null) {
+                // Fallback for OEM ROMs (e.g. MIUI/HyperOS) where getPackageArchiveInfo leaves signingInfo null
+                addSignatureDigests(info.signatures, sha256, digests);
             }
         } catch (Throwable ignored) {
             return new HashSet<>();
@@ -1126,12 +1254,101 @@ public class NativeUpdaterPlugin extends Plugin {
         return digests;
     }
 
-    private String validateArchiveForInPlaceUpgrade(Context context, File apkFile) {
+    private static void addSignatureDigests(Signature[] sigs, MessageDigest sha256, Set<String> out) {
+        if (sigs == null) return;
+        for (Signature sig : sigs) {
+            if (sig == null) continue;
+            byte[] hash = sha256.digest(sig.toByteArray());
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(String.format("%02x", b));
+            }
+            out.add(hex.toString());
+        }
+    }
+
+    private static Set<String> extractCertDigestsFromZipArchive(File apkFile) {
+        Set<String> digests = new HashSet<>();
+        if (apkFile == null || !apkFile.exists()) return digests;
+        try (ZipFile zip = new ZipFile(apkFile)) {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (name == null) continue;
+                String upper = name.toUpperCase();
+                if (upper.startsWith("META-INF/") && (upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"))) {
+                    byte[] raw;
+                    try (InputStream is = zip.getInputStream(entry); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                        byte[] buf = new byte[4096];
+                        int r;
+                        while ((r = is.read(buf)) != -1) {
+                            baos.write(buf, 0, r);
+                        }
+                        raw = baos.toByteArray();
+                    }
+                    CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                    MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+                    for (int i = 0; i < raw.length - 10; i++) {
+                        if (raw[i] == 0x30 && (raw[i + 1] & 0x80) != 0) {
+                            int lenBytes = raw[i + 1] & 0x7f;
+                            if (lenBytes >= 1 && lenBytes <= 3 && i + 2 + lenBytes < raw.length) {
+                                int bodyLen = 0;
+                                for (int k = 0; k < lenBytes; k++) {
+                                    bodyLen = (bodyLen << 8) | (raw[i + 2 + k] & 0xff);
+                                }
+                                int totalLen = 2 + lenBytes + bodyLen;
+                                if (totalLen > 200 && i + totalLen <= raw.length) {
+                                    try {
+                                        Certificate cert = cf.generateCertificate(new ByteArrayInputStream(raw, i, totalLen));
+                                        byte[] hash = sha256.digest(cert.getEncoded());
+                                        StringBuilder hex = new StringBuilder(hash.length * 2);
+                                        for (byte b : hash) {
+                                            hex.append(String.format("%02x", b));
+                                        }
+                                        digests.add(hex.toString());
+                                        break;
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return digests;
+    }
+
+    private static final class ArchiveValidationResult {
+        final String errorMessage;
+        final boolean alreadyUpToDate;
+        final boolean signatureConflict;
+        final String installedCertSha256;
+        final String incomingCertSha256;
+
+        ArchiveValidationResult(
+            String errorMessage,
+            boolean alreadyUpToDate,
+            boolean signatureConflict,
+            String installedCertSha256,
+            String incomingCertSha256
+        ) {
+            this.errorMessage = errorMessage;
+            this.alreadyUpToDate = alreadyUpToDate;
+            this.signatureConflict = signatureConflict;
+            this.installedCertSha256 = installedCertSha256;
+            this.incomingCertSha256 = incomingCertSha256;
+        }
+    }
+
+    private ArchiveValidationResult validateArchiveForInPlaceUpgrade(Context context, File apkFile) {
         try {
             PackageManager pm = context.getPackageManager();
             String installedPkg = context.getPackageName();
             int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ? PackageManager.GET_SIGNING_CERTIFICATES
+                ? (PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES)
                 : PackageManager.GET_SIGNATURES;
 
             PackageInfo installedInfo = pm.getPackageInfo(installedPkg, sigFlags);
@@ -1141,20 +1358,37 @@ public class NativeUpdaterPlugin extends Plugin {
 
             PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), sigFlags);
             if (archiveInfo == null || archiveInfo.packageName == null) {
-                return null;
+                return new ArchiveValidationResult(null, false, false, "", "");
             }
             if (!installedPkg.equals(archiveInfo.packageName)) {
-                return "ملف التحديث لا يطابق التطبيق الحالي، تم إلغاء التثبيت حفاظاً على بياناتك.";
+                return new ArchiveValidationResult(
+                    "ملف التحديث لا يطابق التطبيق الحالي، تم إلغاء التثبيت حفاظاً على بياناتك.",
+                    false,
+                    false,
+                    "",
+                    ""
+                );
             }
             long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 ? archiveInfo.getLongVersionCode()
                 : archiveInfo.versionCode;
             if (archiveCode <= installedCode) {
-                return "الإصدار المثبت حالياً أحدث من أو مطابق للتحديث المتاح.";
+                return new ArchiveValidationResult(
+                    "الإصدار المثبت حالياً أحدث من أو مطابق للتحديث المتاح.",
+                    true,
+                    false,
+                    "",
+                    ""
+                );
             }
 
             Set<String> installedCerts = extractSigningCertDigests(installedInfo);
             Set<String> archiveCerts = extractSigningCertDigests(archiveInfo);
+            if (archiveCerts.isEmpty()) {
+                archiveCerts = extractCertDigestsFromZipArchive(apkFile);
+            }
+            String installedPrimary = installedCerts.isEmpty() ? "" : installedCerts.iterator().next();
+            String archivePrimary = archiveCerts.isEmpty() ? "" : archiveCerts.iterator().next();
             if (!installedCerts.isEmpty() && !archiveCerts.isEmpty()) {
                 boolean hasMatch = false;
                 for (String digest : archiveCerts) {
@@ -1164,12 +1398,18 @@ public class NativeUpdaterPlugin extends Plugin {
                     }
                 }
                 if (!hasMatch) {
-                    return "تعذر التحديث المباشر لأن توقيع الحزمة الجديدة مختلف عن الحزمة المثبتة. يرجى استخدام حزمة موقّعة بنفس المفتاح لمنع تعارض الحزم.";
+                    return new ArchiveValidationResult(
+                        "تعذر التحديث المباشر لأن توقيع الحزمة الجديدة مختلف عن الحزمة المثبتة.",
+                        false,
+                        true,
+                        installedPrimary,
+                        archivePrimary
+                    );
                 }
             }
-            return null;
+            return new ArchiveValidationResult(null, false, false, installedPrimary, archivePrimary);
         } catch (Exception ignored) {
-            return null;
+            return new ArchiveValidationResult(null, false, false, "", "");
         }
     }
 

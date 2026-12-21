@@ -1146,6 +1146,7 @@ async function startServer(): Promise<void> {
     releaseNotes: string;
     sizeBytes: number;
     sha256: string;
+    apkSigningSha256?: string;
     publishedAt: string;
   }
 
@@ -1311,6 +1312,10 @@ async function startServer(): Promise<void> {
       ) {
         return null;
       }
+      const directSigningCert =
+        typeof raw.apkSigningSha256 === 'string' && /^[0-9a-f]{64}$/i.test(raw.apkSigningSha256.trim())
+          ? raw.apkSigningSha256.trim().toLowerCase()
+          : readApkManifestMetadata(DIRECT_APK_PATH)?.signingCertSha256 || '';
       return {
         versionCode: Math.floor(raw.versionCode),
         versionName: typeof raw.versionName === 'string' && raw.versionName.trim() ? raw.versionName.trim() : `1.0.${Math.floor(raw.versionCode)}`,
@@ -1318,6 +1323,7 @@ async function startServer(): Promise<void> {
         releaseNotes: typeof raw.releaseNotes === 'string' ? raw.releaseNotes.trim() : '',
         sizeBytes: stat.size,
         sha256: typeof raw.sha256 === 'string' ? raw.sha256 : '',
+        ...(directSigningCert ? { apkSigningSha256: directSigningCert } : {}),
         publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : new Date(stat.mtimeMs).toISOString(),
       };
     } catch {
@@ -1486,6 +1492,9 @@ async function startServer(): Promise<void> {
             releaseNotes,
             sizeBytes: totalBytes,
             sha256: hash.digest('hex'),
+            ...(parsedManifest?.signingCertSha256
+              ? { apkSigningSha256: parsedManifest.signingCertSha256 }
+              : {}),
             publishedAt: new Date().toISOString(),
           };
           const tmpManifestPath = `${DIRECT_MANIFEST_PATH}.tmp`;
@@ -1584,6 +1593,9 @@ async function startServer(): Promise<void> {
             releaseTitle: directManifest.releaseTitle,
             releaseNotes: directManifest.releaseNotes,
             apkUrl: `${origin}/api/app/release/download/uploaded?v=${directManifest.versionCode}`,
+            ...(directManifest.apkSigningSha256
+              ? { apkSigningSha256: directManifest.apkSigningSha256 }
+              : {}),
             publishedAt: directManifest.publishedAt,
             source: 'uploaded',
             sizeBytes: directManifest.sizeBytes,
@@ -1648,6 +1660,7 @@ async function startServer(): Promise<void> {
               releaseNotes: parsed.releaseNotes,
               apkUrl: useProxyPrimary ? proxyApkUrl || parsed.apkUrl : parsed.apkUrl || proxyApkUrl,
               fallbackApkUrl: useProxyPrimary ? parsed.apkUrl : proxyApkUrl,
+              ...(parsed.apkSigningSha256 ? { apkSigningSha256: parsed.apkSigningSha256 } : {}),
               ipaUrl: useProxyPrimary ? proxyIpaUrl || parsed.ipaUrl : parsed.ipaUrl || proxyIpaUrl,
               iosPlistUrl: useProxyPrimary
                 ? proxyPlistUrl || parsed.iosPlistUrl
@@ -1677,6 +1690,7 @@ async function startServer(): Promise<void> {
       releaseNotes: best.releaseNotes,
       apkUrl: best.apkUrl,
       fallbackApkUrl: best.fallbackApkUrl || '',
+      apkSigningSha256: best.apkSigningSha256 || '',
       ipaUrl: best.ipaUrl || '',
       iosPlistUrl: best.iosPlistUrl || '',
       iosSigned: Boolean(best.iosSigned),

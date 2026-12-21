@@ -1837,6 +1837,16 @@
     }
   }
 
+  .border-amber-300\/90 {
+    border-color: #ffd236e6;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-amber-300\/90 {
+      border-color: color-mix(in oklab, var(--color-amber-300) 90%, transparent);
+    }
+  }
+
   .border-blue-200 {
     border-color: var(--color-blue-200);
   }
@@ -4095,6 +4105,26 @@
     color: var(--color-amber-900);
   }
 
+  .text-amber-900\/75 {
+    color: #7b3306bf;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-amber-900\/75 {
+      color: color-mix(in oklab, var(--color-amber-900) 75%, transparent);
+    }
+  }
+
+  .text-amber-900\/90 {
+    color: #7b3306e6;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-amber-900\/90 {
+      color: color-mix(in oklab, var(--color-amber-900) 90%, transparent);
+    }
+  }
+
   .text-amber-950 {
     color: var(--color-amber-950);
   }
@@ -4121,6 +4151,16 @@
 
   .text-emerald-800 {
     color: var(--color-emerald-800);
+  }
+
+  .text-emerald-800\/80 {
+    color: #005f46cc;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-emerald-800\/80 {
+      color: color-mix(in oklab, var(--color-emerald-800) 80%, transparent);
+    }
   }
 
   .text-emerald-900 {
@@ -7438,8 +7478,28 @@
     color: var(--color-amber-200);
   }
 
+  .dark\:text-amber-200\/90:where(.dark, .dark *) {
+    color: #fee685e6;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .dark\:text-amber-200\/90:where(.dark, .dark *) {
+      color: color-mix(in oklab, var(--color-amber-200) 90%, transparent);
+    }
+  }
+
   .dark\:text-amber-300:where(.dark, .dark *) {
     color: var(--color-amber-300);
+  }
+
+  .dark\:text-amber-300\/80:where(.dark, .dark *) {
+    color: #ffd236cc;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .dark\:text-amber-300\/80:where(.dark, .dark *) {
+      color: color-mix(in oklab, var(--color-amber-300) 80%, transparent);
+    }
   }
 
   .dark\:text-amber-400:where(.dark, .dark *) {
@@ -7478,6 +7538,16 @@
 
   .dark\:text-emerald-300:where(.dark, .dark *) {
     color: var(--color-emerald-300);
+  }
+
+  .dark\:text-emerald-300\/80:where(.dark, .dark *) {
+    color: #5ee9b5cc;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .dark\:text-emerald-300\/80:where(.dark, .dark *) {
+      color: color-mix(in oklab, var(--color-emerald-300) 80%, transparent);
+    }
   }
 
   .dark\:text-emerald-400:where(.dark, .dark *) {

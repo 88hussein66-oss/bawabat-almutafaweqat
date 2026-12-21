@@ -58,12 +58,16 @@ public class UpdateInstallReceiver extends BroadcastReceiver {
             return;
         }
 
+        if (status == PackageInstaller.STATUS_FAILURE_CONFLICT) {
+            String conflictMsg =
+                "تعذر التحديث المباشر لأن حزمة التحديث موقّعة بمفتاح مختلف عن النسخة المثبتة حالياً (تعارض الحزم).";
+            Log.w(TAG, "PackageInstaller signature conflict msg=" + message);
+            NativeUpdaterPlugin.notifyInstallResultFromReceiver("signature_conflict", conflictMsg);
+            return;
+        }
+
         String arabicError;
         switch (status) {
-            case PackageInstaller.STATUS_FAILURE_CONFLICT:
-                arabicError =
-                    "تعذر التحديث المباشر بسبب اختلاف توقيع الحزمة المثبتة عن الحزمة الجديدة. يجب توقيع التحديث بنفس مفتاح الإصدار السابق.";
-                break;
             case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
                 arabicError = "حزمة التحديث غير متوافقة مع إصدار نظام الجهاز الحالي.";
                 break;

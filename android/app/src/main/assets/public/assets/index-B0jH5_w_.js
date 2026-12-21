@@ -23530,7 +23530,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capgo/capacitor-social-login/dist/esm/index.js
-var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-CsDT9kqB.js").then((m) => new m.SocialLoginWeb()), []) });
+var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-Dk2P04u9.js").then((m) => new m.SocialLoginWeb()), []) });
 // node_modules/@firebase/webchannel-wrapper/dist/bloom-blob/esm/bloom_blob_es2018.js
 var commonjsGlobal$1 = typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : {};
 var bloom_blob_es2018 = {};
@@ -89615,6 +89615,30 @@ var CANONICAL_ANDROID_APK_ASSET = "BawabatAlMutafaweqat-android.apk";
 var CANONICAL_IOS_IPA_ASSET = "BawabatAlMutafaweqat-ios.ipa";
 var CANONICAL_RELEASE_MANIFEST_ASSET = "app-release.json";
 var CANONICAL_IOS_PLIST_ASSET = "ios-manifest.plist";
+function normalizeSha256Fingerprint(raw) {
+	if (!raw || typeof raw !== "string") return "";
+	const clean = raw.replace(/[^0-9a-f]/gi, "").toLowerCase();
+	return /^[0-9a-f]{64}$/.test(clean) ? clean : "";
+}
+function formatShortCertFingerprint(sha256) {
+	const clean = normalizeSha256Fingerprint(sha256);
+	if (!clean) return "";
+	return `${clean.slice(0, 8)}…${clean.slice(-8)}`.toUpperCase();
+}
+function detectApkSignatureConflict(input) {
+	const installed = normalizeSha256Fingerprint(input.installedCertSha256);
+	const incoming = normalizeSha256Fingerprint(input.incomingCertSha256);
+	if (!installed || !incoming) return {
+		hasConflict: false,
+		installedShort: installed ? formatShortCertFingerprint(installed) : "",
+		incomingShort: incoming ? formatShortCertFingerprint(incoming) : ""
+	};
+	return {
+		hasConflict: installed !== incoming,
+		installedShort: formatShortCertFingerprint(installed),
+		incomingShort: formatShortCertFingerprint(incoming)
+	};
+}
 function normalizeGithubRepoSlug(raw) {
 	if (!raw || typeof raw !== "string") return null;
 	let cleaned = raw.trim();
@@ -89682,6 +89706,7 @@ function parseGithubReleasePayload(raw) {
 		const versionName = typeof obj.versionName === "string" && obj.versionName.trim() ? obj.versionName.trim().slice(0, 40) : `1.0.${versionCode}`;
 		const apkUrl = typeof obj.apkUrl === "string" ? sanitizeHttpsSocialUrl(obj.apkUrl) ?? "" : "";
 		const fallbackApkUrl = typeof obj.fallbackApkUrl === "string" ? sanitizeHttpsSocialUrl(obj.fallbackApkUrl) ?? "" : "";
+		const apkSigningSha256 = typeof obj.apkSigningSha256 === "string" ? normalizeSha256Fingerprint(obj.apkSigningSha256) : "";
 		const ipaUrl = typeof obj.ipaUrl === "string" ? sanitizeHttpsSocialUrl(obj.ipaUrl) ?? "" : "";
 		const iosPlistUrl = typeof obj.iosPlistUrl === "string" ? sanitizeHttpsSocialUrl(obj.iosPlistUrl) ?? "" : "";
 		return {
@@ -89691,6 +89716,7 @@ function parseGithubReleasePayload(raw) {
 			releaseNotes: typeof obj.releaseNotes === "string" ? obj.releaseNotes.trim().slice(0, 600) : "",
 			apkUrl,
 			...fallbackApkUrl ? { fallbackApkUrl } : {},
+			...apkSigningSha256 ? { apkSigningSha256 } : {},
 			ipaUrl,
 			iosPlistUrl,
 			iosSigned: Boolean(obj.iosSigned),
@@ -89751,6 +89777,7 @@ function resolveEffectiveReleaseUpdate(input) {
 		releaseTitle: null,
 		releaseNotes: null,
 		apkUrl: null,
+		apkSigningSha256: null,
 		ipaUrl: null,
 		iosPlistUrl: null,
 		iosSigned: false,
@@ -89786,6 +89813,7 @@ function resolveEffectiveReleaseUpdate(input) {
 		releaseTitle,
 		releaseNotes,
 		apkUrl,
+		apkSigningSha256: gh?.apkSigningSha256 ? normalizeSha256Fingerprint(gh.apkSigningSha256) : null,
 		ipaUrl,
 		iosPlistUrl,
 		iosSigned,
@@ -90182,7 +90210,7 @@ function isNativeCapacitorRuntime$1() {
 	return false;
 }
 function getBakedApiOrigin() {
-	return unsealEndpointUrl("mtf1.f9d4281ca71f90a6.69f8fd8d339fa3b150180de8e60fdda938f776f76901e4e15f3f87208651a725db8c2a4f5be7d09347ee8abde9695f5168268841a1f0310cec3c940fe3bcf594e09eb56bc55d59f5.0aabbf0516e2dcf878815a85f367605a") ?? void 0;
+	return unsealEndpointUrl("mtf1.133d72100f5c5e7a.0fcd96e6f386b79aff3db2ee6a2f84192bf56af3a50a8904eb08fcaf846dff3ed61eaccc5e718e98a116449e69f8f97758ee9045d2ce9f1ce9d014f3e4760b5b3d1e6d1cf7a4e2f1.71be8d6faf12959df5fc69f09050a3a6") ?? void 0;
 }
 function resolveApiEndpointUrl(url) {
 	if (!url.startsWith("/api/")) return {
@@ -90358,7 +90386,8 @@ async function getNativeUpdaterInfo() {
 			packageName: info?.packageName || fallback.packageName,
 			platform: safePlatform,
 			canRequestPackageInstalls: Boolean(info?.canRequestPackageInstalls ?? true),
-			cachedApkReady: Boolean(info?.cachedApkReady)
+			cachedApkReady: Boolean(info?.cachedApkReady),
+			signingCertSha256: typeof info?.signingCertSha256 === "string" ? info.signingCertSha256.trim().toLowerCase() : ""
 		};
 	} catch {
 		return fallback;
@@ -90537,6 +90566,23 @@ async function cancelNativeApkDownload() {
 	} catch {}
 	return false;
 }
+async function saveNativeApkToDownloadsAndOpenUninstall(options) {
+	try {
+		if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android" && typeof NativeUpdater.saveApkToDownloadsAndOpenUninstall === "function") {
+			const res = await NativeUpdater.saveApkToDownloadsAndOpenUninstall(options);
+			return {
+				saved: Boolean(res?.saved),
+				openedBrowser: Boolean(res?.openedBrowser),
+				openedUninstall: Boolean(res?.openedUninstall)
+			};
+		}
+	} catch {}
+	return {
+		saved: false,
+		openedBrowser: false,
+		openedUninstall: false
+	};
+}
 // node_modules/@capacitor/synapse/dist/synapse.mjs
 function s(t) {
 	t.CapacitorUtils.Synapse = new Proxy({}, { get(e, n) {
@@ -90685,10 +90731,10 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-PLlfPb3Q.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-B6FreTeB.js").then((m) => new m.FilesystemWeb()), []) });
 f();
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-QQcinDUY.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-BZRqFYAO.js").then((m) => new m.ShareWeb()), []) });
 // src/utils/nativeDownload.ts
 function sanitizeDownloadFileName(rawName) {
 	return rawName.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, "_") || `download_${Date.now()}`;
@@ -94911,7 +94957,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-C2qemVNd.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-5mafT_5N.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativeNotifications.ts
@@ -102982,7 +103028,8 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 				versionName: data.versionName,
 				sizeBytes: data.sizeBytes,
 				publishedAt: data.publishedAt,
-				apkUrl: data.apkUrl
+				apkUrl: data.apkUrl,
+				apkSigningSha256: data.apkSigningSha256
 			});
 		}).catch(() => {});
 		return () => {
@@ -103035,6 +103082,7 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 						sizeBytes: Number(json.sizeBytes || file.size),
 						publishedAt: String(json.publishedAt || (/* @__PURE__ */ new Date()).toISOString()),
 						apkUrl: json.apkUrl,
+						apkSigningSha256: typeof json.apkSigningSha256 === "string" ? json.apkSigningSha256 : "",
 						publicReachable: json.publicReachable === true
 					});
 					else reject(new Error(typeof json.error === "string" && json.error ? json.error : "تعذر رفع حزمة التحديث حالياً."));
@@ -103050,7 +103098,8 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 				versionName: uploadRes.versionName,
 				sizeBytes: uploadRes.sizeBytes,
 				publishedAt: uploadRes.publishedAt,
-				apkUrl: uploadRes.apkUrl
+				apkUrl: uploadRes.apkUrl,
+				apkSigningSha256: uploadRes.apkSigningSha256
 			});
 			if (!(uploadRes.publicReachable && !isAiStudioPreviewHostUrl(uploadRes.apkUrl))) {
 				setOtaStatus({
@@ -106773,9 +106822,9 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 															style: { width: `${Math.max(4, Math.min(100, apkUploadProgress))}%` }
 														})
 													}),
-													uploadedPkgMeta?.available && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-														className: "text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5",
-														children: [
+													uploadedPkgMeta?.available && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5 space-y-1",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", { children: [
 															"الحزمة المرفوعة حالياً: الإصدار",
 															" ",
 															/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -106786,7 +106835,16 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 															uploadedPkgMeta.sizeBytes ? ` (${formatDownloadBytesLabel(uploadedPkgMeta.sizeBytes)})` : "",
 															" · ",
 															"جاهزة للتنزيل الداخلي المباشر لجميع الأجهزة."
-														]
+														] }), uploadedPkgMeta.apkSigningSha256 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+															dir: "ltr",
+															className: "text-[10px] font-mono-num text-emerald-800/80 dark:text-emerald-300/80",
+															children: [
+																"APK Sign SHA-256: ",
+																uploadedPkgMeta.apkSigningSha256.slice(0, 12),
+																"…",
+																uploadedPkgMeta.apkSigningSha256.slice(-8)
+															]
+														})]
 													})
 												]
 											}),
@@ -107919,6 +107977,30 @@ var AppUpdateDialog = ({ autoUpdate }) => {
 						className: "rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-700 dark:text-slate-200",
 						children: t.downloadCanceledMsg
 					}),
+					autoUpdate.signatureConflict?.detected && !autoUpdate.installing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						role: "alert",
+						"data-testid": "ota-signature-conflict-alert",
+						className: "rounded-xl bg-amber-50 dark:bg-amber-950/45 border border-amber-300/90 dark:border-amber-800 px-3.5 py-3 space-y-1.5 text-xs text-amber-950 dark:text-amber-100 leading-relaxed",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-start gap-2 font-extrabold text-amber-900 dark:text-amber-200",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, { className: "w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "تتعارض هذه الحزمة مع مفتاح توقيع النسخة الحالية على جهازك" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[11px] text-amber-900/90 dark:text-amber-200/90",
+								children: "يرفض نظام أندرويد التثبيت فوق النسخة السابقة لأن التحديث موقّع بمفتاح مختلف. جميع درجاتك وحسابك محفوظة في السحابة ولن تُفقد. اضغطي أدناه لحفظ النسخة الجديدة في التنزيلات وإزالة القديمة لمرة واحدة، وبعدها ستعمل كل التحديثات القادمة تلقائياً دون تعارض."
+							}),
+							(autoUpdate.signatureConflict.installedShort || autoUpdate.signatureConflict.incomingShort) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								dir: "ltr",
+								className: "text-[10px] font-mono-num text-amber-900/75 dark:text-amber-300/80 pt-0.5",
+								children: [
+									autoUpdate.signatureConflict.installedShort ? `Installed: ${autoUpdate.signatureConflict.installedShort}` : "",
+									autoUpdate.signatureConflict.installedShort && autoUpdate.signatureConflict.incomingShort ? " · " : "",
+									autoUpdate.signatureConflict.incomingShort ? `New: ${autoUpdate.signatureConflict.incomingShort}` : ""
+								]
+							})
+						]
+					}),
 					autoUpdate.updateError && !autoUpdate.installing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						role: "alert",
 						className: "flex items-start gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 px-3 py-2.5 text-xs text-rose-900 dark:text-rose-200 leading-relaxed",
@@ -107932,7 +108014,20 @@ var AppUpdateDialog = ({ autoUpdate }) => {
 							"data-testid": "ota-update-abort-btn",
 							className: "w-full min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.99]",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.cancelDownloadBtn })]
-						}) : autoUpdate.needsInstallPermission ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						}) : autoUpdate.signatureConflict?.detected ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							disabled: autoUpdate.resolvingConflict,
+							onClick: () => void autoUpdate.resolveSignatureConflict(),
+							"data-testid": "ota-resolve-conflict-btn",
+							className: "flex-1 min-h-[44px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.99]",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: autoUpdate.resolvingConflict ? "جاري التحضير..." : "حفظ بالتنزيلات وإزالة النسخة القديمة" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: autoUpdate.dismissPrompt,
+							"data-testid": "ota-update-cancel-btn",
+							className: "min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer transition",
+							children: t.cancelUpdateBtn
+						})] }) : autoUpdate.needsInstallPermission ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							onClick: () => void autoUpdate.resumeCachedInstall(),
 							"data-testid": "ota-update-install-cached-btn",
@@ -112037,6 +112132,8 @@ function useAppAutoUpdate() {
 	const [needsInstallPermission, setNeedsInstallPermission] = (0, import_react.useState)(false);
 	const [downloadCanceled, setDownloadCanceled] = (0, import_react.useState)(false);
 	const [updateError, setUpdateError] = (0, import_react.useState)(null);
+	const [signatureConflict, setSignatureConflict] = (0, import_react.useState)(null);
+	const [resolvingConflict, setResolvingConflict] = (0, import_react.useState)(false);
 	const [downloadProgress, setDownloadProgress] = (0, import_react.useState)(null);
 	const [appVersion, setAppVersion] = (0, import_react.useState)(null);
 	const [nextVersion, setNextVersion] = (0, import_react.useState)(null);
@@ -112136,6 +112233,18 @@ function useAppAutoUpdate() {
 				setDownloadCanceled(true);
 				return;
 			}
+			if (progress.stage === "signature_conflict") {
+				setInstalling(false);
+				setDownloadProgress(null);
+				setUpdateError(null);
+				setSignatureConflict((prev) => ({
+					detected: true,
+					hasConflict: true,
+					installedShort: prev?.installedShort || formatShortCertFingerprint(nativeAppInfo?.signingCertSha256),
+					incomingShort: prev?.incomingShort || formatShortCertFingerprint(effectiveResolution.apkSigningSha256)
+				}));
+				return;
+			}
 			if (progress.stage === "error" && progress.message) {
 				setInstalling(false);
 				setDownloadProgress(null);
@@ -112146,6 +112255,7 @@ function useAppAutoUpdate() {
 				setInstalling(false);
 				setDownloadProgress(null);
 				setUpdateAvailable(false);
+				setSignatureConflict(null);
 				setJustUpdated(true);
 				refreshNativeInfoAndResume();
 				return;
@@ -112244,12 +112354,27 @@ function useAppAutoUpdate() {
 			setReleaseNotes(effectiveResolution.releaseNotes);
 			const pkgUrl = nativePlatform === "ios" ? effectiveResolution.ipaUrl || effectiveResolution.apkUrl : effectiveResolution.apkUrl;
 			setPackageDownloadUrl(pkgUrl);
+			const conflictInfo = nativePlatform === "android" ? detectApkSignatureConflict({
+				installedCertSha256: nativeAppInfo?.signingCertSha256,
+				incomingCertSha256: effectiveResolution.apkSigningSha256
+			}) : {
+				hasConflict: false,
+				installedShort: "",
+				incomingShort: ""
+			};
 			if (lastPromptedVersionKeyRef.current !== promptVersionKey) {
 				lastPromptedVersionKeyRef.current = promptVersionKey;
 				setDismissed(false);
 				setUpdateError(null);
 				setDownloadCanceled(false);
-			}
+				setSignatureConflict(conflictInfo.hasConflict ? {
+					...conflictInfo,
+					detected: true
+				} : null);
+			} else if (conflictInfo.hasConflict) setSignatureConflict({
+				...conflictInfo,
+				detected: true
+			});
 			setUpdateAvailable(true);
 			const notifEval = buildPendingAppUpdateNotification({
 				hasUpdate: true,
@@ -112272,6 +112397,7 @@ function useAppAutoUpdate() {
 			setHasBinaryUpdate(false);
 			setDismissed(false);
 			setUpdateError(null);
+			setSignatureConflict(null);
 			setDownloadCanceled(false);
 			setPackageDownloadUrl(null);
 			setDownloadProgress(null);
@@ -112281,6 +112407,7 @@ function useAppAutoUpdate() {
 		}
 	}, [
 		effectiveResolution,
+		nativeAppInfo?.signingCertSha256,
 		nativePlatform,
 		publicConfig.releaseVersionCode
 	]);
@@ -112338,12 +112465,22 @@ function useAppAutoUpdate() {
 					if (res.status === "canceled") {
 						setDownloadProgress(null);
 						setDownloadCanceled(true);
+					} else if (res.status === "signature_conflict") {
+						setDownloadProgress(null);
+						setUpdateError(null);
+						setSignatureConflict({
+							detected: true,
+							hasConflict: true,
+							installedShort: formatShortCertFingerprint(res.installedCertSha256 || nativeAppInfo?.signingCertSha256),
+							incomingShort: formatShortCertFingerprint(res.incomingCertSha256 || effectiveResolution.apkSigningSha256)
+						});
 					} else if (res.status === "already_installed") {
 						setDownloadProgress(null);
 						setNeedsInstallPermission(false);
 						setUpdateAvailable(false);
 						setHasBinaryUpdate(false);
 						setUpdateError(null);
+						setSignatureConflict(null);
 						setJustUpdated(true);
 						clearNativeUpdateNotification();
 					} else if (res.status === "needs_install_permission") {
@@ -112451,6 +112588,26 @@ function useAppAutoUpdate() {
 		setDownloadCanceled(true);
 		setUpdateError(null);
 	}, []);
+	const resolveSignatureConflict = (0, import_react.useCallback)(async () => {
+		if (resolvingConflict || nativePlatform !== "android") return;
+		setResolvingConflict(true);
+		setUpdateError(null);
+		try {
+			const res = await saveNativeApkToDownloadsAndOpenUninstall({
+				url: packageDownloadUrl || effectiveResolution.apkUrl || void 0,
+				fileName: `BawabatAlMutafaweqat-${(nextVersion || "latest").replace(/[^A-Za-z0-9._-]/g, "_")}.apk`
+			});
+			if (!res.saved && !res.openedBrowser && !res.openedUninstall) setUpdateError("يرجى تنزيل الحزمة الجديدة في التنزيلات ثم إزالة النسخة الحالية وتثبيت الجديدة.");
+		} finally {
+			setResolvingConflict(false);
+		}
+	}, [
+		effectiveResolution.apkUrl,
+		nativePlatform,
+		nextVersion,
+		packageDownloadUrl,
+		resolvingConflict
+	]);
 	const dismissPrompt = (0, import_react.useCallback)(() => {
 		setDismissed(true);
 	}, []);
@@ -112670,6 +112827,8 @@ function useAppAutoUpdate() {
 		downloadCanceled,
 		needsInstallPermission,
 		updateError,
+		signatureConflict,
+		resolvingConflict,
 		justUpdated,
 		appVersion,
 		installedVersionCode: nativeAppInfo?.versionCode ?? getBakedNativeVersionCode(),
@@ -112680,6 +112839,7 @@ function useAppAutoUpdate() {
 		packageDownloadUrl,
 		applyUpdateNow,
 		cancelDownload,
+		resolveSignatureConflict,
 		resumeCachedInstall,
 		checkForUpdatesNow,
 		checkingRelease,

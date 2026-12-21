@@ -212,6 +212,41 @@ export const AppUpdateDialog: React.FC<AppUpdateDialogProps> = ({ autoUpdate }) 
             </div>
           )}
 
+          {/* Signature Conflict notice & one-time reinstall recovery */}
+          {autoUpdate.signatureConflict?.detected && !autoUpdate.installing && (
+            <div
+              role="alert"
+              data-testid="ota-signature-conflict-alert"
+              className="rounded-xl bg-amber-50 dark:bg-amber-950/45 border border-amber-300/90 dark:border-amber-800 px-3.5 py-3 space-y-1.5 text-xs text-amber-950 dark:text-amber-100 leading-relaxed"
+            >
+              <div className="flex items-start gap-2 font-extrabold text-amber-900 dark:text-amber-200">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>تتعارض هذه الحزمة مع مفتاح توقيع النسخة الحالية على جهازك</span>
+              </div>
+              <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90">
+                يرفض نظام أندرويد التثبيت فوق النسخة السابقة لأن التحديث موقّع بمفتاح مختلف. جميع درجاتك وحسابك محفوظة في السحابة ولن تُفقد. اضغطي أدناه لحفظ النسخة الجديدة في التنزيلات وإزالة القديمة لمرة واحدة، وبعدها ستعمل كل التحديثات القادمة تلقائياً دون تعارض.
+              </p>
+              {(autoUpdate.signatureConflict.installedShort ||
+                autoUpdate.signatureConflict.incomingShort) && (
+                <div
+                  dir="ltr"
+                  className="text-[10px] font-mono-num text-amber-900/75 dark:text-amber-300/80 pt-0.5"
+                >
+                  {autoUpdate.signatureConflict.installedShort
+                    ? `Installed: ${autoUpdate.signatureConflict.installedShort}`
+                    : ''}
+                  {autoUpdate.signatureConflict.installedShort &&
+                  autoUpdate.signatureConflict.incomingShort
+                    ? ' · '
+                    : ''}
+                  {autoUpdate.signatureConflict.incomingShort
+                    ? `New: ${autoUpdate.signatureConflict.incomingShort}`
+                    : ''}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Error notice */}
           {autoUpdate.updateError && !autoUpdate.installing && (
             <div
@@ -235,6 +270,31 @@ export const AppUpdateDialog: React.FC<AppUpdateDialogProps> = ({ autoUpdate }) 
                 <X className="w-4 h-4 shrink-0" />
                 <span>{t.cancelDownloadBtn}</span>
               </button>
+            ) : autoUpdate.signatureConflict?.detected ? (
+              <>
+                <button
+                  type="button"
+                  disabled={autoUpdate.resolvingConflict}
+                  onClick={() => void autoUpdate.resolveSignatureConflict()}
+                  data-testid="ota-resolve-conflict-btn"
+                  className="flex-1 min-h-[44px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.99]"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>
+                    {autoUpdate.resolvingConflict
+                      ? 'جاري التحضير...'
+                      : 'حفظ بالتنزيلات وإزالة النسخة القديمة'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={autoUpdate.dismissPrompt}
+                  data-testid="ota-update-cancel-btn"
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer transition"
+                >
+                  {t.cancelUpdateBtn}
+                </button>
+              </>
             ) : autoUpdate.needsInstallPermission ? (
               <>
                 <button

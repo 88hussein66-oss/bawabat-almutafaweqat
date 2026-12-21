@@ -22,6 +22,7 @@ import {
   countUnreadNotices,
   decodeSpreadsheetTextBuffer,
   detectNewStudentNotifications,
+  detectApkSignatureConflict,
   doesFileApplyToStudent,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
@@ -66,6 +67,7 @@ import {
   isValidZipApkHeaderBytes,
   normalizeGithubRepoSlug,
   normalizeImportedGradeLevel,
+  normalizeSha256Fingerprint,
   normalizeUploadMimeType,
   parseBirthDateParts,
   parseGithubReleasePayload,
@@ -2669,7 +2671,7 @@ test('isAiStudioPreviewHostUrl detects auth-gated ais-dev hosts only', () => {
   assert.equal(isAiStudioPreviewHostUrl('not-a-url'), false);
 });
 
-test('readApkManifestMetadata extracts real packageName, versionCode, and versionName from uploaded APK', async () => {
+test('readApkManifestMetadata extracts real packageName, versionCode, versionName, and signingCertSha256 from uploaded APK', async () => {
   const fs = await import('node:fs');
   if (!fs.existsSync('data/releases/app-release.apk')) {
     return;
@@ -2679,6 +2681,76 @@ test('readApkManifestMetadata extracts real packageName, versionCode, and versio
   assert.equal(meta.packageName, 'iq.edu.abu_edwad_baneen');
   assert.equal(meta.versionCode, 41);
   assert.equal(meta.versionName, '1.0.41');
+  assert.equal(
+    meta.signingCertSha256,
+    '3ef66a9bb856afac48269e23cb08495e2f4f985f146f39d49ccc632e23f0934f'
+  );
+});
+
+test('detectApkSignatureConflict catches mismatched APK certificates before download and skips when equal or missing', () => {
+  const certA = '0A:27:C2:E7:BA:6D:B5:0E:B1:46:9C:F2:C4:20:F8:E3:DA:54:F3:92:11:22:33:44:55:66:77:88:99:AA:BB:CC';
+  const certB = '3ef66a9bb856afac48269e23cb08495e2f4f985f146f39d49ccc632e23f0934f';
+  assert.equal(
+    normalizeSha256Fingerprint(certA),
+    '0a27c2e7ba6db50eb1469cf2c420f8e3da54f392112233445566778899aabbcc'
+  );
+
+  const same = detectApkSignatureConflict({
+    installedCertSha256: certA,
+    incomingCertSha256: certA.toLowerCase().replace(/:/g, ''),
+  });
+  assert.equal(same.hasConflict, false);
+
+  const mismatch = detectApkSignatureConflict({
+    installedCertSha256: certA,
+    incomingCertSha256: certB,
+  });
+  assert.equal(mismatch.hasConflict, true);
+  assert.equal(mismatch.installedShort, '0A27C2E7…99AABBCC');
+  assert.equal(mismatch.incomingShort, '3EF66A9B…23F0934F');
+
+  const unknown = detectApkSignatureConflict({
+    installedCertSha256: certA,
+    incomingCertSha256: '',
+  });
+  assert.equal(unknown.hasConflict, false);
+});
+
+test('parseGithubReleasePayload and resolveEffectiveReleaseUpdate preserve apkSigningSha256 metadata', () => {
+  const sha = '3E:F6:6A:9B:B8:56:AF:AC:48:26:9E:23:CB:08:49:5E:2F:4F:98:5F:14:6F:39:D4:9C:CC:63:2E:23:F0:93:4F';
+  const parsed = parseGithubReleasePayload({
+    versionCode: 44,
+    versionName: '1.0.44',
+    apkUrl: 'https://github.com/88hussein66-oss/bawabat-almutafaweqat/releases/latest/download/BawabatAlMutafaweqat-android.apk',
+    apkSigningSha256: sha,
+  });
+  assert.ok(parsed);
+  assert.equal(
+    parsed.apkSigningSha256,
+    '3ef66a9bb856afac48269e23cb08495e2f4f985f146f39d49ccc632e23f0934f'
+  );
+  const resolved = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 40,
+    nativeInfoReady: true,
+    bundledReleaseCode: 40,
+    seenReleaseCode: 40,
+    publicConfig: {
+      releaseVersionCode: 1,
+      releaseVersionLabel: '1.0.0',
+      releaseTitle: '',
+      releaseNotes: '',
+      apkDownloadUrl: '',
+      iosDownloadUrl: '',
+    },
+    githubRelease: parsed,
+    repoUrls: null,
+  });
+  assert.equal(resolved.hasBinaryUpdate, true);
+  assert.equal(
+    resolved.apkSigningSha256,
+    '3ef66a9bb856afac48269e23cb08495e2f4f985f146f39d49ccc632e23f0934f'
+  );
 });
 
 

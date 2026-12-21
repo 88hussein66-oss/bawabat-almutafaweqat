@@ -15,6 +15,7 @@ export interface NativeAppInfo {
   platform: 'android' | 'ios' | 'web';
   canRequestPackageInstalls: boolean;
   cachedApkReady: boolean;
+  signingCertSha256?: string;
 }
 
 export type NativeDownloadStage =
@@ -25,6 +26,7 @@ export type NativeDownloadStage =
   | 'ready_to_install'
   | 'installed'
   | 'canceled'
+  | 'signature_conflict'
   | 'error';
 
 export interface NativeDownloadProgress {
@@ -38,6 +40,8 @@ export interface NativeDownloadProgress {
 export interface NativeInstallResult {
   status: string;
   fileReady: boolean;
+  installedCertSha256?: string;
+  incomingCertSha256?: string;
 }
 
 export interface BackgroundSyncContextPayload {
@@ -80,6 +84,10 @@ interface NativeUpdaterPluginInterface {
   downloadAndInstallApk(options: { url: string; fallbackUrl?: string }): Promise<NativeInstallResult>;
   cancelDownload?(): Promise<{ ok?: boolean }>;
   installCachedApk(): Promise<NativeInstallResult>;
+  saveApkToDownloadsAndOpenUninstall?(options: {
+    url?: string;
+    fileName?: string;
+  }): Promise<{ saved?: boolean; openedBrowser?: boolean; openedUninstall?: boolean }>;
   installIpaUpdate(options: {
     ipaUrl: string;
     plistUrl?: string;
@@ -183,6 +191,8 @@ export async function getNativeUpdaterInfo(): Promise<NativeAppInfo> {
       platform: safePlatform,
       canRequestPackageInstalls: Boolean(info?.canRequestPackageInstalls ?? true),
       cachedApkReady: Boolean(info?.cachedApkReady),
+      signingCertSha256:
+        typeof info?.signingCertSha256 === 'string' ? info.signingCertSha256.trim().toLowerCase() : '',
     };
   } catch {
     return fallback;
@@ -446,6 +456,29 @@ export async function cancelNativeApkDownload(): Promise<boolean> {
     // ignore
   }
   return false;
+}
+
+export async function saveNativeApkToDownloadsAndOpenUninstall(options: {
+  url?: string;
+  fileName?: string;
+}): Promise<{ saved: boolean; openedBrowser: boolean; openedUninstall: boolean }> {
+  try {
+    if (
+      Capacitor.isNativePlatform() &&
+      Capacitor.getPlatform() === 'android' &&
+      typeof NativeUpdater.saveApkToDownloadsAndOpenUninstall === 'function'
+    ) {
+      const res = await NativeUpdater.saveApkToDownloadsAndOpenUninstall(options);
+      return {
+        saved: Boolean(res?.saved),
+        openedBrowser: Boolean(res?.openedBrowser),
+        openedUninstall: Boolean(res?.openedUninstall),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { saved: false, openedBrowser: false, openedUninstall: false };
 }
 
 export { NativeUpdater };

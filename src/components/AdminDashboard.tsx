@@ -239,6 +239,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     sizeBytes?: number;
     publishedAt?: string;
     apkUrl?: string;
+    apkSigningSha256?: string;
   } | null>(null);
   const apkFileInputRef = useRef<HTMLInputElement | null>(null);
   const [students, setStudents] = useState<StudentSummary[]>([]);
@@ -737,6 +738,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           sizeBytes?: number;
           publishedAt?: string;
           apkUrl?: string;
+          apkSigningSha256?: string;
         };
         if (active && data && typeof data.available === 'boolean') {
           setUploadedPkgMeta({
@@ -746,6 +748,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             sizeBytes: data.sizeBytes,
             publishedAt: data.publishedAt,
             apkUrl: data.apkUrl,
+            apkSigningSha256: data.apkSigningSha256,
           });
         }
       })
@@ -788,6 +791,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         sizeBytes: number;
         publishedAt: string;
         apkUrl: string;
+        apkSigningSha256?: string;
         publicReachable: boolean;
       }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -821,6 +825,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               sizeBytes: Number(json.sizeBytes || file.size),
               publishedAt: String(json.publishedAt || new Date().toISOString()),
               apkUrl: json.apkUrl,
+              apkSigningSha256:
+                typeof json.apkSigningSha256 === 'string' ? json.apkSigningSha256 : '',
               publicReachable: json.publicReachable === true,
             });
           } else {
@@ -846,6 +852,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         sizeBytes: uploadRes.sizeBytes,
         publishedAt: uploadRes.publishedAt,
         apkUrl: uploadRes.apkUrl,
+        apkSigningSha256: uploadRes.apkSigningSha256,
       });
 
       const isReachableByPhones =
@@ -4958,16 +4965,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
 
                     {uploadedPkgMeta?.available && (
-                      <p className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5">
-                        الحزمة المرفوعة حالياً: الإصدار{' '}
-                        <span dir="ltr" className="font-mono-num font-bold">
-                          {uploadedPkgMeta.versionName}
-                        </span>
-                        {uploadedPkgMeta.sizeBytes
-                          ? ` (${formatDownloadBytesLabel(uploadedPkgMeta.sizeBytes)})`
-                          : ''}
-                        {' · '}جاهزة للتنزيل الداخلي المباشر لجميع الأجهزة.
-                      </p>
+                      <div className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 bg-white/80 dark:bg-slate-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-lg px-2.5 py-1.5 space-y-1">
+                        <p>
+                          الحزمة المرفوعة حالياً: الإصدار{' '}
+                          <span dir="ltr" className="font-mono-num font-bold">
+                            {uploadedPkgMeta.versionName}
+                          </span>
+                          {uploadedPkgMeta.sizeBytes
+                            ? ` (${formatDownloadBytesLabel(uploadedPkgMeta.sizeBytes)})`
+                            : ''}
+                          {' · '}جاهزة للتنزيل الداخلي المباشر لجميع الأجهزة.
+                        </p>
+                        {uploadedPkgMeta.apkSigningSha256 && (
+                          <p dir="ltr" className="text-[10px] font-mono-num text-emerald-800/80 dark:text-emerald-300/80">
+                            APK Sign SHA-256: {uploadedPkgMeta.apkSigningSha256.slice(0, 12)}…{uploadedPkgMeta.apkSigningSha256.slice(-8)}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
 

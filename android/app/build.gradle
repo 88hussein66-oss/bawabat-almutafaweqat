@@ -16,10 +16,36 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (
+            project.hasProperty('MTF_STORE_FILE') &&
+            project.hasProperty('MTF_STORE_PASSWORD') &&
+            project.hasProperty('MTF_KEY_ALIAS') &&
+            project.hasProperty('MTF_KEY_PASSWORD') &&
+            file(project.property('MTF_STORE_FILE')).exists()
+        ) {
+            ciShared {
+                storeFile file(project.property('MTF_STORE_FILE'))
+                storePassword project.property('MTF_STORE_PASSWORD').toString()
+                keyAlias project.property('MTF_KEY_ALIAS').toString()
+                keyPassword project.property('MTF_KEY_PASSWORD').toString()
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (signingConfigs.findByName('ciShared') != null) {
+                signingConfig signingConfigs.ciShared
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('ciShared') != null) {
+                signingConfig signingConfigs.ciShared
+            }
         }
     }
     lint {

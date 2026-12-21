@@ -9,13 +9,16 @@ import {
   APP_SEEN_RELEASE_CODE_STORAGE_KEY,
   CANONICAL_GITHUB_REPO,
   type AppReleaseConfig,
+  type ApkSignatureConflictInfo,
   type GithubReleaseMetadata,
   buildGithubReleaseAssetUrls,
   buildPendingAppUpdateNotification,
   buildVersionedAssetUrl,
+  detectApkSignatureConflict,
   enforceImmutableCredits,
   evaluateInstantAutoSync,
   extractGithubRepoFromUrls,
+  formatShortCertFingerprint,
   resolveEffectiveReleaseUpdate,
   sanitizeUserFacingErrorMessage,
 } from '../utils/schoolLogic';
@@ -28,6 +31,7 @@ import {
   getBakedNativeVersionCode,
   getNativeUpdaterInfo,
   runNativeBackgroundCheckNow,
+  saveNativeApkToDownloadsAndOpenUninstall,
   syncNativeBackgroundContext,
   type NativeAppInfo,
   type NativeDownloadProgress,
@@ -169,6 +173,10 @@ export function useAppAutoUpdate() {
   const [needsInstallPermission, setNeedsInstallPermission] = useState(false);
   const [downloadCanceled, setDownloadCanceled] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [signatureConflict, setSignatureConflict] = useState<
+    (ApkSignatureConflictInfo & { detected: boolean }) | null
+  >(null);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<NativeDownloadProgress | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [nextVersion, setNextVersion] = useState<string | null>(null);
@@ -309,6 +317,20 @@ export function useAppAutoUpdate() {
         setDownloadCanceled(true);
         return;
       }
+      if (progress.stage === 'signature_conflict') {
+        setInstalling(false);
+        setDownloadProgress(null);
+        setUpdateError(null);
+        setSignatureConflict((prev) => ({
+          detected: true,
+          hasConflict: true,
+          installedShort:
+            prev?.installedShort || formatShortCertFingerprint(nativeAppInfo?.signingCertSha256),
+          incomingShort:
+            prev?.incomingShort || formatShortCertFingerprint(effectiveResolution.apkSigningSha256),
+        }));
+        return;
+      }
       if (progress.stage === 'error' && progress.message) {
         setInstalling(false);
         setDownloadProgress(null);
@@ -324,6 +346,7 @@ export function useAppAutoUpdate() {
         setInstalling(false);
         setDownloadProgress(null);
         setUpdateAvailable(false);
+        setSignatureConflict(null);
         setJustUpdated(true);
         void refreshNativeInfoAndResume();
         return;
@@ -476,11 +499,22 @@ export function useAppAutoUpdate() {
           ? effectiveResolution.ipaUrl || effectiveResolution.apkUrl
           : effectiveResolution.apkUrl;
       setPackageDownloadUrl(pkgUrl);
+      const conflictInfo =
+        nativePlatform === 'android'
+          ? detectApkSignatureConflict({
+              installedCertSha256: nativeAppInfo?.signingCertSha256,
+              incomingCertSha256: effectiveResolution.apkSigningSha256,
+            })
+          : { hasConflict: false, installedShort: '', incomingShort: '' };
+
       if (lastPromptedVersionKeyRef.current !== promptVersionKey) {
         lastPromptedVersionKeyRef.current = promptVersionKey;
         setDismissed(false);
         setUpdateError(null);
         setDownloadCanceled(false);
+        setSignatureConflict(conflictInfo.hasConflict ? { ...conflictInfo, detected: true } : null);
+      } else if (conflictInfo.hasConflict) {
+        setSignatureConflict({ ...conflictInfo, detected: true });
       }
       setUpdateAvailable(true);
 
@@ -507,6 +541,7 @@ export function useAppAutoUpdate() {
       setHasBinaryUpdate(false);
       setDismissed(false);
       setUpdateError(null);
+      setSignatureConflict(null);
       setDownloadCanceled(false);
       setPackageDownloadUrl(null);
       setDownloadProgress(null);
@@ -516,6 +551,7 @@ export function useAppAutoUpdate() {
     }
   }, [
     effectiveResolution,
+    nativeAppInfo?.signingCertSha256,
     nativePlatform,
     publicConfig.releaseVersionCode,
   ]);
@@ -577,12 +613,26 @@ export function useAppAutoUpdate() {
           if (res.status === 'canceled') {
             setDownloadProgress(null);
             setDownloadCanceled(true);
+          } else if (res.status === 'signature_conflict') {
+            setDownloadProgress(null);
+            setUpdateError(null);
+            setSignatureConflict({
+              detected: true,
+              hasConflict: true,
+              installedShort: formatShortCertFingerprint(
+                res.installedCertSha256 || nativeAppInfo?.signingCertSha256
+              ),
+              incomingShort: formatShortCertFingerprint(
+                res.incomingCertSha256 || effectiveResolution.apkSigningSha256
+              ),
+            });
           } else if (res.status === 'already_installed') {
             setDownloadProgress(null);
             setNeedsInstallPermission(false);
             setUpdateAvailable(false);
             setHasBinaryUpdate(false);
             setUpdateError(null);
+            setSignatureConflict(null);
             setJustUpdated(true);
             void clearNativeUpdateNotification();
           } else if (res.status === 'needs_install_permission') {
@@ -713,6 +763,33 @@ export function useAppAutoUpdate() {
     setDownloadCanceled(true);
     setUpdateError(null);
   }, []);
+
+  const resolveSignatureConflict = useCallback(async () => {
+    if (resolvingConflict || nativePlatform !== 'android') return;
+    setResolvingConflict(true);
+    setUpdateError(null);
+    try {
+      const targetUrl = packageDownloadUrl || effectiveResolution.apkUrl || undefined;
+      const safeVer = (nextVersion || 'latest').replace(/[^A-Za-z0-9._-]/g, '_');
+      const res = await saveNativeApkToDownloadsAndOpenUninstall({
+        url: targetUrl,
+        fileName: `BawabatAlMutafaweqat-${safeVer}.apk`,
+      });
+      if (!res.saved && !res.openedBrowser && !res.openedUninstall) {
+        setUpdateError(
+          'يرجى تنزيل الحزمة الجديدة في التنزيلات ثم إزالة النسخة الحالية وتثبيت الجديدة.'
+        );
+      }
+    } finally {
+      setResolvingConflict(false);
+    }
+  }, [
+    effectiveResolution.apkUrl,
+    nativePlatform,
+    nextVersion,
+    packageDownloadUrl,
+    resolvingConflict,
+  ]);
 
   const dismissPrompt = useCallback(() => {
     setDismissed(true);
@@ -1018,6 +1095,8 @@ export function useAppAutoUpdate() {
     downloadCanceled,
     needsInstallPermission,
     updateError,
+    signatureConflict,
+    resolvingConflict,
     justUpdated,
     appVersion,
     installedVersionCode: nativeAppInfo?.versionCode ?? getBakedNativeVersionCode(),
@@ -1028,6 +1107,7 @@ export function useAppAutoUpdate() {
     packageDownloadUrl,
     applyUpdateNow,
     cancelDownload,
+    resolveSignatureConflict,
     resumeCachedInstall,
     checkForUpdatesNow,
     checkingRelease,

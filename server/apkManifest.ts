@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
@@ -5,6 +6,7 @@ export interface ParsedApkManifest {
   packageName: string;
   versionCode: number | null;
   versionName: string;
+  signingCertSha256?: string;
 }
 
 const EOCD_SIGNATURE = 0x06054b50;
@@ -17,11 +19,41 @@ const ATTR_TYPE_STRING = 0x03;
 const ATTR_TYPE_INT_DEC = 0x10;
 const ATTR_TYPE_INT_HEX = 0x11;
 
+function extractX509Sha256FromBufferSlice(buf: Buffer): string {
+  for (let i = 0; i < buf.length - 10; i += 1) {
+    if (buf[i] === 0x30 && (buf[i + 1] & 0x80) !== 0) {
+      const lenBytes = buf[i + 1] & 0x7f;
+      if (lenBytes >= 1 && lenBytes <= 3 && i + 2 + lenBytes < buf.length) {
+        let bodyLen = 0;
+        for (let k = 0; k < lenBytes; k += 1) {
+          bodyLen = (bodyLen << 8) | buf[i + 2 + k];
+        }
+        const totalLen = 2 + lenBytes + bodyLen;
+        if (totalLen > 200 && i + totalLen <= buf.length) {
+          try {
+            const cert = new crypto.X509Certificate(buf.subarray(i, i + totalLen));
+            const clean = cert.fingerprint256.replace(/:/g, '').toLowerCase();
+            if (/^[0-9a-f]{64}$/.test(clean)) {
+              return clean;
+            }
+          } catch {
+            // Continue scanning remaining ASN.1 DER sequences
+          }
+        }
+      }
+    }
+  }
+  return '';
+}
+
 /**
- * Extracts raw bytes of a single named entry (e.g. "AndroidManifest.xml")
+ * Extracts raw bytes of a single named entry (e.g. "AndroidManifest.xml") or pattern match
  * from an APK/ZIP file without external dependencies.
  */
-function extractZipEntry(filePath: string, targetEntryName: string): Buffer | null {
+function extractZipEntry(
+  filePath: string,
+  matcher: string | ((entryName: string) => boolean)
+): Buffer | null {
   const fd = fs.openSync(filePath, 'r');
   try {
     const stat = fs.fstatSync(fd);
@@ -62,7 +94,9 @@ function extractZipEntry(filePath: string, targetEntryName: string): Buffer | nu
       const entryName = cdBuf.toString('utf8', pos + 46, pos + 46 + fileNameLen);
       pos += 46 + fileNameLen + extraLen + commentLen;
 
-      if (entryName !== targetEntryName) continue;
+      const matched =
+        typeof matcher === 'string' ? entryName === matcher : matcher(entryName);
+      if (!matched) continue;
       if (compressedSize > 4 * 1024 * 1024 || localHeaderOffset + 30 > fileSize) return null;
 
       const lfh = Buffer.alloc(30);
@@ -89,6 +123,54 @@ function extractZipEntry(filePath: string, targetEntryName: string): Buffer | nu
     return null;
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+export function extractApkSigningCertSha256(filePath: string): string {
+  try {
+    // 1. V1 JAR signature block (META-INF/*.RSA, *.DSA, *.EC)
+    const pkcs7 = extractZipEntry(filePath, (name) =>
+      /^META-INF\/[^/]+\.(RSA|DSA|EC)$/i.test(name)
+    );
+    if (pkcs7) {
+      const certSha = extractX509Sha256FromBufferSlice(pkcs7);
+      if (certSha) return certSha;
+    }
+
+    // 2. Fallback: APK Signing Block v2/v3 located immediately before Central Directory
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const stat = fs.fstatSync(fd);
+      const fileSize = stat.size;
+      const tailSize = Math.min(fileSize, 65557);
+      const tailBuf = Buffer.alloc(tailSize);
+      fs.readSync(fd, tailBuf, 0, tailSize, fileSize - tailSize);
+      let eocdOffsetInTail = -1;
+      for (let i = tailSize - 22; i >= 0; i -= 1) {
+        if (tailBuf.readUInt32LE(i) === EOCD_SIGNATURE) {
+          eocdOffsetInTail = i;
+          break;
+        }
+      }
+      if (eocdOffsetInTail < 0) return '';
+      const cdOffset = tailBuf.readUInt32LE(eocdOffsetInTail + 16);
+      if (cdOffset < 24 || cdOffset > fileSize) return '';
+      const magicBuf = Buffer.alloc(24);
+      fs.readSync(fd, magicBuf, 0, 24, cdOffset - 24);
+      if (magicBuf.toString('ascii', 8, 24) !== 'APK Sig Block 42') return '';
+      const blockSizeLow = magicBuf.readUInt32LE(0);
+      const blockSizeHigh = magicBuf.readUInt32LE(4);
+      if (blockSizeHigh !== 0 || blockSizeLow <= 24 || blockSizeLow > 4 * 1024 * 1024) return '';
+      const blockStart = cdOffset - (blockSizeLow + 8);
+      if (blockStart < 0) return '';
+      const blockBuf = Buffer.alloc(blockSizeLow);
+      fs.readSync(fd, blockBuf, 0, blockSizeLow, blockStart + 8);
+      return extractX509Sha256FromBufferSlice(blockBuf);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
   }
 }
 
@@ -210,5 +292,11 @@ export function parseBinaryAndroidManifest(buf: Buffer): ParsedApkManifest | nul
 export function readApkManifestMetadata(filePath: string): ParsedApkManifest | null {
   const manifestBytes = extractZipEntry(filePath, 'AndroidManifest.xml');
   if (!manifestBytes) return null;
-  return parseBinaryAndroidManifest(manifestBytes);
+  const manifest = parseBinaryAndroidManifest(manifestBytes);
+  if (!manifest) return null;
+  const signingCertSha256 = extractApkSigningCertSha256(filePath);
+  return {
+    ...manifest,
+    ...(signingCertSha256 ? { signingCertSha256 } : {}),
+  };
 }
