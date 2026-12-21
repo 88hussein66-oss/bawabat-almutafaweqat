@@ -139,7 +139,6 @@ public class BackgroundSyncJobService extends JobService {
                 NativeUpdaterPlugin.BG_PREFS_NAME,
                 Context.MODE_PRIVATE
             );
-            String updateStatus = checkAppUpdateBackground(context, prefs);
             String dataStatus;
             String role = prefs.getString(NativeUpdaterPlugin.PREF_ROLE, "student").trim();
             if ("admin".equalsIgnoreCase(role)) {
@@ -147,9 +146,18 @@ public class BackgroundSyncJobService extends JobService {
             } else {
                 dataStatus = checkStudentDataBackground(context, prefs);
             }
+
+            long now = System.currentTimeMillis();
+            long lastUpdCheck = prefs.getLong(NativeUpdaterPlugin.PREF_LAST_UPDATE_CHECK_AT, 0L);
+            String updateStatus = "upd:throttled";
+            if (now - lastUpdCheck >= 30L * 60L * 1000L || lastUpdCheck <= 0L) {
+                prefs.edit().putLong(NativeUpdaterPlugin.PREF_LAST_UPDATE_CHECK_AT, now).apply();
+                updateStatus = checkAppUpdateBackground(context, prefs);
+            }
+
             prefs.edit()
-                .putLong(NativeUpdaterPlugin.PREF_LAST_BG_SYNC_AT, System.currentTimeMillis())
-                .putString(NativeUpdaterPlugin.PREF_LAST_BG_SYNC_STATUS, updateStatus + "|" + dataStatus)
+                .putLong(NativeUpdaterPlugin.PREF_LAST_BG_SYNC_AT, now)
+                .putString(NativeUpdaterPlugin.PREF_LAST_BG_SYNC_STATUS, dataStatus + "|" + updateStatus)
                 .apply();
         } catch (Throwable ignored) {
         } finally {
@@ -167,7 +175,7 @@ public class BackgroundSyncJobService extends JobService {
             );
             if (repoSlug == null) return "upd:no_repo";
 
-            String rawPayload = NativeUpdaterPlugin.fetchReleasePayloadFromGithub(repoSlug);
+            String rawPayload = NativeUpdaterPlugin.fetchReleasePayloadFromGithub(repoSlug, 5000);
             if (rawPayload == null || rawPayload.trim().isEmpty()) return "upd:no_release";
 
             JSONObject json = new JSONObject(rawPayload);

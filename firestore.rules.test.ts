@@ -153,4 +153,22 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.ok(rulesText.includes('function isValidPushToken(data)'));
   assert.match(rulesText, /match \/pushTokens\/\{tokenId\}[\s\S]*?allow list: if isAdmin\(\);/);
   assert.match(rulesText, /match \/pushTokens\/\{tokenId\}[\s\S]*?incoming\(\)\.ownerUid == request\.auth\.uid/);
+
+  // 18. Trim-safe student claimId checks & narrow flag-only updates for notices / directMessages
+  assert.ok(rulesText.includes('st.claimId.trim() == u.claimId.trim()'));
+  const noticeUpdateBlock = rulesText.match(/match \/notices\/\{noticeId\}[\s\S]*?allow update:[\s\S]*?allow delete:/);
+  assert.ok(noticeUpdateBlock, 'notices update block missing');
+  assert.match(noticeUpdateBlock[0], /incoming\(\)\.hiddenByStudent is bool/);
+  assert.match(noticeUpdateBlock[0], /incoming\(\)\.hiddenByAdmin is bool/);
+  const noticeHeaderBeforeBranch = noticeUpdateBlock[0].split('isOwnerStudentOf')[0] ?? '';
+  assert.ok(
+    !noticeHeaderBeforeBranch.includes('isValidNotice(incoming())'),
+    'notices narrow flag-only updates must not be blocked by full-doc validation on legacy records'
+  );
+  const dmValidatorMatch = rulesText.match(/function isValidDirectMessageUpdate\(data\)\s*\{[\s\S]*?\}/);
+  assert.ok(dmValidatorMatch, 'isValidDirectMessageUpdate missing');
+  assert.ok(
+    !dmValidatorMatch[0].includes('isValidDirectMessage('),
+    'isValidDirectMessageUpdate must not block narrow flag-only updates on legacy records'
+  );
 });

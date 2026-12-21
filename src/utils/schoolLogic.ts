@@ -3294,10 +3294,10 @@ export function resolveEffectiveReleaseUpdate(
 
   // Only treat cloud config as a native package update if NO newer/equal GitHub release
   // disagrees with it AND the target version code is strictly higher than the installed app.
+  // Never suppress a pending native binary update using web localStorage seenReleaseCode.
   const cloudHasNewerPackage =
     input.platform !== 'web' &&
     !gh &&
-    cloudEval.hasUpdate &&
     cloudEffectiveCode > installedCode &&
     Boolean(platformPkgUrl);
 

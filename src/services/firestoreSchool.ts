@@ -4714,10 +4714,12 @@ export async function broadcastNoticeFirestore(input: {
 
 export async function markNoticeReadFirestore(noticeId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'notices', noticeId), {
-      isRead: true,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithTokenRefreshRetry(() =>
+      updateDoc(doc(db, 'notices', noticeId), {
+        isRead: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `notices/${noticeId}`);
   }
@@ -4751,7 +4753,7 @@ export async function hideNoticeForAdminFirestore(noticeId: string): Promise<voi
 
 export async function deleteNoticeFirestore(noticeId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'notices', noticeId));
+    await runWithTokenRefreshRetry(() => deleteDoc(doc(db, 'notices', noticeId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `notices/${noticeId}`);
   }
@@ -4969,10 +4971,12 @@ export async function markStudentMessagesReadFirestore(messages: DirectMessageIt
   if (unread.length === 0) return;
   await Promise.allSettled(
     unread.slice(0, 200).map((m) =>
-      updateDoc(doc(db, 'directMessages', m.id), {
-        isReadByStudent: true,
-        updatedAt: serverTimestamp(),
-      })
+      runWithTokenRefreshRetry(() =>
+        updateDoc(doc(db, 'directMessages', m.id), {
+          isReadByStudent: true,
+          updatedAt: serverTimestamp(),
+        })
+      )
     )
   );
 }
@@ -4987,10 +4991,12 @@ export async function markAdminMessagesReadFirestore(
   if (unread.length === 0) return;
   await Promise.allSettled(
     unread.slice(0, 200).map((m) =>
-      updateDoc(doc(db, 'directMessages', m.id), {
-        isReadByAdmin: true,
-        updatedAt: serverTimestamp(),
-      })
+      runWithTokenRefreshRetry(() =>
+        updateDoc(doc(db, 'directMessages', m.id), {
+          isReadByAdmin: true,
+          updatedAt: serverTimestamp(),
+        })
+      )
     )
   );
 }
@@ -5000,7 +5006,7 @@ export async function deleteDirectMessageForeverFirestore(
   options?: { isStudentUnsend?: boolean }
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'directMessages', messageId));
+    await runWithTokenRefreshRetry(() => deleteDoc(doc(db, 'directMessages', messageId)));
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err ?? '');
     if (options?.isStudentUnsend && /permission|PERMISSION_DENIED/i.test(raw)) {
@@ -5014,10 +5020,12 @@ export async function deleteDirectMessageForeverFirestore(
 
 export async function hideDirectMessageForStudentFirestore(messageId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'directMessages', messageId), {
-      hiddenByStudent: true,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithTokenRefreshRetry(() =>
+      updateDoc(doc(db, 'directMessages', messageId), {
+        hiddenByStudent: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `directMessages/${messageId}`);
   }

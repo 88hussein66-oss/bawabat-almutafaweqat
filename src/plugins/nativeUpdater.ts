@@ -221,11 +221,10 @@ export async function fetchLatestGithubRelease(
       if (proxyRes.ok) {
         const text = await proxyRes.text();
         const json = JSON.parse(text) as Record<string, unknown> | null;
-        if (json && json.available === false) {
-          return null;
+        if (json && json.available !== false) {
+          const parsed = parseGithubReleasePayload(json);
+          if (parsed) return parsed;
         }
-        const parsed = parseGithubReleasePayload(json);
-        if (parsed) return parsed;
       }
     }
   } catch {

@@ -2515,6 +2515,28 @@ test('buildAdminBackgroundMessageSnapshot filters strictly unread student messag
   });
 });
 
+test('resolveEffectiveReleaseUpdate keeps native cloud binary update visible even when seenReleaseCode is already equal or newer', () => {
+  const resolution = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 18,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 25,
+    publicConfig: {
+      releaseVersionCode: 25,
+      releaseVersionLabel: '1.0.25',
+      releaseTitle: 'تحديث جديد',
+      releaseNotes: 'نسخة أحدث',
+      apkDownloadUrl: 'https://example.com/app-v25.apk',
+      iosDownloadUrl: 'https://example.com/app-v25.ipa',
+    },
+    githubRelease: null,
+    repoUrls: null,
+  });
+  assert.equal(resolution.hasBinaryUpdate, true);
+  assert.equal(resolution.hasUpdate, true);
+  assert.equal(resolution.nextVersionLabel, '1.0.25');
+});
+
 
 
 

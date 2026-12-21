@@ -265,10 +265,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [msgSending, setMsgSending] = useState(false);
   const [msgStatus, setMsgStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const markingReadMsgIdsRef = useRef<Set<string>>(new Set());
+  const hidingNoticeIdsRef = useRef<Set<string>>(new Set());
+  const hidingMsgIdsRef = useRef<Set<string>>(new Set());
   const [optimisticReadMsgIds, setOptimisticReadMsgIds] = useState<Set<string>>(() => new Set());
   const [optimisticHiddenMsgIds, setOptimisticHiddenMsgIds] = useState<Set<string>>(() => new Set());
   const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = useState<Set<string>>(() => new Set());
   const [optimisticHiddenNoticeIds, setOptimisticHiddenNoticeIds] = useState<Set<string>>(() => new Set());
+  const [noticeActionStatus, setNoticeActionStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [deletingNoticeId, setDeletingNoticeId] = useState<string | null>(null);
   const [osNotifPermission, setOsNotifPermission] = useState<OsNotificationPermissionState>('unsupported');
   const [bgSyncStatus, setBgSyncStatus] = useState<BackgroundSyncStatus | null>(null);
   const [notifActionMsg, setNotifActionMsg] = useState<string | null>(null);
@@ -724,6 +728,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       (m) =>
         !m.hiddenByStudent &&
         !optimisticHiddenMsgIds.has(m.id) &&
+        !hidingMsgIdsRef.current.has(m.id) &&
         !m.isReadByStudent &&
         !markingReadMsgIdsRef.current.has(m.id)
     );
@@ -834,6 +839,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   );
 
   const markRead = async (noticeId: string) => {
+    if (hidingNoticeIdsRef.current.has(noticeId)) return;
     setOptimisticReadNoticeIds((prev) => {
       if (prev.has(noticeId)) return prev;
       const next = new Set(prev);
@@ -848,6 +854,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   };
 
   const handleHideNoticeForSelf = async (noticeId: string) => {
+    setNoticeActionStatus(null);
+    setDeletingNoticeId(noticeId);
+    hidingNoticeIdsRef.current.add(noticeId);
     setOptimisticHiddenNoticeIds((prev) => {
       if (prev.has(noticeId)) return prev;
       const next = new Set(prev);
@@ -856,12 +865,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     });
     try {
       await hideNoticeForStudentFirestore(noticeId);
-    } catch {
+      setNoticeActionStatus({
+        type: 'ok',
+        text: 'تم حذف التبليغ من قائمتكِ بنجاح.',
+      });
+    } catch (err) {
       setOptimisticHiddenNoticeIds((prev) => {
         const next = new Set(prev);
         next.delete(noticeId);
         return next;
       });
+      setNoticeActionStatus({
+        type: 'err',
+        text: sanitizeUserFacingErrorMessage(
+          err,
+          'تعذر حذف التبليغ حالياً، يرجى التحقق من الاتصال والمحاولة مرة أخرى.'
+        ),
+      });
+    } finally {
+      hidingNoticeIdsRef.current.delete(noticeId);
+      setDeletingNoticeId((cur) => (cur === noticeId ? null : cur));
     }
   };
 
@@ -1006,6 +1029,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   ) => {
     setMsgStatus(null);
     setDeletingMsgId(messageId);
+    hidingMsgIdsRef.current.add(messageId);
     try {
       if (mode === 'unsend') {
         await deleteDirectMessageForeverFirestore(messageId, { isStudentUnsend: true });
@@ -1019,12 +1043,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           text: t.msgUnsentOk,
         });
       } else {
-        await hideDirectMessageForStudentFirestore(messageId);
         setOptimisticHiddenMsgIds((prev) => {
           const next = new Set(prev);
           next.add(messageId);
           return next;
         });
+        try {
+          await hideDirectMessageForStudentFirestore(messageId);
+        } catch (hideErr) {
+          setOptimisticHiddenMsgIds((prev) => {
+            const next = new Set(prev);
+            next.delete(messageId);
+            return next;
+          });
+          throw hideErr;
+        }
         setMsgStatus({
           type: 'ok',
           text: t.msgDeletedSelfOk,
@@ -1038,6 +1071,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         text: sanitizeUserFacingErrorMessage(err, t.msgDeleteErr),
       });
     } finally {
+      hidingMsgIdsRef.current.delete(messageId);
       setDeletingMsgId(null);
     }
   };
@@ -2194,6 +2228,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 )}
               </div>
 
+              {noticeActionStatus && (
+                <div
+                  role="status"
+                  className={`mx-4 sm:mx-5 mt-3 rounded-xl px-3 py-2 text-xs font-bold border ${
+                    noticeActionStatus.type === 'ok'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-red-50 dark:bg-red-950/35 border-red-200 dark:border-red-900/60 text-red-800 dark:text-red-300'
+                  }`}
+                >
+                  {noticeActionStatus.text}
+                </div>
+              )}
+
               {sortedNotices.length === 0 ? (
                 <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                   {t.noNoticesYet}
@@ -2247,13 +2294,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           )}
                           <button
                             type="button"
+                            disabled={deletingNoticeId === n.id}
                             onClick={() => void handleHideNoticeForSelf(n.id)}
                             aria-label={`حذف تبليغ ${n.title} لدي`}
                             title="حذف التبليغ لدي فقط"
-                            className="min-h-[36px] px-2.5 py-1 rounded-lg border border-red-200/80 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                            className="min-h-[36px] px-2.5 py-1 rounded-lg border border-red-200/80 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>حذف لدي</span>
+                            <span>{deletingNoticeId === n.id ? 'جارٍ الحذف...' : 'حذف لدي'}</span>
                           </button>
                         </div>
                       </div>

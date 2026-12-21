@@ -20,7 +20,7 @@ public class BackgroundSyncAlarmReceiver extends BroadcastReceiver {
 
     public static final String ACTION_BG_SYNC = "iq.edu.abu_edwad_baneen.ACTION_BG_SYNC";
     private static final int REQUEST_CODE = 94015;
-    private static final long DEFAULT_INTERVAL_MS = 3L * 60L * 1000L; // 3 minutes
+    private static final long DEFAULT_INTERVAL_MS = 2L * 60L * 1000L; // 2 minutes
     private static final ExecutorService ALARM_EXECUTOR = Executors.newSingleThreadExecutor();
 
     public static void scheduleNext(Context context, long delayMs) {
@@ -40,8 +40,14 @@ public class BackgroundSyncAlarmReceiver extends BroadcastReceiver {
             }
             PendingIntent pi = PendingIntent.getBroadcast(context, REQUEST_CODE, intent, flags);
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             } else {
                 am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             }
@@ -68,7 +74,7 @@ public class BackgroundSyncAlarmReceiver extends BroadcastReceiver {
                         "mutafawiqat:bg_sync"
                     );
                     wakeLock.setReferenceCounted(false);
-                    wakeLock.acquire(45_000L);
+                    wakeLock.acquire(25_000L);
                 }
                 BackgroundSyncJobService.runSyncCycle(appContext);
             } catch (Throwable ignored) {

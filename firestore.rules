@@ -194,9 +194,11 @@ service cloud.firestore {
         )
         || (
           ('claimId' in u)
-          && isValidId(u.claimId)
+          && u.claimId is string
+          && isValidId(u.claimId.trim())
           && ('claimId' in st)
-          && st.claimId == u.claimId
+          && st.claimId is string
+          && st.claimId.trim() == u.claimId.trim()
         )
       );
     }
@@ -612,7 +614,15 @@ service cloud.firestore {
     }
 
     function isValidDirectMessageUpdate(data) {
-      return isValidDirectMessage(data);
+      return isValidId(data.id)
+        && isValidId(data.schoolId)
+        && isValidId(data.studentId)
+        && isValidId(data.recipientAdminId)
+        && data.senderRole in ['student', 'admin']
+        && (!('isReadByAdmin' in data) || data.isReadByAdmin is bool)
+        && (!('isReadByStudent' in data) || data.isReadByStudent is bool)
+        && (!('hiddenByStudent' in data) || data.hiddenByStudent is bool)
+        && data.updatedAt is timestamp;
     }
 
     function isValidBirthdayCelebration(data) {
@@ -1275,25 +1285,32 @@ service cloud.firestore {
         && isValidWriteTimestamp(incoming().updatedAt);
       allow update: if isActiveAuthSession()
         && isValidId(noticeId)
-        && isValidNotice(incoming())
         && incoming().id == existing().id
         && incoming().schoolId == existing().schoolId
         && incoming().studentId == existing().studentId
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
+        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'])
-          )
-          || (
             isOwnerStudentOf(existing().studentId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+            && incoming().isRead is bool
           )
           || (
             isOwnerStudentOf(existing().studentId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByStudent', 'updatedAt'])
+            && incoming().hiddenByStudent is bool
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByAdmin', 'updatedAt'])
+            && incoming().hiddenByAdmin is bool
+          )
+          || (
+            isAdmin()
+            && isValidNotice(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'isRead', 'hiddenByAdmin', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(noticeId);
@@ -1488,18 +1505,20 @@ service cloud.firestore {
         && incoming().studentId == existing().studentId
         && incoming().recipientAdminId == existing().recipientAdminId
         && incoming().senderRole == existing().senderRole
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
+        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && isValidWriteTimestamp(incoming().updatedAt)
         && (
           (
             isAdmin()
             && (existing().recipientAdminId == request.auth.uid || existing().recipientAdminId == myAdminId())
             && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByAdmin', 'updatedAt'])
+            && incoming().isReadByAdmin is bool
           )
           || (
             isOwnerStudentOf(existing().studentId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['isReadByStudent', 'updatedAt'])
+            && incoming().isReadByStudent is bool
           )
           || (
             isOwnerStudentOf(existing().studentId)

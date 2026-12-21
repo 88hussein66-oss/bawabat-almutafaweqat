@@ -757,6 +757,10 @@
     margin-inline: calc(var(--spacing) * 3);
   }
 
+  .mx-4 {
+    margin-inline: calc(var(--spacing) * 4);
+  }
+
   .mx-auto {
     margin-inline: auto;
   }
@@ -4835,6 +4839,10 @@
 
     .sm\:col-span-12 {
       grid-column: span 12 / span 12;
+    }
+
+    .sm\:mx-5 {
+      margin-inline: calc(var(--spacing) * 5);
     }
 
     .sm\:mx-6 {

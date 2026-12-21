@@ -23489,7 +23489,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capgo/capacitor-social-login/dist/esm/index.js
-var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-ByDhmiF7.js").then((m) => new m.SocialLoginWeb()), []) });
+var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-D63vvZFU.js").then((m) => new m.SocialLoginWeb()), []) });
 // node_modules/@firebase/webchannel-wrapper/dist/bloom-blob/esm/bloom_blob_es2018.js
 var commonjsGlobal$1 = typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : {};
 var bloom_blob_es2018 = {};
@@ -89702,7 +89702,7 @@ function resolveEffectiveReleaseUpdate(input) {
 	const githubHasNewerBinary = input.platform !== "web" && Boolean(gh) && (gh?.versionCode ?? 0) > installedCode && Boolean(platformPkgUrl);
 	const parsedCloudVersionCode = parseVersionCodeFromString(input.publicConfig.releaseVersionLabel);
 	const cloudEffectiveCode = Math.max(Number.isFinite(input.publicConfig.releaseVersionCode) ? Math.floor(input.publicConfig.releaseVersionCode) : 0, parsedCloudVersionCode ?? 0);
-	const cloudHasNewerPackage = input.platform !== "web" && !gh && cloudEval.hasUpdate && cloudEffectiveCode > installedCode && Boolean(platformPkgUrl);
+	const cloudHasNewerPackage = input.platform !== "web" && !gh && cloudEffectiveCode > installedCode && Boolean(platformPkgUrl);
 	const hasBinaryUpdate = githubHasNewerBinary || cloudHasNewerPackage;
 	const hasDataUpdate = cloudEval.hasUpdate;
 	const hasUpdate = input.platform !== "web" ? hasBinaryUpdate : cloudEval.hasUpdate;
@@ -90121,7 +90121,7 @@ function resolveApiEndpointUrl(url) {
 		isCrossOriginNative: false
 	};
 	if (isNativeCapacitorRuntime$1()) {
-		const remoteOrigin = unsealEndpointUrl("mtf1.d77456c751923e24.a340895f5d1d8495fad7f0354b8e5ab09b4e5f0a34e87706de57796122d4ac52a9e778a66d31c0e7887de2f4749a6958e9dcb23a62a263556a6423214a219ddb3115d05172333454.dea35629915b82002a35d1838c2e6a33");
+		const remoteOrigin = unsealEndpointUrl("mtf1.2f87c8ca44e59810.5ec6d7f066fa7d3ad8801e36c77633504a4c1b7ca8fd566171f30fb8f290709c9153584993604752b010f81fb65a81206e1b5e55e0486e8c06253988bc7cb93fdd946c0946392bfd.ebea9e5a3f4feec1e573697cd6cc2779");
 		if (remoteOrigin) return {
 			targetUrl: `${remoteOrigin}${url}`,
 			isCrossOriginNative: true
@@ -90317,9 +90317,10 @@ async function fetchLatestGithubRelease(repoUrls) {
 			if (proxyRes.ok) {
 				const text = await proxyRes.text();
 				const json = JSON.parse(text);
-				if (json && json.available === false) return null;
-				const parsed = parseGithubReleasePayload(json);
-				if (parsed) return parsed;
+				if (json && json.available !== false) {
+					const parsed = parseGithubReleasePayload(json);
+					if (parsed) return parsed;
+				}
 			}
 		}
 	} catch {}
@@ -90599,10 +90600,10 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-NnCQpVyE.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-CG5ZN2rJ.js").then((m) => new m.FilesystemWeb()), []) });
 f();
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-ypov36nm.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-BaZz8QRF.js").then((m) => new m.ShareWeb()), []) });
 // src/utils/nativeDownload.ts
 function sanitizeDownloadFileName(rawName) {
 	return rawName.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, "_") || `download_${Date.now()}`;
@@ -93796,10 +93797,10 @@ async function broadcastNoticeFirestore(input) {
 }
 async function markNoticeReadFirestore(noticeId) {
 	try {
-		await updateDoc(doc(db, "notices", noticeId), {
+		await runWithTokenRefreshRetry(() => updateDoc(doc(db, "notices", noticeId), {
 			isRead: true,
 			updatedAt: serverTimestamp()
-		});
+		}));
 	} catch (err) {
 		handleFirestoreError(err, OperationType.UPDATE, `notices/${noticeId}`);
 	}
@@ -93973,22 +93974,22 @@ async function replyAdminDirectMessageFirestore(input) {
 async function markStudentMessagesReadFirestore(messages) {
 	const unread = messages.filter((m) => !m.isReadByStudent && !m.hiddenByStudent);
 	if (unread.length === 0) return;
-	await Promise.allSettled(unread.slice(0, 200).map((m) => updateDoc(doc(db, "directMessages", m.id), {
+	await Promise.allSettled(unread.slice(0, 200).map((m) => runWithTokenRefreshRetry(() => updateDoc(doc(db, "directMessages", m.id), {
 		isReadByStudent: true,
 		updatedAt: serverTimestamp()
-	})));
+	}))));
 }
 async function markAdminMessagesReadFirestore(messages, studentId) {
 	const unread = messages.filter((m) => !m.isReadByAdmin && (!studentId || m.studentId === studentId));
 	if (unread.length === 0) return;
-	await Promise.allSettled(unread.slice(0, 200).map((m) => updateDoc(doc(db, "directMessages", m.id), {
+	await Promise.allSettled(unread.slice(0, 200).map((m) => runWithTokenRefreshRetry(() => updateDoc(doc(db, "directMessages", m.id), {
 		isReadByAdmin: true,
 		updatedAt: serverTimestamp()
-	})));
+	}))));
 }
 async function deleteDirectMessageForeverFirestore(messageId, options) {
 	try {
-		await deleteDoc(doc(db, "directMessages", messageId));
+		await runWithTokenRefreshRetry(() => deleteDoc(doc(db, "directMessages", messageId)));
 	} catch (err) {
 		const raw = err instanceof Error ? err.message : String(err ?? "");
 		if (options?.isStudentUnsend && /permission|PERMISSION_DENIED/i.test(raw)) throw new Error("قام المشرف أو الإدارة بقراءة هذه الرسالة للتو، لذلك لا يمكن إلغاء إرسالها للطرفين؛ يمكنكِ استخدام «حذف لدي فقط» لإزالتها من سجلّكِ.");
@@ -93997,10 +93998,10 @@ async function deleteDirectMessageForeverFirestore(messageId, options) {
 }
 async function hideDirectMessageForStudentFirestore(messageId) {
 	try {
-		await updateDoc(doc(db, "directMessages", messageId), {
+		await runWithTokenRefreshRetry(() => updateDoc(doc(db, "directMessages", messageId), {
 			hiddenByStudent: true,
 			updatedAt: serverTimestamp()
-		});
+		}));
 	} catch (err) {
 		handleFirestoreError(err, OperationType.UPDATE, `directMessages/${messageId}`);
 	}
@@ -94825,7 +94826,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CZuY0IYY.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-DSDaSOra.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativeNotifications.ts
@@ -108480,10 +108481,14 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 	const [msgSending, setMsgSending] = (0, import_react.useState)(false);
 	const [msgStatus, setMsgStatus] = (0, import_react.useState)(null);
 	const markingReadMsgIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
+	const hidingNoticeIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
+	const hidingMsgIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
 	const [optimisticReadMsgIds, setOptimisticReadMsgIds] = (0, import_react.useState)(() => /* @__PURE__ */ new Set());
 	const [optimisticHiddenMsgIds, setOptimisticHiddenMsgIds] = (0, import_react.useState)(() => /* @__PURE__ */ new Set());
 	const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = (0, import_react.useState)(() => /* @__PURE__ */ new Set());
 	const [optimisticHiddenNoticeIds, setOptimisticHiddenNoticeIds] = (0, import_react.useState)(() => /* @__PURE__ */ new Set());
+	const [noticeActionStatus, setNoticeActionStatus] = (0, import_react.useState)(null);
+	const [deletingNoticeId, setDeletingNoticeId] = (0, import_react.useState)(null);
 	const [osNotifPermission, setOsNotifPermission] = (0, import_react.useState)("unsupported");
 	const [bgSyncStatus, setBgSyncStatus] = (0, import_react.useState)(null);
 	const [notifActionMsg, setNotifActionMsg] = (0, import_react.useState)(null);
@@ -108829,7 +108834,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 	}, [studentSelectContacts, msgRecipientId]);
 	(0, import_react.useEffect)(() => {
 		if (activeTab !== "messages" || !portal?.directMessages) return;
-		const pending = portal.directMessages.filter((m) => !m.hiddenByStudent && !optimisticHiddenMsgIds.has(m.id) && !m.isReadByStudent && !markingReadMsgIdsRef.current.has(m.id));
+		const pending = portal.directMessages.filter((m) => !m.hiddenByStudent && !optimisticHiddenMsgIds.has(m.id) && !hidingMsgIdsRef.current.has(m.id) && !m.isReadByStudent && !markingReadMsgIdsRef.current.has(m.id));
 		if (pending.length === 0) return;
 		for (const m of pending) markingReadMsgIdsRef.current.add(m.id);
 		setOptimisticReadMsgIds((prev) => {
@@ -108893,6 +108898,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 	]);
 	const unreadCount = (0, import_react.useMemo)(() => countUnreadNotices(sortedNotices), [sortedNotices]);
 	const markRead = async (noticeId) => {
+		if (hidingNoticeIdsRef.current.has(noticeId)) return;
 		setOptimisticReadNoticeIds((prev) => {
 			if (prev.has(noticeId)) return prev;
 			const next = new Set(prev);
@@ -108904,6 +108910,9 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 		} catch {}
 	};
 	const handleHideNoticeForSelf = async (noticeId) => {
+		setNoticeActionStatus(null);
+		setDeletingNoticeId(noticeId);
+		hidingNoticeIdsRef.current.add(noticeId);
 		setOptimisticHiddenNoticeIds((prev) => {
 			if (prev.has(noticeId)) return prev;
 			const next = new Set(prev);
@@ -108912,12 +108921,23 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 		});
 		try {
 			await hideNoticeForStudentFirestore(noticeId);
-		} catch {
+			setNoticeActionStatus({
+				type: "ok",
+				text: "تم حذف التبليغ من قائمتكِ بنجاح."
+			});
+		} catch (err) {
 			setOptimisticHiddenNoticeIds((prev) => {
 				const next = new Set(prev);
 				next.delete(noticeId);
 				return next;
 			});
+			setNoticeActionStatus({
+				type: "err",
+				text: sanitizeUserFacingErrorMessage(err, "تعذر حذف التبليغ حالياً، يرجى التحقق من الاتصال والمحاولة مرة أخرى.")
+			});
+		} finally {
+			hidingNoticeIdsRef.current.delete(noticeId);
+			setDeletingNoticeId((cur) => cur === noticeId ? null : cur);
 		}
 	};
 	const handleDownloadFile = async (fileId, originalName, mimeType) => {
@@ -109023,6 +109043,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 	const handleConfirmStudentMessageDelete = async (messageId, mode) => {
 		setMsgStatus(null);
 		setDeletingMsgId(messageId);
+		hidingMsgIdsRef.current.add(messageId);
 		try {
 			if (mode === "unsend") {
 				await deleteDirectMessageForeverFirestore(messageId, { isStudentUnsend: true });
@@ -109036,12 +109057,21 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 					text: t.msgUnsentOk
 				});
 			} else {
-				await hideDirectMessageForStudentFirestore(messageId);
 				setOptimisticHiddenMsgIds((prev) => {
 					const next = new Set(prev);
 					next.add(messageId);
 					return next;
 				});
+				try {
+					await hideDirectMessageForStudentFirestore(messageId);
+				} catch (hideErr) {
+					setOptimisticHiddenMsgIds((prev) => {
+						const next = new Set(prev);
+						next.delete(messageId);
+						return next;
+					});
+					throw hideErr;
+				}
 				setMsgStatus({
 					type: "ok",
 					text: t.msgDeletedSelfOk
@@ -109055,6 +109085,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 				text: sanitizeUserFacingErrorMessage(err, t.msgDeleteErr)
 			});
 		} finally {
+			hidingMsgIdsRef.current.delete(messageId);
 			setDeletingMsgId(null);
 		}
 	};
@@ -110045,89 +110076,98 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 						activeTab === "notices" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 							"aria-labelledby": "notices-heading",
 							className: "bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-3",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-										id: "notices-heading",
-										className: "text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100",
-										children: t.noticesHeading
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "text-xs text-slate-500 dark:text-slate-400 tabular-nums",
-										children: [
-											unreadCount,
-											" ",
-											t.unreadLabel
-										]
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-3",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+											id: "notices-heading",
+											className: "text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100",
+											children: t.noticesHeading
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-xs text-slate-500 dark:text-slate-400 tabular-nums",
+											children: [
+												unreadCount,
+												" ",
+												t.unreadLabel
+											]
+										})]
+									}), (osNotifPermission === "prompt" || osNotifPermission === "denied") && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => void handleEnableOsNotifications(),
+										className: "min-h-[34px] px-3 rounded-lg bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] flex items-center gap-1.5 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: osNotifPermission === "prompt" ? "تفعيل إشعارات الجهاز" : "إعادة طلب إذن الإشعارات" })]
 									})]
-								}), (osNotifPermission === "prompt" || osNotifPermission === "denied") && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => void handleEnableOsNotifications(),
-									className: "min-h-[34px] px-3 rounded-lg bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] flex items-center gap-1.5 cursor-pointer",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: osNotifPermission === "prompt" ? "تفعيل إشعارات الجهاز" : "إعادة طلب إذن الإشعارات" })]
-								})]
-							}), sortedNotices.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "p-8 text-center text-sm text-slate-500 dark:text-slate-400",
-								children: t.noNoticesYet
-							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "divide-y divide-slate-100 dark:divide-slate-800",
-								children: sortedNotices.map((n) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", {
-									className: `p-4 sm:px-5 ${!n.isRead ? "bg-sky-50/40 dark:bg-sky-950/20" : ""}`,
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex flex-wrap items-center justify-between gap-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400",
-												children: [
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: n.priority === "urgent" ? "font-bold text-red-700 dark:text-red-400" : n.priority === "important" ? "font-bold text-amber-700 dark:text-amber-400" : "font-semibold text-slate-700 dark:text-slate-300",
-														children: n.priority === "urgent" ? t.noticeUrgent : n.priority === "important" ? t.noticeImportant : t.noticeNormal
-													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														"aria-hidden": "true",
-														children: "·"
-													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "font-mono-num",
-														children: new Date(n.createdAt).toLocaleDateString(intlLocale)
-													}),
-													!n.isRead && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														"aria-hidden": "true",
-														children: "·"
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "font-bold text-[#0F4C81] dark:text-sky-400",
-														children: t.newLabel
-													})] })
-												]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-2",
-												children: [!n.isRead && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: () => void markRead(n.id),
-													className: "min-h-[36px] px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0F4C81] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.confirmReadBtn })]
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: () => void handleHideNoticeForSelf(n.id),
-													"aria-label": `حذف تبليغ ${n.title} لدي`,
-													title: "حذف التبليغ لدي فقط",
-													className: "min-h-[36px] px-2.5 py-1 rounded-lg border border-red-200/80 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold flex items-center gap-1 cursor-pointer",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "حذف لدي" })]
+								}),
+								noticeActionStatus && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									role: "status",
+									className: `mx-4 sm:mx-5 mt-3 rounded-xl px-3 py-2 text-xs font-bold border ${noticeActionStatus.type === "ok" ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-300" : "bg-red-50 dark:bg-red-950/35 border-red-200 dark:border-red-900/60 text-red-800 dark:text-red-300"}`,
+									children: noticeActionStatus.text
+								}),
+								sortedNotices.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "p-8 text-center text-sm text-slate-500 dark:text-slate-400",
+									children: t.noNoticesYet
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "divide-y divide-slate-100 dark:divide-slate-800",
+									children: sortedNotices.map((n) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", {
+										className: `p-4 sm:px-5 ${!n.isRead ? "bg-sky-50/40 dark:bg-sky-950/20" : ""}`,
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-wrap items-center justify-between gap-2",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400",
+													children: [
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: n.priority === "urgent" ? "font-bold text-red-700 dark:text-red-400" : n.priority === "important" ? "font-bold text-amber-700 dark:text-amber-400" : "font-semibold text-slate-700 dark:text-slate-300",
+															children: n.priority === "urgent" ? t.noticeUrgent : n.priority === "important" ? t.noticeImportant : t.noticeNormal
+														}),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															"aria-hidden": "true",
+															children: "·"
+														}),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: "font-mono-num",
+															children: new Date(n.createdAt).toLocaleDateString(intlLocale)
+														}),
+														!n.isRead && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															"aria-hidden": "true",
+															children: "·"
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: "font-bold text-[#0F4C81] dark:text-sky-400",
+															children: t.newLabel
+														})] })
+													]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center gap-2",
+													children: [!n.isRead && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														onClick: () => void markRead(n.id),
+														className: "min-h-[36px] px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0F4C81] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.confirmReadBtn })]
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														disabled: deletingNoticeId === n.id,
+														onClick: () => void handleHideNoticeForSelf(n.id),
+														"aria-label": `حذف تبليغ ${n.title} لدي`,
+														title: "حذف التبليغ لدي فقط",
+														className: "min-h-[36px] px-2.5 py-1 rounded-lg border border-red-200/80 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: deletingNoticeId === n.id ? "جارٍ الحذف..." : "حذف لدي" })]
+													})]
 												})]
-											})]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-											className: "mt-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100",
-											children: n.title
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-											className: "mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed",
-											children: n.body
-										})
-									]
-								}, n.id))
-							})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+												className: "mt-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100",
+												children: n.title
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed",
+												children: n.body
+											})
+										]
+									}, n.id))
+								})
+							]
 						}),
 						activeTab === "files" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 							"aria-labelledby": "files-heading",

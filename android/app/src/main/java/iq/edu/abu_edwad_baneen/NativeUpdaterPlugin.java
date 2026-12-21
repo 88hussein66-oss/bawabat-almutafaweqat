@@ -58,6 +58,7 @@ public class NativeUpdaterPlugin extends Plugin {
     public static final String PREF_ADMIN_SNAPSHOT_JSON = "adminSnapshotJson";
     public static final String PREF_LAST_BG_SYNC_AT = "lastBgSyncAt";
     public static final String PREF_LAST_BG_SYNC_STATUS = "lastBgSyncStatus";
+    public static final String PREF_LAST_UPDATE_CHECK_AT = "lastBgUpdateCheckAt";
     public static final String PREF_LAST_NOTIFIED_UPDATE_CODE = "lastBgNotifiedVersionCode";
     public static final String DEFAULT_GITHUB_REPO = "88hussein66-oss/bawabat-almutafaweqat";
 
@@ -137,21 +138,26 @@ public class NativeUpdaterPlugin extends Plugin {
     }
 
     public static String fetchReleasePayloadFromGithub(String repoSlug) {
+        return fetchReleasePayloadFromGithub(repoSlug, 12000);
+    }
+
+    public static String fetchReleasePayloadFromGithub(String repoSlug, int timeoutMs) {
         if (repoSlug == null || repoSlug.isEmpty()) return null;
+        int safeTimeout = Math.max(3000, Math.min(20000, timeoutMs));
         String cdnUrl = "https://github.com/" + repoSlug + "/releases/latest/download/app-release.json";
-        String body = fetchHttpsText(cdnUrl, "application/json, */*");
+        String body = fetchHttpsText(cdnUrl, "application/json, */*", safeTimeout);
         if (body != null && body.trim().startsWith("{")) {
             return body.trim();
         }
         String apiUrl = "https://api.github.com/repos/" + repoSlug + "/releases/latest";
-        String apiBody = fetchHttpsText(apiUrl, "application/vnd.github+json");
+        String apiBody = fetchHttpsText(apiUrl, "application/vnd.github+json", safeTimeout);
         if (apiBody != null && apiBody.trim().startsWith("{")) {
             return apiBody.trim();
         }
         return null;
     }
 
-    private static String fetchHttpsText(String startUrl, String acceptHeader) {
+    private static String fetchHttpsText(String startUrl, String acceptHeader, int timeoutMs) {
         HttpURLConnection conn = null;
         try {
             String currentUrl = startUrl;
@@ -163,8 +169,8 @@ public class NativeUpdaterPlugin extends Plugin {
                 }
                 conn = (HttpURLConnection) parsed.openConnection();
                 conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
+                conn.setConnectTimeout(timeoutMs);
+                conn.setReadTimeout(timeoutMs);
                 conn.setRequestProperty("Accept", acceptHeader);
                 conn.setRequestProperty("User-Agent", "BawabatAlMutafaweqat-Updater/1.0 Android");
                 conn.connect();
@@ -482,6 +488,9 @@ public class NativeUpdaterPlugin extends Plugin {
             if (adminId != null && !adminId.trim().isEmpty()) {
                 editor.putString(PREF_ROLE, "admin");
                 editor.putString(PREF_ADMIN_ID, adminId.trim());
+                editor.remove(PREF_STUDENT_ID);
+                editor.remove(PREF_STUDENT_UID);
+                editor.remove(PREF_SNAPSHOT_JSON);
                 putIfPresent(editor, PREF_REFRESH_TOKEN, call.getString("refreshToken"));
                 putIfPresent(editor, PREF_ADMIN_SNAPSHOT_JSON, call.getString("adminSnapshotJson"));
             }
@@ -490,6 +499,8 @@ public class NativeUpdaterPlugin extends Plugin {
             if (studentId != null && !studentId.trim().isEmpty()) {
                 editor.putString(PREF_ROLE, "student");
                 editor.putString(PREF_STUDENT_ID, studentId.trim());
+                editor.remove(PREF_ADMIN_ID);
+                editor.remove(PREF_ADMIN_SNAPSHOT_JSON);
                 putIfPresent(editor, PREF_STUDENT_UID, call.getString("studentUid"));
                 putIfPresent(editor, PREF_SCHOOL_ID, call.getString("schoolId"));
                 putIfPresent(editor, PREF_GRADE_LEVEL, call.getString("gradeLevel"));
@@ -500,7 +511,7 @@ public class NativeUpdaterPlugin extends Plugin {
 
             editor.apply();
             BackgroundSyncJobService.schedulePeriodic(context);
-            BackgroundSyncAlarmReceiver.scheduleNext(context, 45_000L);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 20_000L);
 
             JSObject res = new JSObject();
             res.put("ok", true);
