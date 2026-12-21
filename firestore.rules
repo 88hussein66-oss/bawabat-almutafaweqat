@@ -246,6 +246,19 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/students/$(myStudentId())).data;
     }
 
+    function isStudentMessagingAllowed(studentId) {
+      return hasMyStudentDoc()
+        ? (!('messagingBlocked' in myStudentData()) || myStudentData().messagingBlocked == null || myStudentData().messagingBlocked == false)
+        : (
+          exists(/databases/$(database)/documents/students/$(studentId))
+          && (
+            !('messagingBlocked' in get(/databases/$(database)/documents/students/$(studentId)).data)
+            || get(/databases/$(database)/documents/students/$(studentId)).data.messagingBlocked == null
+            || get(/databases/$(database)/documents/students/$(studentId)).data.messagingBlocked == false
+          )
+        );
+    }
+
     function isReqStr(data, key, minLen, maxLen) {
       return (key in data)
         && data[key] is string
@@ -785,7 +798,8 @@ service cloud.firestore {
             && isValidId(incoming().claimId)
             && exists(/databases/$(database)/documents/students/$(incoming().linkedStudentId))
             && ('claimId' in get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data)
-            && get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data.claimId == incoming().claimId
+            && get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data.claimId is string
+            && get(/databases/$(database)/documents/students/$(incoming().linkedStudentId)).data.claimId.trim() == incoming().claimId.trim()
           )
           || (
             isVerifiedUser()
@@ -1494,7 +1508,7 @@ service cloud.firestore {
           || (
             isOwnerStudentOf(incoming().studentId)
             && incoming().senderRole == 'student'
-            && (!('messagingBlocked' in myStudentData()) || myStudentData().messagingBlocked == false)
+            && isStudentMessagingAllowed(incoming().studentId)
           )
         );
       allow update: if isActiveAuthSession()
@@ -1536,7 +1550,7 @@ service cloud.firestore {
           || (
             isOwnerStudentOf(existing().studentId)
             && existing().senderRole == 'student'
-            && (!('isReadByAdmin' in existing()) || existing().isReadByAdmin == false)
+            && (!('isReadByAdmin' in existing()) || existing().isReadByAdmin == null || existing().isReadByAdmin == false)
           )
         );
     }

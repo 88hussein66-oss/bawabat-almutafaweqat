@@ -1441,7 +1441,11 @@ export async function signInStudentWithCredentialsFirestore(
 
     let claimData: DocumentData | null = null;
     try {
-      const claimSnap = await getDoc(doc(db, 'studentClaims', claimId));
+      const claimRef = doc(db, 'studentClaims', claimId);
+      const claimSnap = await getDocFromServer(claimRef).catch((err) => {
+        if (isOfflineNetworkError(err)) return getDoc(claimRef);
+        throw err;
+      });
       if (claimSnap.exists()) {
         claimData = claimSnap.data();
       }
@@ -1474,25 +1478,45 @@ export async function signInStudentWithCredentialsFirestore(
       throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
     }
 
-    const studentId = String(claimData.studentId || '');
-    const schoolId = String(claimData.schoolId || CANONICAL_SCHOOL_ID);
+    const studentId = String(claimData.studentId || '').trim();
+    const schoolId = String(claimData.schoolId || CANONICAL_SCHOOL_ID).trim() || CANONICAL_SCHOOL_ID;
     if (!studentId) {
       await signOut(auth).catch(() => {});
       throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
     }
 
+    const studentUserPayload = {
+      uid,
+      email: '',
+      displayName: cleanUser.slice(0, 100) || 'طالبة المتفوقات',
+      role: 'student',
+      linkedStudentId: studentId,
+      schoolId,
+      claimId: claimId.trim(),
+    };
     try {
-      await setDoc(doc(db, 'users', uid), {
-        uid,
-        email: '',
-        displayName: cleanUser.slice(0, 100),
-        role: 'student',
-        linkedStudentId: studentId,
-        schoolId,
-        claimId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await runWithTokenRefreshRetry(() =>
+          setDoc(doc(db, 'users', uid), {
+            ...studentUserPayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } catch (firstErr) {
+        if (isPermissionDeniedError(firstErr)) {
+          const fallbackNow = Timestamp.now();
+          await runWithTokenRefreshRetry(() =>
+            setDoc(doc(db, 'users', uid), {
+              ...studentUserPayload,
+              createdAt: fallbackNow,
+              updatedAt: fallbackNow,
+            })
+          );
+        } else {
+          throw firstErr;
+        }
+      }
     } catch {
       await signOut(auth).catch(() => {});
       throw new Error('اسم المستخدم أو كلمة المرور لم تعد صالحة، يرجى مراجعة إدارة المدرسة.');
@@ -1500,14 +1524,18 @@ export async function signInStudentWithCredentialsFirestore(
 
     let studentSnapData: DocumentData | null = null;
     try {
-      const stSnap = await getDoc(doc(db, 'students', studentId));
+      const stRef = doc(db, 'students', studentId);
+      const stSnap = await getDocFromServer(stRef).catch((err) => {
+        if (isOfflineNetworkError(err)) return getDoc(stRef);
+        throw err;
+      });
       if (stSnap.exists()) studentSnapData = stSnap.data();
     } catch {
       await signOut(auth).catch(() => {});
       throw new Error('تعذر تحميل بيانات الطالبة، يرجى المحاولة مرة أخرى.');
     }
 
-    if (!studentSnapData || String(studentSnapData.claimId || '') !== claimId) {
+    if (!studentSnapData || String(studentSnapData.claimId || '').trim() !== claimId.trim()) {
       await signOut(auth).catch(() => {});
       throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
     }
@@ -4882,32 +4910,93 @@ export async function sendStudentDirectMessageFirestore(input: {
   subject: string;
   body: string;
 }): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const currentUser = auth.currentUser;
+  const uid = currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  await currentUser.getIdToken(false).catch(() => {});
+
   const id = createSafeId('msg');
+  const safeStudentName = input.student.fullName.trim().slice(0, 80) || 'طالبة المتفوقات';
+  const safeGrade = input.student.gradeLevel.trim().slice(0, 60) || 'الثاني المتوسط';
+  const safeSection = (input.student.section || '').trim().slice(0, 30) || 'شعبة أ';
+  const safeRecipientName = input.recipient.displayName.trim().slice(0, 80) || 'إدارة المدرسة';
+  const safeRecipientRole: AdminRoleLevel =
+    input.recipient.roleLevel === 'primary' || input.recipient.roleLevel === 'director'
+      ? input.recipient.roleLevel
+      : 'supervisor';
+
+  const basePayload = {
+    id,
+    schoolId: CANONICAL_SCHOOL_ID,
+    studentId: input.student.id,
+    studentFullName: safeStudentName,
+    studentGradeLevel: safeGrade,
+    studentSection: safeSection,
+    recipientAdminId: input.recipient.id,
+    recipientAdminName: safeRecipientName,
+    recipientAdminRole: safeRecipientRole,
+    senderRole: 'student',
+    senderAdminId: '',
+    senderDisplayName: safeStudentName,
+    subject: input.subject.trim().slice(0, 80),
+    body: input.body.trim().slice(0, 2000),
+    isReadByAdmin: false,
+    isReadByStudent: true,
+    createdByUid: uid,
+  };
+
+  const msgRef = doc(db, 'directMessages', id);
   try {
-    await setDoc(doc(db, 'directMessages', id), {
-      id,
-      schoolId: CANONICAL_SCHOOL_ID,
-      studentId: input.student.id,
-      studentFullName: input.student.fullName.slice(0, 80),
-      studentGradeLevel: input.student.gradeLevel.slice(0, 60),
-      studentSection: (input.student.section || 'شعبة أ').slice(0, 30),
-      recipientAdminId: input.recipient.id,
-      recipientAdminName: input.recipient.displayName.slice(0, 80),
-      recipientAdminRole: input.recipient.roleLevel,
-      senderRole: 'student',
-      senderAdminId: '',
-      senderDisplayName: input.student.fullName.slice(0, 80),
-      subject: input.subject.trim().slice(0, 80),
-      body: input.body.trim().slice(0, 2000),
-      isReadByAdmin: false,
-      isReadByStudent: true,
-      createdByUid: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await runWithTokenRefreshRetry(() =>
+        setDoc(msgRef, {
+          ...basePayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (firstErr) {
+      if (isPermissionDeniedError(firstErr)) {
+        const fallbackNow = Timestamp.now();
+        await runWithTokenRefreshRetry(() =>
+          setDoc(msgRef, {
+            ...basePayload,
+            createdAt: fallbackNow,
+            updatedAt: fallbackNow,
+          })
+        );
+      } else {
+        throw firstErr;
+      }
+    }
   } catch (err) {
+    if (isOfflineNetworkError(err)) {
+      throw new Error('لا يوجد اتصال بالإنترنت حالياً، يرجى التحقق من الاتصال والمحاولة مرة أخرى.');
+    }
+    if (isPermissionDeniedError(err) && currentUser.isAnonymous) {
+      const userSnap = await getDocFromServer(doc(db, 'users', uid)).catch(() => null);
+      if (
+        !userSnap ||
+        !userSnap.exists() ||
+        String(userSnap.data().linkedStudentId || '').trim() !== input.student.id
+      ) {
+        throw new Error(
+          'انتهت صلاحية الجلسة الحالية أو تم تحديث بيانات الدخول. يرجى تسجيل الخروج والدخول مرة أخرى باسم المستخدم وكلمة المرور.'
+        );
+      }
+      const stSnap = await getDocFromServer(doc(db, 'students', input.student.id)).catch(() => null);
+      if (stSnap && stSnap.exists()) {
+        const stData = stSnap.data();
+        if (stData.messagingBlocked === true) {
+          throw new Error('تم حظر إرسال الرسائل الخاصة لهذا الحساب من قبل إدارة المدرسة.');
+        }
+        if (String(stData.claimId || '').trim() !== String(userSnap.data().claimId || '').trim()) {
+          throw new Error(
+            'تم تحديث بيانات الدخول لهذا الحساب. يرجى تسجيل الخروج والدخول مرة أخرى بكلمة المرور الجديدة.'
+          );
+        }
+      }
+    }
     handleFirestoreError(err, OperationType.CREATE, `directMessages/${id}`);
   }
 }
@@ -4921,8 +5010,11 @@ export async function replyAdminDirectMessageFirestore(input: {
   body: string;
   attachment?: DirectMessageAttachmentPayload | null;
 }): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const currentUser = auth.currentUser;
+  const uid = currentUser?.uid;
   if (!uid) throw new Error('يرجى تسجيل الدخول أولاً.');
+  await currentUser.getIdToken(false).catch(() => {});
+
   const id = createSafeId('msg');
   const trimmedBody = input.body.trim().slice(0, 2000);
   const effectiveBody =
@@ -4931,36 +5023,63 @@ export async function replyAdminDirectMessageFirestore(input: {
       : input.attachment
       ? 'مرفق من الإدارة'
       : trimmedBody;
+  const safeStudentName = input.student.fullName.trim().slice(0, 80) || 'طالبة المتفوقات';
+  const safeGrade = input.student.gradeLevel.trim().slice(0, 60) || 'الثاني المتوسط';
+  const safeSection = (input.student.section || '').trim().slice(0, 30) || 'شعبة أ';
+  const safeAdminName = input.adminDisplayName.trim().slice(0, 80) || 'إدارة المدرسة';
+
+  const basePayload = {
+    id,
+    schoolId: CANONICAL_SCHOOL_ID,
+    studentId: input.student.id,
+    studentFullName: safeStudentName,
+    studentGradeLevel: safeGrade,
+    studentSection: safeSection,
+    recipientAdminId: input.adminId,
+    recipientAdminName: safeAdminName,
+    recipientAdminRole: input.adminRoleLevel,
+    senderRole: 'admin',
+    senderAdminId: uid,
+    senderDisplayName: safeAdminName,
+    subject: input.subject.trim().slice(0, 80),
+    body: effectiveBody,
+    ...(input.attachment
+      ? {
+          attachmentName: input.attachment.name.slice(0, 200),
+          attachmentMimeType: input.attachment.mimeType.slice(0, 120),
+          attachmentSize: input.attachment.size,
+          attachmentDataBase64: input.attachment.dataBase64,
+        }
+      : {}),
+    isReadByAdmin: true,
+    isReadByStudent: false,
+    createdByUid: uid,
+  };
+
+  const msgRef = doc(db, 'directMessages', id);
   try {
-    await setDoc(doc(db, 'directMessages', id), {
-      id,
-      schoolId: CANONICAL_SCHOOL_ID,
-      studentId: input.student.id,
-      studentFullName: input.student.fullName.slice(0, 80),
-      studentGradeLevel: input.student.gradeLevel.slice(0, 60),
-      studentSection: (input.student.section || 'شعبة أ').slice(0, 30),
-      recipientAdminId: input.adminId,
-      recipientAdminName: input.adminDisplayName.slice(0, 80),
-      recipientAdminRole: input.adminRoleLevel,
-      senderRole: 'admin',
-      senderAdminId: uid,
-      senderDisplayName: input.adminDisplayName.slice(0, 80),
-      subject: input.subject.trim().slice(0, 80),
-      body: effectiveBody,
-      ...(input.attachment
-        ? {
-            attachmentName: input.attachment.name.slice(0, 200),
-            attachmentMimeType: input.attachment.mimeType.slice(0, 120),
-            attachmentSize: input.attachment.size,
-            attachmentDataBase64: input.attachment.dataBase64,
-          }
-        : {}),
-      isReadByAdmin: true,
-      isReadByStudent: false,
-      createdByUid: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await runWithTokenRefreshRetry(() =>
+        setDoc(msgRef, {
+          ...basePayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (firstErr) {
+      if (isPermissionDeniedError(firstErr)) {
+        const fallbackNow = Timestamp.now();
+        await runWithTokenRefreshRetry(() =>
+          setDoc(msgRef, {
+            ...basePayload,
+            createdAt: fallbackNow,
+            updatedAt: fallbackNow,
+          })
+        );
+      } else {
+        throw firstErr;
+      }
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `directMessages/${id}`);
   }

@@ -95,7 +95,7 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['hiddenByStudent', 'updatedAt'\]\)/);
   assert.match(
     rulesText,
-    /existing\(\)\.senderRole == 'student'\s*&&\s*\(!\('isReadByAdmin' in existing\(\)\) \|\| existing\(\)\.isReadByAdmin == false\)/
+    /existing\(\)\.senderRole == 'student'\s*&&\s*\(!\('isReadByAdmin' in existing\(\)\) \|\| existing\(\)\.isReadByAdmin == null \|\| existing\(\)\.isReadByAdmin == false\)/
   );
 
   // 11. Optional Student birthday fields & Zero-PII public birthday celebrations/greetings
@@ -171,4 +171,10 @@ test('Eight Pillars structural guarantees & Dirty Dozen payload defenses', () =>
     !dmValidatorMatch[0].includes('isValidDirectMessage('),
     'isValidDirectMessageUpdate must not block narrow flag-only updates on legacy records'
   );
+
+  // 19. Null-safe messagingBlocked / isReadByAdmin & trim-safe student users/{uid} claim linkage
+  assert.ok(rulesText.includes('function isStudentMessagingAllowed(studentId)'));
+  assert.ok(rulesText.includes('myStudentData().messagingBlocked == null'));
+  assert.ok(rulesText.includes("data.claimId.trim() == incoming().claimId.trim()"));
+  assert.ok(rulesText.includes("existing().isReadByAdmin == null || existing().isReadByAdmin == false"));
 });
