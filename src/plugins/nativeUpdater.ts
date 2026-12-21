@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { resolveApiEndpointUrl } from '../utils/api';
+import { getBakedApiOrigin, resolveApiEndpointUrl } from '../utils/api';
 import {
   APP_BUNDLED_RELEASE_CODE,
   type GithubReleaseAssetUrls,
@@ -41,6 +41,7 @@ export interface NativeInstallResult {
 }
 
 export interface BackgroundSyncContextPayload {
+  apiOrigin?: string;
   githubRepo: string;
   apiKey?: string;
   projectId?: string;
@@ -62,6 +63,8 @@ export interface BackgroundSyncStatus {
   notificationsEnabled: boolean;
   ignoringBatteryOptimizations: boolean;
   firebaseMessagingConfigured: boolean;
+  foregroundServiceRunning: boolean;
+  exactAlarmAllowed: boolean;
   lastBgSyncAt: number;
   lastBgSyncStatus: string;
 }
@@ -73,7 +76,7 @@ export interface PendingLaunchAction {
 
 interface NativeUpdaterPluginInterface {
   getAppInfo(): Promise<NativeAppInfo>;
-  fetchLatestRelease?(options: { repoSlug: string }): Promise<{ payloadJson?: string }>;
+  fetchLatestRelease?(options: { repoSlug: string; apiOrigin?: string }): Promise<{ payloadJson?: string }>;
   downloadAndInstallApk(options: { url: string; fallbackUrl?: string }): Promise<NativeInstallResult>;
   cancelDownload?(): Promise<{ ok?: boolean }>;
   installCachedApk(): Promise<NativeInstallResult>;
@@ -200,7 +203,11 @@ export async function fetchLatestGithubRelease(
   // 1. On native mobile apps, prefer zero-CORS native HTTP fetcher first (no browser redirect/CORS block!)
   if (isNative && repoUrls?.repoSlug && typeof NativeUpdater.fetchLatestRelease === 'function') {
     try {
-      const nativeRes = await NativeUpdater.fetchLatestRelease({ repoSlug: repoUrls.repoSlug });
+      const apiOrigin = getBakedApiOrigin();
+      const nativeRes = await NativeUpdater.fetchLatestRelease({
+        repoSlug: repoUrls.repoSlug,
+        ...(apiOrigin ? { apiOrigin } : {}),
+      });
       if (nativeRes?.payloadJson) {
         const parsed = parseGithubReleasePayload(JSON.parse(nativeRes.payloadJson));
         if (parsed) return parsed;
@@ -348,6 +355,8 @@ export async function getNativeBackgroundSyncStatus(): Promise<BackgroundSyncSta
         notificationsEnabled: Boolean(res?.notificationsEnabled),
         ignoringBatteryOptimizations: Boolean(res?.ignoringBatteryOptimizations),
         firebaseMessagingConfigured: Boolean(res?.firebaseMessagingConfigured),
+        foregroundServiceRunning: Boolean(res?.foregroundServiceRunning),
+        exactAlarmAllowed: Boolean(res?.exactAlarmAllowed ?? true),
         lastBgSyncAt:
           typeof res?.lastBgSyncAt === 'number' && Number.isFinite(res.lastBgSyncAt)
             ? res.lastBgSyncAt
@@ -428,7 +437,7 @@ export async function runNativeBackgroundCheckNow(): Promise<boolean> {
 
 export async function cancelNativeApkDownload(): Promise<boolean> {
   try {
-    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return false;
+    if (!Capacitor.isNativePlatform()) return false;
     if (typeof NativeUpdater.cancelDownload === 'function') {
       const res = await NativeUpdater.cancelDownload();
       return Boolean(res?.ok);

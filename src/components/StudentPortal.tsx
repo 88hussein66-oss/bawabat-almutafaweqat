@@ -125,7 +125,7 @@ import {
   sendNativeTestHeadsUpNotification,
   syncNativeBackgroundContext,
 } from '../plugins/nativeUpdater';
-import { apiFetch } from '../utils/api';
+import { apiFetch, getBakedApiOrigin } from '../utils/api';
 import { useLanguage } from '../hooks/useLanguage';
 import {
   formatLocalizedAge,
@@ -599,7 +599,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
       CANONICAL_GITHUB_REPO;
 
+    const apiOrigin = getBakedApiOrigin();
     void syncNativeBackgroundContext({
+      ...(apiOrigin ? { apiOrigin } : {}),
       githubRepo,
       apiKey: firebaseConfig.apiKey,
       projectId: firebaseConfig.projectId,

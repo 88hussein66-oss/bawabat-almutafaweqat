@@ -12,7 +12,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .badge, .sound]) { granted, _ in
+            if granted {
+                DispatchQueue.main.async {
+                    application.registerForRemoteNotifications()
+                }
+            }
+        }
         application.setMinimumBackgroundFetchInterval(UIApplication.backgroundFetchIntervalMinimum)
         if #available(iOS 13.0, *) {
             BGTaskScheduler.shared.register(forTaskWithIdentifier: NativeUpdaterPlugin.bgTaskIdentifier, using: nil) { task in
@@ -107,9 +115,22 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
 }
 
 class AppBridgeViewController: CAPBridgeViewController {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        configureNativeWebView()
+    }
+
     override open func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(NativeUpdaterPlugin())
+        configureNativeWebView()
+    }
+
+    private func configureNativeWebView() {
+        guard let wv = webView else { return }
+        wv.allowsBackForwardNavigationGestures = false
+        wv.allowsLinkPreview = false
+        wv.scrollView.bounces = false
     }
 }
 
@@ -121,6 +142,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         CAPPluginMethod(name: "getAppInfo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fetchLatestRelease", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "installIpaUpdate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadAndInstallApk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "installCachedApk", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "syncBackgroundContext", returnType: CAPPluginReturnPromise),
@@ -146,6 +168,8 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
 
     private var activeCall: CAPPluginCall?
     private var downloadSession: URLSession?
+    private var activeDownloadTask: URLSessionDownloadTask?
+    private var cancelRequested = false
     private var lastNotifyTime: TimeInterval = 0
     private var docController: UIDocumentInteractionController?
 
@@ -200,30 +224,73 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         ])
     }
 
+    private static func normalizeHttpsOrigin(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression),
+              !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              !host.isEmpty,
+              host != "localhost",
+              host != "127.0.0.1" else {
+            return nil
+        }
+        return "https://" + (url.port != nil ? "\(host):\(url.port!)" : host)
+    }
+
     @objc func fetchLatestRelease(_ call: CAPPluginCall) {
         let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
         let requestedSlug = call.getString("repoSlug") ?? defaults.string(forKey: "githubRepo") ?? Self.defaultGithubRepo
-        guard let slug = Self.normalizeGithubSlug(requestedSlug) else {
-            call.resolve(["payloadJson": NSNull()])
-            return
-        }
+        let safeOrigin = Self.normalizeHttpsOrigin(call.getString("apiOrigin") ?? defaults.string(forKey: "apiOrigin"))
+        let slug = Self.normalizeGithubSlug(requestedSlug)
 
-        let cdnUrlString = "https://github.com/\(slug)/releases/latest/download/app-release.json"
-        let apiUrlString = "https://api.github.com/repos/\(slug)/releases/latest"
-
-        fetchHttpsJson(urlString: cdnUrlString, accept: "application/json, */*") { cdnBody in
-            if let validCdn = cdnBody, validCdn.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
-                call.resolve(["payloadJson": validCdn.trimmingCharacters(in: .whitespacesAndNewlines)])
+        let finishWithGithub: () -> Void = {
+            guard let validSlug = slug else {
+                call.resolve(["payloadJson": NSNull()])
                 return
             }
-            self.fetchHttpsJson(urlString: apiUrlString, accept: "application/vnd.github+json") { apiBody in
-                if let validApi = apiBody, validApi.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
-                    call.resolve(["payloadJson": validApi.trimmingCharacters(in: .whitespacesAndNewlines)])
-                } else {
-                    call.resolve(["payloadJson": NSNull()])
+            let cdnUrlString = "https://github.com/\(validSlug)/releases/latest/download/app-release.json"
+            let apiUrlString = "https://api.github.com/repos/\(validSlug)/releases/latest"
+
+            self.fetchHttpsJson(urlString: cdnUrlString, accept: "application/json, */*") { cdnBody in
+                if let validCdn = cdnBody, validCdn.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                    call.resolve(["payloadJson": validCdn.trimmingCharacters(in: .whitespacesAndNewlines)])
+                    return
+                }
+                self.fetchHttpsJson(urlString: apiUrlString, accept: "application/vnd.github+json") { apiBody in
+                    if let validApi = apiBody, validApi.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                        call.resolve(["payloadJson": validApi.trimmingCharacters(in: .whitespacesAndNewlines)])
+                    } else {
+                        call.resolve(["payloadJson": NSNull()])
+                    }
                 }
             }
         }
+
+        if let origin = safeOrigin {
+            let suffix: String
+            if let validSlug = slug, let enc = validSlug.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                suffix = "?repo=\(enc)"
+            } else {
+                suffix = ""
+            }
+            fetchHttpsJson(urlString: "\(origin)/api/app/release/latest\(suffix)", accept: "application/json, */*") { apiBody in
+                if let validApi = apiBody?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   validApi.hasPrefix("{"),
+                   let data = validApi.data(using: .utf8),
+                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   ((obj["available"] as? Bool) ?? true),
+                   ((obj["versionCode"] as? NSNumber)?.intValue ?? 0) >= 1 {
+                    call.resolve(["payloadJson": validApi])
+                    return
+                }
+                finishWithGithub()
+            }
+            return
+        }
+
+        finishWithGithub()
     }
 
     private func fetchHttpsJson(urlString: String, accept: String, completion: @escaping (String?) -> Void) {
@@ -250,6 +317,9 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
 
     @objc func syncBackgroundContext(_ call: CAPPluginCall) {
         let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        if let safeOrigin = Self.normalizeHttpsOrigin(call.getString("apiOrigin")) {
+            defaults.set(safeOrigin, forKey: "apiOrigin")
+        }
         if let slug = Self.normalizeGithubSlug(call.getString("githubRepo")) {
             defaults.set(slug, forKey: "githubRepo")
         } else if defaults.string(forKey: "githubRepo") == nil {
@@ -352,6 +422,8 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 "notificationsEnabled": enabled,
                 "ignoringBatteryOptimizations": true,
                 "firebaseMessagingConfigured": hasPlist,
+                "foregroundServiceRunning": false,
+                "exactAlarmAllowed": true,
                 "lastBgSyncAt": defaults.double(forKey: "lastBgSyncAt"),
                 "lastBgSyncStatus": defaults.string(forKey: "lastBgSyncStatus") ?? "",
                 "isOemRestricted": false,
@@ -445,10 +517,14 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             statusLock.unlock()
         }
 
-        // 1. Check GitHub Releases for newer IPA
+        // 1. Check server release endpoint (if configured) or GitHub Releases for newer IPA
         group.enter()
-        let cdnUrl = "https://github.com/\(repoSlug)/releases/latest/download/app-release.json"
-        if let url = URL(string: cdnUrl) {
+        let savedOrigin = normalizeHttpsOrigin(defaults.string(forKey: "apiOrigin"))
+        let encodedRepo = repoSlug.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? repoSlug
+        let checkReleaseUrl = savedOrigin != nil
+            ? "\(savedOrigin!)/api/app/release/latest?repo=\(encodedRepo)"
+            : "https://github.com/\(repoSlug)/releases/latest/download/app-release.json"
+        if let url = URL(string: checkReleaseUrl) {
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
             req.setValue("application/json, */*", forHTTPHeaderField: "Accept")
             req.setValue("BawabatAlMutafaweqat-Updater/1.0 iOS", forHTTPHeaderField: "User-Agent")
@@ -456,7 +532,8 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
                 defer { group.leave() }
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       let data = data,
-                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      ((obj["available"] as? Bool) ?? true) else {
                     setUpdStatus("upd:no_release")
                     return
                 }
@@ -732,12 +809,46 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             stateLock.unlock()
         }
 
+        if snap["examSignatures"] != nil {
+            inner.enter()
+            queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "exams", field: "studentId", value: studentId) { rows in
+                defer { inner.leave() }
+                guard let rows = rows else { return }
+                stateLock.lock()
+                let prevMap = (snap["examSignatures"] as? [String: String]) ?? [:]
+                var nextMap: [String: String] = [:]
+                for row in rows {
+                    let subj = stringField(row.fields, "subject", "")
+                    let examDate = stringField(row.fields, "examDate", "")
+                    let examTime = stringField(row.fields, "examTime", "")
+                    let hall = stringField(row.fields, "hall", "")
+                    let syllabus = stringField(row.fields, "syllabus", "")
+                    let sig = "\(subj)|\(examDate)|\(examTime)|\(hall)|\(syllabus)"
+                    nextMap[row.id] = sig
+                    if prevMap[row.id] != sig && sentCount < 5 {
+                        let isNew = (prevMap[row.id] == nil)
+                        postIosNotification(
+                            identifier: "mtf_exam_\(row.id)",
+                            title: isNew ? "تمت إضافة موعد امتحان جديد" : "تم تحديث موعد امتحان",
+                            body: "\(subj) · \(examDate)",
+                            userInfo: ["targetTab": "exams", "alertType": "exam"]
+                        )
+                        sentCount += 1
+                    }
+                }
+                snap["examSignatures"] = nextMap
+                stateLock.unlock()
+            }
+        }
+
         inner.notify(queue: .global(qos: .utility)) {
             stateLock.lock()
             let finalSent = sentCount
             let finalSnap = snap
             stateLock.unlock()
-            if finalSent > 0, let d = try? JSONSerialization.data(withJSONObject: finalSnap), let s = String(data: d, encoding: .utf8) {
+            if (defaults.string(forKey: "studentId") ?? "") == studentId,
+               let d = try? JSONSerialization.data(withJSONObject: finalSnap),
+               let s = String(data: d, encoding: .utf8) {
                 defaults.set(s, forKey: "snapshotJson")
             }
             completion("stu:sent:\(finalSent)")
@@ -814,6 +925,22 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         startDirectIpaDownload(urlString: ipaUrl, call: call)
     }
 
+    @objc func cancelDownload(_ call: CAPPluginCall) {
+        cancelRequested = true
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
+        downloadSession?.invalidateAndCancel()
+        downloadSession = nil
+        let pendingCall = activeCall
+        activeCall = nil
+        emitProgress(stage: "canceled", percent: 0, bytesRead: 0, totalBytes: -1)
+        pendingCall?.resolve([
+            "status": "canceled",
+            "fileReady": false
+        ])
+        call.resolve(["ok": true])
+    }
+
     private func startDirectIpaDownload(urlString: String, call: CAPPluginCall) {
         if activeCall != nil {
             call.reject("التنزيل قيد التقدم بالفعل.")
@@ -823,6 +950,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
             call.reject("رابط حزمة التحديث غير صالح.")
             return
         }
+        cancelRequested = false
         activeCall = call
         lastNotifyTime = 0
         emitProgress(stage: "connecting", percent: 0, bytesRead: 0, totalBytes: -1)
@@ -833,6 +961,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         downloadSession = session
         let task = session.downloadTask(with: url)
+        activeDownloadTask = task
         task.resume()
     }
 
@@ -870,6 +999,7 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         let currentCall = activeCall
         defer {
             activeCall = nil
+            activeDownloadTask = nil
             downloadSession?.invalidateAndCancel()
             downloadSession = nil
         }
@@ -922,8 +1052,13 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error = error else { return }
+        if cancelRequested {
+            cancelRequested = false
+            return
+        }
         let currentCall = activeCall
         activeCall = nil
+        activeDownloadTask = nil
         downloadSession?.invalidateAndCancel()
         downloadSession = nil
         emitProgress(stage: "error", percent: 0, bytesRead: 0, totalBytes: -1)

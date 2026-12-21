@@ -32,6 +32,7 @@ import {
   type NativeAppInfo,
   type NativeDownloadProgress,
 } from '../plugins/nativeUpdater';
+import { getBakedApiOrigin } from '../utils/api';
 import { showOsLocalNotifications } from '../utils/nativeNotifications';
 import { usePublicSchoolConfig } from './usePublicSchoolConfig';
 
@@ -188,6 +189,7 @@ export function useAppAutoUpdate() {
         }
       : null
   );
+  const [nativeInfoLoaded, setNativeInfoLoaded] = useState(!isNativePlatform);
   const [githubRelease, setGithubRelease] = useState<GithubReleaseMetadata | null>(null);
   const [checkingRelease, setCheckingRelease] = useState(false);
   const [lastReleaseCheckedAt, setLastReleaseCheckedAt] = useState<number | null>(null);
@@ -203,6 +205,7 @@ export function useAppAutoUpdate() {
   const lastGithubCheckAtRef = useRef<number>(0);
   const waitingInstallPermissionRef = useRef(false);
   const lastOsNotifiedReleaseKeyRef = useRef<string | null>(null);
+  const lastPromptedVersionKeyRef = useRef<string | null>(null);
   const applyUpdateNowRef = useRef<(() => Promise<void>) | null>(null);
 
   const resolvedRepoSlug = useMemo(() => {
@@ -223,21 +226,31 @@ export function useAppAutoUpdate() {
       resolveEffectiveReleaseUpdate({
         platform: nativePlatform,
         installedNativeVersionCode: nativeAppInfo?.versionCode ?? getBakedNativeVersionCode(),
+        nativeInfoReady: nativeInfoLoaded,
         bundledReleaseCode: APP_BUNDLED_RELEASE_CODE,
         seenReleaseCode: readNumberStorage(APP_SEEN_RELEASE_CODE_STORAGE_KEY),
         publicConfig,
         githubRelease,
         repoUrls,
       }),
-    [nativePlatform, nativeAppInfo?.versionCode, publicConfig, githubRelease, repoUrls]
+    [
+      nativePlatform,
+      nativeAppInfo?.versionCode,
+      nativeInfoLoaded,
+      publicConfig,
+      githubRelease,
+      repoUrls,
+    ]
   );
 
   const fallbackApkUrl = useMemo(() => {
     const primary = effectiveResolution.apkUrl ?? '';
-    const rawFallback = githubRelease?.fallbackApkUrl || repoUrls?.apkUrl || '';
+    // Only supply a fallback when the server/manifest explicitly returned one;
+    // guessing a private GitHub URL causes misleading 404 errors when primary fails.
+    const rawFallback = githubRelease?.fallbackApkUrl || '';
     if (!rawFallback || rawFallback === primary) return undefined;
     return rawFallback;
-  }, [effectiveResolution.apkUrl, githubRelease?.fallbackApkUrl, repoUrls?.apkUrl]);
+  }, [effectiveResolution.apkUrl, githubRelease?.fallbackApkUrl]);
 
   const performSilentReload = useCallback(async () => {
     if (reloadingRef.current || checkIsNativeCapacitor()) return;
@@ -267,6 +280,7 @@ export function useAppAutoUpdate() {
       if (!active) return;
       setNativeAppInfo(info);
       setAppVersion(info.versionName);
+      setNativeInfoLoaded(true);
 
       if (
         waitingInstallPermissionRef.current &&
@@ -355,7 +369,11 @@ export function useAppAutoUpdate() {
   // Sync repository slug to native background updater service even before login
   useEffect(() => {
     if (!isNativePlatform || !resolvedRepoSlug) return;
-    void syncNativeBackgroundContext({ githubRepo: resolvedRepoSlug });
+    const apiOrigin = getBakedApiOrigin();
+    void syncNativeBackgroundContext({
+      githubRepo: resolvedRepoSlug,
+      ...(apiOrigin ? { apiOrigin } : {}),
+    });
   }, [isNativePlatform, resolvedRepoSlug]);
 
   // Periodically check server release proxy / GitHub Releases for newer APK / IPA builds
@@ -445,6 +463,11 @@ export function useAppAutoUpdate() {
     }
 
     if (effectiveResolution.hasUpdate) {
+      const promptVersionKey = String(
+        effectiveResolution.targetNativeVersionCode ??
+          effectiveResolution.nextVersionLabel ??
+          publicConfig.releaseVersionCode
+      );
       setNextVersion(effectiveResolution.nextVersionLabel);
       setReleaseTitle(effectiveResolution.releaseTitle);
       setReleaseNotes(effectiveResolution.releaseNotes);
@@ -453,7 +476,12 @@ export function useAppAutoUpdate() {
           ? effectiveResolution.ipaUrl || effectiveResolution.apkUrl
           : effectiveResolution.apkUrl;
       setPackageDownloadUrl(pkgUrl);
-      setDismissed(false);
+      if (lastPromptedVersionKeyRef.current !== promptVersionKey) {
+        lastPromptedVersionKeyRef.current = promptVersionKey;
+        setDismissed(false);
+        setUpdateError(null);
+        setDownloadCanceled(false);
+      }
       setUpdateAvailable(true);
 
       const notifEval = buildPendingAppUpdateNotification({
@@ -474,8 +502,12 @@ export function useAppAutoUpdate() {
       }
     } else if (!swNeedRefreshRef.current) {
       lastOsNotifiedReleaseKeyRef.current = null;
+      lastPromptedVersionKeyRef.current = null;
       setUpdateAvailable(false);
       setHasBinaryUpdate(false);
+      setDismissed(false);
+      setUpdateError(null);
+      setDownloadCanceled(false);
       setPackageDownloadUrl(null);
       setDownloadProgress(null);
       setNeedsInstallPermission(false);
@@ -545,6 +577,14 @@ export function useAppAutoUpdate() {
           if (res.status === 'canceled') {
             setDownloadProgress(null);
             setDownloadCanceled(true);
+          } else if (res.status === 'already_installed') {
+            setDownloadProgress(null);
+            setNeedsInstallPermission(false);
+            setUpdateAvailable(false);
+            setHasBinaryUpdate(false);
+            setUpdateError(null);
+            setJustUpdated(true);
+            void clearNativeUpdateNotification();
           } else if (res.status === 'needs_install_permission') {
             setNeedsInstallPermission(true);
             waitingInstallPermissionRef.current = true;

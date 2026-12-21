@@ -92,6 +92,7 @@ import {
   notifyStudentUpdate,
 } from './server/sse';
 import { collectDirectoryZipEntries, createZipArchiveBuffer } from './server/zipBuilder';
+import { readApkManifestMetadata } from './server/apkManifest';
 import {
   type AdminRoleLevel,
   buildWebAppManifestPayload,
@@ -112,6 +113,7 @@ import {
   isAllowedAvatarImageFile,
   isAllowedScheduleImageFile,
   isAllowedUploadFile,
+  isAiStudioPreviewHostUrl,
   isImageMimeType,
   isValidZipApkHeaderBytes,
   MAX_AVATAR_FILE_BYTES,
@@ -1457,10 +1459,29 @@ async function startServer(): Promise<void> {
           return;
         }
         try {
+          const parsedManifest = readApkManifestMetadata(tmpApkPath);
+          if (parsedManifest?.packageName && parsedManifest.packageName !== CANONICAL_PACKAGE_ID) {
+            failUpload(
+              400,
+              `حزمة APK المرفوعة تخص تطبيقاً مختلفاً (${parsedManifest.packageName}). يجب رفع حزمة ${CANONICAL_PACKAGE_ID} فقط لمنع تعارض الحزم.`
+            );
+            return;
+          }
+
+          // Prefer the exact versionCode/versionName compiled inside the APK so installedCode === remoteCode after upgrade
+          const effectiveVersionCode =
+            parsedManifest?.versionCode && parsedManifest.versionCode >= 1
+              ? Math.floor(parsedManifest.versionCode)
+              : versionCode;
+          const effectiveVersionName =
+            parsedManifest?.versionName && parsedManifest.versionName.trim()
+              ? parsedManifest.versionName.trim().slice(0, 32)
+              : versionName;
+
           fs.renameSync(tmpApkPath, DIRECT_APK_PATH);
           const manifest: DirectReleaseManifest = {
-            versionCode,
-            versionName,
+            versionCode: effectiveVersionCode,
+            versionName: effectiveVersionName,
             releaseTitle,
             releaseNotes,
             sizeBytes: totalBytes,
@@ -1473,16 +1494,22 @@ async function startServer(): Promise<void> {
 
           const origin = buildPublicRequestOrigin(req);
           const apkUrl = origin
-            ? `${origin}/api/app/release/download/uploaded?v=${versionCode}`
-            : `/api/app/release/download/uploaded?v=${versionCode}`;
+            ? `${origin}/api/app/release/download/uploaded?v=${effectiveVersionCode}`
+            : `/api/app/release/download/uploaded?v=${effectiveVersionCode}`;
+          const publicReachable = Boolean(
+            origin &&
+              origin.startsWith('https://') &&
+              !isAiStudioPreviewHostUrl(origin) &&
+              !/localhost|127\.0\.0\.1/i.test(origin)
+          );
 
           const versionPayload = buildEffectiveAppVersionPayload();
           broadcastAppReleaseUpdate({
-            version: versionName,
+            version: effectiveVersionName,
             buildId: versionPayload.buildId,
             assetsBuildId: versionPayload.assetsBuildId,
             iconHash: versionPayload.iconHash,
-            versionCode,
+            versionCode: effectiveVersionCode,
             releaseTitle,
             releaseNotes,
             supervisorCredit: versionPayload.releaseConfig.supervisorCredit,
@@ -1494,6 +1521,7 @@ async function startServer(): Promise<void> {
             ok: true,
             ...manifest,
             apkUrl,
+            publicReachable,
           });
         } catch {
           failUpload(500, 'تعذر حفظ حزمة التحديث على الخادم.');

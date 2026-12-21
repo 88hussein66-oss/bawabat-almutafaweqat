@@ -55,6 +55,7 @@ import {
   groupBirthdayGreetingsIntoThreads,
   groupStudentsByGradeAndSection,
   hasValidDailyBulletinFields,
+  isAiStudioPreviewHostUrl,
   isAllowedAvatarImageFile,
   isAllowedUploadFile,
   isBirthdayMatchingDate,
@@ -117,6 +118,7 @@ import {
 import { verifyPackageIntegrityFromValues } from '../../server/integrity';
 import { hashUsername } from '../../server/auth';
 import { hasFullBulletinFields } from '../../server/geminiHoroscope';
+import { readApkManifestMetadata } from '../../server/apkManifest';
 import { getSeasonalThemeForDate } from './seasonalTheme';
 
 test('calculateGradeSummary computes average, passed count, highest and lowest', () => {
@@ -2595,6 +2597,88 @@ test('isValidZipApkHeaderBytes validates PK ZIP/APK magic header strictly', () =
   assert.equal(isValidZipApkHeaderBytes(new Uint8Array([0x3c, 0x21, 0x44, 0x4f])), false); // <!DO (HTML)
   assert.equal(isValidZipApkHeaderBytes(new Uint8Array([0x50])), false);
   assert.equal(isValidZipApkHeaderBytes(new Uint8Array([])), false);
+});
+
+test('resolveEffectiveReleaseUpdate suppresses update prompt before native info loads and persists installed version once up to date', () => {
+  const basePublic = {
+    releaseVersionCode: 41,
+    releaseVersionLabel: '1.0.41',
+    releaseTitle: 'تحديث جديد',
+    releaseNotes: '',
+    apkDownloadUrl: 'https://example.com/BawabatAlMutafaweqat-android.apk',
+    iosDownloadUrl: '',
+  };
+
+  // Before PackageManager resolves, never flash the Update dialog
+  const loadingRes = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 1,
+    nativeInfoReady: false,
+    bundledReleaseCode: 1,
+    seenReleaseCode: null,
+    publicConfig: basePublic,
+    githubRelease: null,
+    repoUrls: null,
+  });
+  assert.equal(loadingRes.hasUpdate, false);
+  assert.equal(loadingRes.hasBinaryUpdate, false);
+
+  // Older native build sees cloud update WITH populated targetNativeVersionCode
+  const olderRes = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 20,
+    nativeInfoReady: true,
+    bundledReleaseCode: 1,
+    seenReleaseCode: null,
+    publicConfig: basePublic,
+    githubRelease: null,
+    repoUrls: null,
+  });
+  assert.equal(olderRes.hasUpdate, true);
+  assert.equal(olderRes.targetNativeVersionCode, 41);
+
+  // Installed build equal to latest hides prompt completely and persists 41 as baseline
+  const sameRes = resolveEffectiveReleaseUpdate({
+    platform: 'android',
+    installedNativeVersionCode: 41,
+    nativeInfoReady: true,
+    bundledReleaseCode: 1,
+    seenReleaseCode: 20,
+    publicConfig: basePublic,
+    githubRelease: null,
+    repoUrls: null,
+  });
+  assert.equal(sameRes.hasUpdate, false);
+  assert.equal(sameRes.hasBinaryUpdate, false);
+  assert.equal(sameRes.nextBaselineCodeToPersist, 41);
+});
+
+test('isAiStudioPreviewHostUrl detects auth-gated ais-dev hosts only', () => {
+  assert.equal(
+    isAiStudioPreviewHostUrl('https://ais-dev-2xh4tf62ehb3revme6yaj6-929854898543.europe-west2.run.app/api/app/release/download/uploaded?v=41'),
+    true
+  );
+  assert.equal(
+    isAiStudioPreviewHostUrl('https://github.com/88hussein66-oss/bawabat-almutafaweqat/releases/latest/download/BawabatAlMutafaweqat-android.apk'),
+    false
+  );
+  assert.equal(
+    isAiStudioPreviewHostUrl('https://ais-pre-2xh4tf62ehb3revme6yaj6-929854898543.europe-west2.run.app/api/app/release/download/uploaded?v=41'),
+    false
+  );
+  assert.equal(isAiStudioPreviewHostUrl('not-a-url'), false);
+});
+
+test('readApkManifestMetadata extracts real packageName, versionCode, and versionName from uploaded APK', async () => {
+  const fs = await import('node:fs');
+  if (!fs.existsSync('data/releases/app-release.apk')) {
+    return;
+  }
+  const meta = readApkManifestMetadata('data/releases/app-release.apk');
+  assert.ok(meta);
+  assert.equal(meta.packageName, 'iq.edu.abu_edwad_baneen');
+  assert.equal(meta.versionCode, 41);
+  assert.equal(meta.versionName, '1.0.41');
 });
 
 

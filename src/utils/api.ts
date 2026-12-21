@@ -26,6 +26,13 @@ function isNativeCapacitorRuntime(): boolean {
   return false;
 }
 
+export function getBakedApiOrigin(): string | undefined {
+  const sealed =
+    typeof __MTF_SEALED_API_ORIGIN__ === 'string' ? __MTF_SEALED_API_ORIGIN__ : '';
+  const remoteOrigin = sealed ? unsealEndpointUrl(sealed) : null;
+  return remoteOrigin ?? undefined;
+}
+
 export function resolveApiEndpointUrl(url: string): {
   targetUrl: string;
   isCrossOriginNative: boolean;
@@ -35,9 +42,7 @@ export function resolveApiEndpointUrl(url: string): {
   }
 
   if (isNativeCapacitorRuntime()) {
-    const sealed =
-      typeof __MTF_SEALED_API_ORIGIN__ === 'string' ? __MTF_SEALED_API_ORIGIN__ : '';
-    const remoteOrigin = sealed ? unsealEndpointUrl(sealed) : null;
+    const remoteOrigin = getBakedApiOrigin();
     if (remoteOrigin) {
       return {
         targetUrl: `${remoteOrigin}${url}`,

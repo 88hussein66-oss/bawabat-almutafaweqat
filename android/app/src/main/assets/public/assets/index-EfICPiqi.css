@@ -7957,6 +7957,19 @@ button, a, select, input {
   }
 }
 
+html.mtf-native-app, html.mtf-native-app body {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.mtf-native-app input, html.mtf-native-app textarea, html.mtf-native-app select, html.mtf-native-app [contenteditable="true"], html.mtf-native-app .select-text, html.mtf-native-app code, html.mtf-native-app pre {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 @keyframes rosePetalDrift {
   0% {
     opacity: 0;

@@ -1,6 +1,7 @@
 package iq.edu.abu_edwad_baneen;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -51,6 +52,7 @@ import org.json.JSONObject;
 public class NativeUpdaterPlugin extends Plugin {
 
     public static final String BG_PREFS_NAME = "mutafawiqat_bg_prefs";
+    public static final String PREF_API_ORIGIN = "apiOrigin";
     public static final String PREF_GITHUB_REPO = "githubRepo";
     public static final String PREF_API_KEY = "apiKey";
     public static final String PREF_PROJECT_ID = "projectId";
@@ -130,6 +132,18 @@ public class NativeUpdaterPlugin extends Plugin {
                 }
             }
 
+            // Ensure stale OS "update available" notifications are cleared if the installed build is up to date
+            SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+            long lastNotifiedCode = prefs.getLong(PREF_LAST_NOTIFIED_UPDATE_CODE, -1L);
+            if (lastNotifiedCode > 0 && versionCode >= lastNotifiedCode) {
+                prefs.edit().remove(PREF_LAST_NOTIFIED_UPDATE_CODE).apply();
+                NotificationManager nm =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
+                }
+            }
+
             JSObject ret = new JSObject();
             ret.put("versionCode", versionCode);
             ret.put("versionName", versionName);
@@ -151,8 +165,13 @@ public class NativeUpdaterPlugin extends Plugin {
         if (rawSlug == null || rawSlug.trim().isEmpty()) {
             rawSlug = prefs.getString(PREF_GITHUB_REPO, DEFAULT_GITHUB_REPO);
         }
+        String rawOrigin = call.getString("apiOrigin");
+        if (rawOrigin == null || rawOrigin.trim().isEmpty()) {
+            rawOrigin = prefs.getString(PREF_API_ORIGIN, "");
+        }
+        final String apiOrigin = normalizeHttpsOrigin(rawOrigin);
         final String repoSlug = normalizeGithubSlug(rawSlug);
-        if (repoSlug == null) {
+        if (repoSlug == null && apiOrigin == null) {
             JSObject empty = new JSObject();
             empty.put("payloadJson", null);
             call.resolve(empty);
@@ -160,11 +179,56 @@ public class NativeUpdaterPlugin extends Plugin {
         }
 
         metadataExecutor.execute(() -> {
-            String json = fetchReleasePayloadFromGithub(repoSlug);
+            String json = fetchReleasePayloadFromApiOrGithub(apiOrigin, repoSlug, 12000);
             JSObject res = new JSObject();
             res.put("payloadJson", json);
             call.resolve(res);
         });
+    }
+
+    public static String normalizeHttpsOrigin(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim().replaceFirst("/+$", "");
+        if (!trimmed.toLowerCase().startsWith("https://")) return null;
+        try {
+            URL u = new URL(trimmed);
+            String host = u.getHost() != null ? u.getHost().toLowerCase() : "";
+            if (host.isEmpty() || host.equals("localhost") || host.equals("127.0.0.1")) {
+                return null;
+            }
+            return u.getProtocol().toLowerCase() + "://" + u.getAuthority();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static String fetchReleasePayloadFromApiOrGithub(
+        String apiOrigin,
+        String repoSlug,
+        int timeoutMs
+    ) {
+        String safeOrigin = normalizeHttpsOrigin(apiOrigin);
+        if (safeOrigin != null) {
+            try {
+                String suffix = repoSlug != null && !repoSlug.isEmpty()
+                    ? "?repo=" + java.net.URLEncoder.encode(repoSlug, "UTF-8")
+                    : "";
+                String apiBody = fetchHttpsText(
+                    safeOrigin + "/api/app/release/latest" + suffix,
+                    "application/json, */*",
+                    Math.max(3000, Math.min(15000, timeoutMs))
+                );
+                if (apiBody != null && apiBody.trim().startsWith("{")) {
+                    JSONObject obj = new JSONObject(apiBody.trim());
+                    boolean available = !obj.has("available") || obj.optBoolean("available", true);
+                    if (available && obj.optLong("versionCode", 0L) >= 1L) {
+                        return apiBody.trim();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return fetchReleasePayloadFromGithub(repoSlug, timeoutMs);
     }
 
     public static String normalizeGithubSlug(String raw) {
@@ -363,6 +427,21 @@ public class NativeUpdaterPlugin extends Plugin {
                 if (archiveError != null) {
                     //noinspection ResultOfMethodCallIgnored
                     tmpFile.delete();
+                    if (archiveError.contains("أحدث من أو مطابق")) {
+                        SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+                        prefs.edit().remove(PREF_LAST_NOTIFIED_UPDATE_CODE).apply();
+                        NotificationManager nm =
+                            (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (nm != null) {
+                            nm.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
+                        }
+                        emitProgress("installed", 100, downloaded, downloaded);
+                        JSObject upToDate = new JSObject();
+                        upToDate.put("status", "already_installed");
+                        upToDate.put("fileReady", false);
+                        call.resolve(upToDate);
+                        return;
+                    }
                     throw new IllegalStateException(archiveError);
                 }
 
@@ -479,6 +558,16 @@ public class NativeUpdaterPlugin extends Plugin {
                     }
                     continue;
                 }
+                if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                    throw new IllegalStateException(
+                        "لم يتم العثور على حزمة التحديث في الخادم (404). يرجى التأكد من أن مستودع GitHub عام (Public) أو إعادة رفع الحزمة على خادم عام."
+                    );
+                }
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    throw new IllegalStateException(
+                        "خادم التنزيل رفض الوصول إلى الحزمة (" + code + "). يجب أن يكون رابط الحزمة عاماً ومتاحاً دون تسجيل دخول."
+                    );
+                }
                 if (code < 200 || code >= 300) {
                     throw new IllegalStateException("خادم التنزيل أعاد رمز الحالة: " + code);
                 }
@@ -487,7 +576,9 @@ public class NativeUpdaterPlugin extends Plugin {
 
             String contentType = conn.getContentType();
             if (contentType != null && contentType.toLowerCase().contains("text/html")) {
-                throw new IllegalStateException("تعذر تنزيل ملف التحديث من المصدر الحالي.");
+                throw new IllegalStateException(
+                    "رابط التنزيل يفتح صفحة ويب أو تسجيل دخول بدلاً من ملف الحزمة APK. يرجى استخدام رابط تحميل مباشر عام."
+                );
             }
 
             long totalBytes = conn.getContentLengthLong();
@@ -570,6 +661,11 @@ public class NativeUpdaterPlugin extends Plugin {
             SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = prefs.edit();
 
+            String apiOrigin = normalizeHttpsOrigin(call.getString("apiOrigin"));
+            if (apiOrigin != null) {
+                editor.putString(PREF_API_ORIGIN, apiOrigin);
+            }
+
             String githubRepo = normalizeGithubSlug(call.getString("githubRepo"));
             if (githubRepo != null) {
                 editor.putString(PREF_GITHUB_REPO, githubRepo);
@@ -613,7 +709,8 @@ public class NativeUpdaterPlugin extends Plugin {
 
             editor.apply();
             BackgroundSyncJobService.schedulePeriodic(context);
-            BackgroundSyncAlarmReceiver.scheduleNext(context, 20_000L);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 15_000L);
+            NotificationSyncForegroundService.startSafely(context, true);
 
             JSObject res = new JSObject();
             res.put("ok", true);
@@ -642,6 +739,7 @@ public class NativeUpdaterPlugin extends Plugin {
                 .remove(PREF_SNAPSHOT_JSON)
                 .remove(PREF_ADMIN_SNAPSHOT_JSON)
                 .apply();
+            NotificationSyncForegroundService.stop(context);
         } catch (Exception ignored) {
         }
         JSObject res = new JSObject();
@@ -781,9 +879,17 @@ public class NativeUpdaterPlugin extends Plugin {
                 manufacturer.contains("infinix") ||
                 manufacturer.contains("tecno");
 
+            boolean exactAlarmAllowed = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                exactAlarmAllowed = am == null || am.canScheduleExactAlarms();
+            }
+
             res.put("notificationsEnabled", notificationsEnabled);
             res.put("ignoringBatteryOptimizations", ignoringBattery);
             res.put("firebaseMessagingConfigured", googleAppId != 0 && senderId != 0);
+            res.put("foregroundServiceRunning", NotificationSyncForegroundService.isRunning());
+            res.put("exactAlarmAllowed", exactAlarmAllowed);
             res.put("lastBgSyncAt", prefs.getLong(PREF_LAST_BG_SYNC_AT, 0L));
             res.put("lastBgSyncStatus", prefs.getString(PREF_LAST_BG_SYNC_STATUS, ""));
             res.put("isOemRestricted", isOemRestricted);

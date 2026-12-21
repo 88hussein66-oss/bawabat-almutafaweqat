@@ -315,9 +315,13 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
             </span>
           </div>
           <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">FCM / APNs</span>
-            <span className={bgStatus.firebaseMessagingConfigured ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-amber-700 dark:text-amber-300'}>
-              {bgStatus.firebaseMessagingConfigured ? 'جاهز' : 'وضع الخلفية'}
+            <span className="text-slate-500 dark:text-slate-400">مراقب الخلفية</span>
+            <span className={bgStatus.firebaseMessagingConfigured || bgStatus.foregroundServiceRunning ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-amber-700 dark:text-amber-300'}>
+              {bgStatus.firebaseMessagingConfigured
+                ? 'دفع فوري (FCM/APNs)'
+                : bgStatus.foregroundServiceRunning
+                ? 'خدمة نشطة بالخلفية'
+                : 'فحص دوري بالخلفية'}
             </span>
           </div>
           <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">

@@ -150,7 +150,7 @@ public class BackgroundSyncJobService extends JobService {
             long now = System.currentTimeMillis();
             long lastUpdCheck = prefs.getLong(NativeUpdaterPlugin.PREF_LAST_UPDATE_CHECK_AT, 0L);
             String updateStatus = "upd:throttled";
-            if (now - lastUpdCheck >= 30L * 60L * 1000L || lastUpdCheck <= 0L) {
+            if (now - lastUpdCheck >= 15L * 60L * 1000L || lastUpdCheck <= 0L) {
                 prefs.edit().putLong(NativeUpdaterPlugin.PREF_LAST_UPDATE_CHECK_AT, now).apply();
                 updateStatus = checkAppUpdateBackground(context, prefs);
             }
@@ -167,18 +167,26 @@ public class BackgroundSyncJobService extends JobService {
 
     private static String checkAppUpdateBackground(Context context, SharedPreferences prefs) {
         try {
+            String apiOrigin = prefs.getString(NativeUpdaterPlugin.PREF_API_ORIGIN, "").trim();
             String repoSlug = NativeUpdaterPlugin.normalizeGithubSlug(
                 prefs.getString(
                     NativeUpdaterPlugin.PREF_GITHUB_REPO,
                     NativeUpdaterPlugin.DEFAULT_GITHUB_REPO
                 )
             );
-            if (repoSlug == null) return "upd:no_repo";
+            if (repoSlug == null && apiOrigin.isEmpty()) return "upd:no_repo";
 
-            String rawPayload = NativeUpdaterPlugin.fetchReleasePayloadFromGithub(repoSlug, 5000);
+            String rawPayload = NativeUpdaterPlugin.fetchReleasePayloadFromApiOrGithub(
+                apiOrigin,
+                repoSlug,
+                6000
+            );
             if (rawPayload == null || rawPayload.trim().isEmpty()) return "upd:no_release";
 
             JSONObject json = new JSONObject(rawPayload);
+            if (json.has("available") && !json.optBoolean("available", true)) {
+                return "upd:no_release";
+            }
             long remoteCode = extractVersionCodeFromPayload(json);
             if (remoteCode < 1L) return "upd:invalid_ver";
 
@@ -778,18 +786,26 @@ public class BackgroundSyncJobService extends JobService {
                 nextSnapshot.put("birthdayGreetingIds", nextBdayIds);
             }
 
-            if (alerts.isEmpty()) {
-                return "stu:ok:0";
-            }
-
             // Confirm user didn't sign out mid-sync before persisting nextSnapshot & notifying
             String currentStudentId = prefs.getString(NativeUpdaterPlugin.PREF_STUDENT_ID, "").trim();
             if (!studentId.equals(currentStudentId)) {
                 return "stu:signed_out";
             }
-            prefs.edit()
-                .putString(NativeUpdaterPlugin.PREF_SNAPSHOT_JSON, nextSnapshot.toString())
-                .apply();
+
+            boolean hasSuccessfulQuery =
+                noticeDocs != null ||
+                gradeDocs != null ||
+                (indSchedDocs != null && secSchedDocs != null) ||
+                imgsMap != null;
+            if (hasSuccessfulQuery) {
+                prefs.edit()
+                    .putString(NativeUpdaterPlugin.PREF_SNAPSHOT_JSON, nextSnapshot.toString())
+                    .apply();
+            }
+
+            if (alerts.isEmpty()) {
+                return hasSuccessfulQuery ? "stu:ok:0" : "stu:net_wait";
+            }
 
             int emitted = 0;
             for (PendingAlert alert : alerts) {
@@ -956,8 +972,8 @@ public class BackgroundSyncJobService extends JobService {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(20000);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
             conn.setRequestProperty("Authorization", "Bearer " + idToken);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 
@@ -1005,8 +1021,8 @@ public class BackgroundSyncJobService extends JobService {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
 
             String body =
@@ -1044,6 +1060,59 @@ public class BackgroundSyncJobService extends JobService {
         }
     }
 
+    public static void ensureAlertChannelsCreated(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            NotificationManager manager =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return;
+            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+
+            NotificationChannel alertsChannel = new NotificationChannel(
+                CHANNEL_ALERTS,
+                "تنبيهات بوابة المتفوقات",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            alertsChannel.setDescription(
+                "إشعارات منبثقة للدرجات والتبليغات والامتحانات والملفات والجداول والرسائل"
+            );
+            alertsChannel.enableVibration(true);
+            alertsChannel.setVibrationPattern(HEADS_UP_VIBRATE_PATTERN);
+            alertsChannel.enableLights(true);
+            alertsChannel.setShowBadge(true);
+            alertsChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            if (soundUri != null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+                alertsChannel.setSound(soundUri, attrs);
+            }
+            manager.createNotificationChannel(alertsChannel);
+
+            NotificationChannel updatesChannel = new NotificationChannel(
+                CHANNEL_UPDATES,
+                "تحديثات التطبيق",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            updatesChannel.setDescription("إشعارات منبثقة فور توفر إصدار أحدث للتطبيق");
+            updatesChannel.enableVibration(true);
+            updatesChannel.setVibrationPattern(HEADS_UP_VIBRATE_PATTERN);
+            updatesChannel.enableLights(true);
+            updatesChannel.setShowBadge(true);
+            updatesChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            if (soundUri != null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+                updatesChannel.setSound(soundUri, attrs);
+            }
+            manager.createNotificationChannel(updatesChannel);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static boolean postSystemNotification(
         Context context,
         String channelId,
@@ -1074,36 +1143,7 @@ public class BackgroundSyncJobService extends JobService {
 
             Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
             boolean isUpdate = "open_update".equals(action) || CHANNEL_UPDATES.equals(channelId);
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel channel = new NotificationChannel(
-                    channelId,
-                    channelName,
-                    NotificationManager.IMPORTANCE_HIGH
-                );
-                channel.setDescription(
-                    isUpdate
-                        ? "إشعارات منبثقة فور توفر إصدار أحدث للتطبيق"
-                        : "إشعارات منبثقة للدرجات والتبليغات والامتحانات والملفات والجداول والرسائل"
-                );
-                channel.enableVibration(true);
-                channel.setVibrationPattern(HEADS_UP_VIBRATE_PATTERN);
-                channel.enableLights(true);
-                channel.setShowBadge(true);
-                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                if (soundUri != null) {
-                    AudioAttributes audioAttrs = new AudioAttributes.Builder()
-                        .setUsage(
-                            isUpdate
-                                ? AudioAttributes.USAGE_NOTIFICATION
-                                : AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT
-                        )
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                    channel.setSound(soundUri, audioAttrs);
-                }
-                manager.createNotificationChannel(channel);
-            }
+            ensureAlertChannelsCreated(context);
 
             Intent launchIntent = new Intent(context, MainActivity.class);
             launchIntent.addFlags(

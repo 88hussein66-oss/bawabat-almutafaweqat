@@ -19,6 +19,7 @@ public class BootReceiver extends BroadcastReceiver {
         ) {
             BackgroundSyncJobService.schedulePeriodic(context);
             BackgroundSyncAlarmReceiver.scheduleNext(context, 30_000L);
+            NotificationSyncForegroundService.startSafely(context, false);
         }
     }
 }

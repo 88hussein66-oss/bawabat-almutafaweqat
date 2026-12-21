@@ -3216,6 +3216,7 @@ export function parseGithubReleasePayload(raw: unknown): GithubReleaseMetadata |
 export interface EffectiveReleaseResolutionInput {
   platform: 'android' | 'ios' | 'web';
   installedNativeVersionCode: number | null;
+  nativeInfoReady?: boolean;
   bundledReleaseCode: number;
   seenReleaseCode: number | null;
   publicConfig: Pick<
@@ -3246,6 +3247,16 @@ export interface EffectiveReleaseResolution {
   targetNativeVersionCode: number | null;
 }
 
+export function isAiStudioPreviewHostUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return /^ais-dev-[a-z0-9-]+\.(?:[a-z0-9-]+\.)*run\.app$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function resolveEffectiveReleaseUpdate(
   input: EffectiveReleaseResolutionInput
 ): EffectiveReleaseResolution {
@@ -3261,6 +3272,25 @@ export function resolveEffectiveReleaseUpdate(
     input.installedNativeVersionCode >= 1
       ? Math.floor(input.installedNativeVersionCode)
       : input.bundledReleaseCode;
+
+  // On native apps, wait until PackageManager reports the real installed versionCode
+  // so we never flash the Update dialog on launch when the newest version is already installed.
+  if (input.platform !== 'web' && input.nativeInfoReady === false) {
+    return {
+      hasUpdate: false,
+      hasBinaryUpdate: false,
+      hasDataUpdate: false,
+      nextVersionLabel: null,
+      releaseTitle: null,
+      releaseNotes: null,
+      apkUrl: null,
+      ipaUrl: null,
+      iosPlistUrl: null,
+      iosSigned: false,
+      nextBaselineCodeToPersist: null,
+      targetNativeVersionCode: null,
+    };
+  }
 
   const gh = input.githubRelease;
   const apkUrl =
@@ -3303,7 +3333,7 @@ export function resolveEffectiveReleaseUpdate(
 
   const hasBinaryUpdate = githubHasNewerBinary || cloudHasNewerPackage;
   const hasDataUpdate = cloudEval.hasUpdate;
-  // On native apps, ONLY show the app update banner when a strictly newer binary package exists.
+  // On native apps, ONLY show the app update dialog when a strictly newer binary package exists.
   // Never show an update prompt for the same version or when installed app is newer/equal.
   const hasUpdate = input.platform !== 'web' ? hasBinaryUpdate : cloudEval.hasUpdate;
 
@@ -3328,6 +3358,18 @@ export function resolveEffectiveReleaseUpdate(
     input.publicConfig.releaseNotes ||
     null;
 
+  const targetNativeVersionCode = githubHasNewerBinary
+    ? gh?.versionCode ?? null
+    : cloudHasNewerPackage
+    ? cloudEffectiveCode
+    : null;
+
+  // When native app is already up-to-date, persist installedCode so stale localStorage baselines never re-trigger prompts.
+  const nextBaselineCodeToPersist =
+    input.platform !== 'web' && !hasBinaryUpdate && (input.seenReleaseCode === null || input.seenReleaseCode < installedCode)
+      ? Math.max(installedCode, input.bundledReleaseCode)
+      : cloudEval.nextBaselineCodeToPersist;
+
   return {
     hasUpdate,
     hasBinaryUpdate,
@@ -3339,8 +3381,8 @@ export function resolveEffectiveReleaseUpdate(
     ipaUrl,
     iosPlistUrl,
     iosSigned,
-    nextBaselineCodeToPersist: cloudEval.nextBaselineCodeToPersist,
-    targetNativeVersionCode: githubHasNewerBinary ? gh?.versionCode ?? null : null,
+    nextBaselineCodeToPersist,
+    targetNativeVersionCode,
   };
 }
 

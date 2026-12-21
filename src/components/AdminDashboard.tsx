@@ -61,6 +61,7 @@ import {
   getPerformanceLevelLabel,
   isAllowedScheduleImageFile,
   isAllowedUploadFile,
+  isAiStudioPreviewHostUrl,
   isImageMimeType,
   parseGradeNumber,
   sanitizeContactLinks,
@@ -101,7 +102,7 @@ import {
 } from '../utils/nativeNotifications';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../firebase';
-import { resolveApiEndpointUrl } from '../utils/api';
+import { getBakedApiOrigin, resolveApiEndpointUrl } from '../utils/api';
 import {
   getBakedGithubRepoSlug,
   syncNativeBackgroundContext,
@@ -503,7 +504,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
       CANONICAL_GITHUB_REPO;
 
+    const apiOrigin = getBakedApiOrigin();
     void syncNativeBackgroundContext({
+      ...(apiOrigin ? { apiOrigin } : {}),
       githubRepo,
       apiKey: firebaseConfig.apiKey,
       projectId: firebaseConfig.projectId,
@@ -691,6 +694,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handlePublishOtaRelease = async (e: React.FormEvent) => {
     e.preventDefault();
     setOtaStatus(null);
+    if (isAiStudioPreviewHostUrl(otaApkUrl) || isAiStudioPreviewHostUrl(otaIosUrl)) {
+      setOtaStatus({
+        type: 'err',
+        text: 'لا يمكن نشر رابط معاينة AI Studio (ais-dev) لأنه محمي ويعيد 404 أو صفحة تسجيل دخول على الهواتف. استخدمي رابط إصدار عام (مثل GitHub Releases لمستودع عام Public) أو انشري التطبيق أولاً.',
+      });
+      return;
+    }
     setPublishingOta(true);
     try {
       const published = await publishPublicAppReleaseFirestore({
@@ -778,6 +788,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         sizeBytes: number;
         publishedAt: string;
         apkUrl: string;
+        publicReachable: boolean;
       }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', targetUrl, true);
@@ -810,6 +821,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               sizeBytes: Number(json.sizeBytes || file.size),
               publishedAt: String(json.publishedAt || new Date().toISOString()),
               apkUrl: json.apkUrl,
+              publicReachable: json.publicReachable === true,
             });
           } else {
             reject(
@@ -826,7 +838,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
 
       setApkUploadProgress(100);
-      setOtaApkUrl(uploadRes.apkUrl);
       setOtaVersionLabel(uploadRes.versionName);
       setUploadedPkgMeta({
         available: true,
@@ -836,6 +847,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         publishedAt: uploadRes.publishedAt,
         apkUrl: uploadRes.apkUrl,
       });
+
+      const isReachableByPhones =
+        uploadRes.publicReachable && !isAiStudioPreviewHostUrl(uploadRes.apkUrl);
+
+      if (!isReachableByPhones) {
+        setOtaStatus({
+          type: 'err',
+          text: `تم حفظ الحزمة (${uploadRes.versionName} · ${formatDownloadBytesLabel(uploadRes.sizeBytes)}) محلياً على بيئة المعاينة، لكن رابط المعاينة (ais-dev) محمي ولا يمكن للهواتف تنزيله (يعيد 404/صفحة دخول). لنشر الحزمة لكل المستخدمين دون 404: انشري التطبيق على الرابط العام أو اجعلي مستودع GitHub عاماً (Public) ثم ارفعي الإصدار.`,
+        });
+        return;
+      }
+
+      setOtaApkUrl(uploadRes.apkUrl);
 
       // Automatically notify all users via Firestore publicConfig so the in-app Download/Cancel dialog pops up immediately
       await publishPublicAppReleaseFirestore({
