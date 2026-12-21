@@ -12,11 +12,16 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.app.Notification;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -50,8 +55,10 @@ public class BackgroundSyncJobService extends JobService {
     public static final int JOB_ID = 94010;
     public static final int UPDATE_NOTIFICATION_ID = 94022;
     private static final int ALERT_NOTIFICATION_BASE_ID = 94100;
-    private static final String CHANNEL_ALERTS = "mutafawiqat_alerts";
-    private static final String CHANNEL_UPDATES = "mutafawiqat_updates";
+    public static final String CHANNEL_ALERTS = "mutafawiqat_alerts_v2";
+    public static final String CHANNEL_UPDATES = "mutafawiqat_updates_v2";
+    private static final long[] HEADS_UP_VIBRATE_PATTERN = new long[] {0L, 260L, 140L, 260L};
+    private static final AtomicBoolean SYNC_RUNNING = new AtomicBoolean(false);
 
     private final ExecutorService workerExecutor = Executors.newSingleThreadExecutor();
 
@@ -122,16 +129,35 @@ public class BackgroundSyncJobService extends JobService {
         super.onDestroy();
     }
 
-    private static void runSyncCycle(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(
-            NativeUpdaterPlugin.BG_PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        checkAppUpdateBackground(context, prefs);
-        checkStudentDataBackground(context, prefs);
+    public static void runSyncCycle(Context context) {
+        if (context == null) return;
+        if (!SYNC_RUNNING.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(
+                NativeUpdaterPlugin.BG_PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+            String updateStatus = checkAppUpdateBackground(context, prefs);
+            String dataStatus;
+            String role = prefs.getString(NativeUpdaterPlugin.PREF_ROLE, "student").trim();
+            if ("admin".equalsIgnoreCase(role)) {
+                dataStatus = checkAdminMessagesBackground(context, prefs);
+            } else {
+                dataStatus = checkStudentDataBackground(context, prefs);
+            }
+            prefs.edit()
+                .putLong(NativeUpdaterPlugin.PREF_LAST_BG_SYNC_AT, System.currentTimeMillis())
+                .putString(NativeUpdaterPlugin.PREF_LAST_BG_SYNC_STATUS, updateStatus + "|" + dataStatus)
+                .apply();
+        } catch (Throwable ignored) {
+        } finally {
+            SYNC_RUNNING.set(false);
+        }
     }
 
-    private static void checkAppUpdateBackground(Context context, SharedPreferences prefs) {
+    private static String checkAppUpdateBackground(Context context, SharedPreferences prefs) {
         try {
             String repoSlug = NativeUpdaterPlugin.normalizeGithubSlug(
                 prefs.getString(
@@ -139,14 +165,14 @@ public class BackgroundSyncJobService extends JobService {
                     NativeUpdaterPlugin.DEFAULT_GITHUB_REPO
                 )
             );
-            if (repoSlug == null) return;
+            if (repoSlug == null) return "upd:no_repo";
 
             String rawPayload = NativeUpdaterPlugin.fetchReleasePayloadFromGithub(repoSlug);
-            if (rawPayload == null || rawPayload.trim().isEmpty()) return;
+            if (rawPayload == null || rawPayload.trim().isEmpty()) return "upd:no_release";
 
             JSONObject json = new JSONObject(rawPayload);
             long remoteCode = extractVersionCodeFromPayload(json);
-            if (remoteCode < 1L) return;
+            if (remoteCode < 1L) return "upd:invalid_ver";
 
             PackageInfo pkgInfo = context.getPackageManager().getPackageInfo(
                 context.getPackageName(),
@@ -164,7 +190,7 @@ public class BackgroundSyncJobService extends JobService {
                 if (nm != null) {
                     nm.cancel(UPDATE_NOTIFICATION_ID);
                 }
-                return;
+                return "upd:up_to_date";
             }
 
             long lastNotified = prefs.getLong(
@@ -172,7 +198,7 @@ public class BackgroundSyncJobService extends JobService {
                 -1L
             );
             if (lastNotified == remoteCode) {
-                return;
+                return "upd:already_notified";
             }
 
             String versionName = json.optString("versionName", "").trim();
@@ -212,8 +238,11 @@ public class BackgroundSyncJobService extends JobService {
                 prefs.edit()
                     .putLong(NativeUpdaterPlugin.PREF_LAST_NOTIFIED_UPDATE_CODE, remoteCode)
                     .apply();
+                return "upd:notified:" + remoteCode;
             }
+            return "upd:perm_blocked";
         } catch (Throwable ignored) {
+            return "upd:error";
         }
     }
 
@@ -239,7 +268,109 @@ public class BackgroundSyncJobService extends JobService {
         return 0L;
     }
 
-    private static void checkStudentDataBackground(Context context, SharedPreferences prefs) {
+    private static String checkAdminMessagesBackground(Context context, SharedPreferences prefs) {
+        String apiKey = prefs.getString(NativeUpdaterPlugin.PREF_API_KEY, "").trim();
+        String projectId = prefs.getString(NativeUpdaterPlugin.PREF_PROJECT_ID, "").trim();
+        String dbId = prefs.getString(NativeUpdaterPlugin.PREF_DB_ID, "(default)").trim();
+        if (dbId.isEmpty()) dbId = "(default)";
+        String adminId = prefs.getString(NativeUpdaterPlugin.PREF_ADMIN_ID, "").trim();
+        String refreshToken = prefs.getString(NativeUpdaterPlugin.PREF_REFRESH_TOKEN, "").trim();
+        String snapshotJson = prefs.getString(NativeUpdaterPlugin.PREF_ADMIN_SNAPSHOT_JSON, "").trim();
+
+        if (apiKey.isEmpty() || projectId.isEmpty() || adminId.isEmpty() || refreshToken.isEmpty()) {
+            return "adm:no_ctx";
+        }
+        try {
+            TokenPair tokens = exchangeRefreshToken(apiKey, refreshToken);
+            if (tokens == null || tokens.idToken.isEmpty()) {
+                return "adm:token_fail";
+            }
+            if (!tokens.refreshToken.isEmpty() && !tokens.refreshToken.equals(refreshToken)) {
+                prefs.edit()
+                    .putString(NativeUpdaterPlugin.PREF_REFRESH_TOKEN, tokens.refreshToken)
+                    .apply();
+            }
+            String docsParent = "projects/" + projectId + "/databases/" + dbId + "/documents";
+            List<DocRow> msgDocs = runFirestoreQuery(
+                docsParent,
+                tokens.idToken,
+                buildCollectionQuery("directMessages", singleFilter("recipientAdminId", adminId), 200)
+            );
+            if (msgDocs == null) {
+                return "adm:query_fail";
+            }
+            Set<String> prevUnread = new HashSet<>();
+            boolean hasBaseline = false;
+            if (!snapshotJson.isEmpty()) {
+                JSONObject prev = new JSONObject(snapshotJson);
+                if (adminId.equals(prev.optString("adminId", ""))) {
+                    prevUnread = jsonArrayToSet(prev.optJSONArray("unreadStudentMessageIds"));
+                    hasBaseline = true;
+                }
+            }
+
+            JSONArray nextUnread = new JSONArray();
+            List<PendingAlert> alerts = new ArrayList<>();
+            for (DocRow m : msgDocs) {
+                String senderRole = getStrField(m.fields, "senderRole", "student");
+                boolean isReadByAdmin = getBoolField(m.fields, "isReadByAdmin", false);
+                if ("student".equals(senderRole) && !isReadByAdmin) {
+                    nextUnread.put(m.id);
+                    if (hasBaseline && !prevUnread.contains(m.id)) {
+                        String studentName = getStrField(m.fields, "studentFullName", "طالبة");
+                        String subject = getStrField(m.fields, "subject", "");
+                        String body = getStrField(m.fields, "body", "");
+                        if (body.length() > 90) body = body.substring(0, 90);
+                        String text = !subject.isEmpty()
+                            ? subject + " — " + body
+                            : (!body.isEmpty() ? body : "رسالة جديدة من الطالبة");
+                        alerts.add(
+                            new PendingAlert(
+                                "admin-msg:" + m.id,
+                                "messages",
+                                "رسالة جديدة من " + studentName,
+                                text
+                            )
+                        );
+                    }
+                }
+            }
+
+            JSONObject nextSnap = new JSONObject();
+            nextSnap.put("adminId", adminId);
+            nextSnap.put("unreadStudentMessageIds", nextUnread);
+            prefs.edit()
+                .putString(NativeUpdaterPlugin.PREF_ADMIN_SNAPSHOT_JSON, nextSnap.toString())
+                .apply();
+
+            if (!hasBaseline || alerts.isEmpty()) {
+                return "adm:ok:" + (hasBaseline ? "0" : "baseline");
+            }
+
+            int emitted = 0;
+            for (PendingAlert alert : alerts) {
+                int notifId = ALERT_NOTIFICATION_BASE_ID + Math.abs(alert.dedupeId.hashCode() % 10000);
+                postSystemNotification(
+                    context,
+                    CHANNEL_ALERTS,
+                    "تنبيهات بوابة المتفوقات",
+                    notifId,
+                    alert.title,
+                    alert.message,
+                    alert.targetTab,
+                    null,
+                    true
+                );
+                emitted++;
+                if (emitted >= 5) break;
+            }
+            return "adm:sent:" + emitted;
+        } catch (Throwable ignored) {
+            return "adm:error";
+        }
+    }
+
+    private static String checkStudentDataBackground(Context context, SharedPreferences prefs) {
         String apiKey = prefs.getString(NativeUpdaterPlugin.PREF_API_KEY, "").trim();
         String projectId = prefs.getString(NativeUpdaterPlugin.PREF_PROJECT_ID, "").trim();
         String dbId = prefs.getString(NativeUpdaterPlugin.PREF_DB_ID, "(default)").trim();
@@ -247,7 +378,8 @@ public class BackgroundSyncJobService extends JobService {
 
         String studentId = prefs.getString(NativeUpdaterPlugin.PREF_STUDENT_ID, "").trim();
         String studentUid = prefs.getString(NativeUpdaterPlugin.PREF_STUDENT_UID, "").trim();
-        String schoolId = prefs.getString(NativeUpdaterPlugin.PREF_SCHOOL_ID, "").trim();
+        String schoolId = prefs.getString(NativeUpdaterPlugin.PREF_SCHOOL_ID, "main_school").trim();
+        if (schoolId.isEmpty()) schoolId = "main_school";
         String gradeLevel = prefs.getString(NativeUpdaterPlugin.PREF_GRADE_LEVEL, "").trim();
         String section = prefs.getString(NativeUpdaterPlugin.PREF_SECTION, "").trim();
         String refreshToken = prefs.getString(NativeUpdaterPlugin.PREF_REFRESH_TOKEN, "").trim();
@@ -260,18 +392,18 @@ public class BackgroundSyncJobService extends JobService {
             refreshToken.isEmpty() ||
             snapshotJson.isEmpty()
         ) {
-            return;
+            return "stu:no_ctx";
         }
 
         try {
             JSONObject prevSnapshot = new JSONObject(snapshotJson);
             if (!studentId.equals(prevSnapshot.optString("studentId", ""))) {
-                return;
+                return "stu:id_mismatch";
             }
 
             TokenPair tokens = exchangeRefreshToken(apiKey, refreshToken);
             if (tokens == null || tokens.idToken.isEmpty()) {
-                return;
+                return "stu:token_fail";
             }
             if (!tokens.refreshToken.isEmpty() && !tokens.refreshToken.equals(refreshToken)) {
                 prefs.edit()
@@ -639,13 +771,13 @@ public class BackgroundSyncJobService extends JobService {
             }
 
             if (alerts.isEmpty()) {
-                return;
+                return "stu:ok:0";
             }
 
             // Confirm user didn't sign out mid-sync before persisting nextSnapshot & notifying
             String currentStudentId = prefs.getString(NativeUpdaterPlugin.PREF_STUDENT_ID, "").trim();
             if (!studentId.equals(currentStudentId)) {
-                return;
+                return "stu:signed_out";
             }
             prefs.edit()
                 .putString(NativeUpdaterPlugin.PREF_SNAPSHOT_JSON, nextSnapshot.toString())
@@ -668,7 +800,9 @@ public class BackgroundSyncJobService extends JobService {
                 emitted++;
                 if (emitted >= 5) break;
             }
+            return "stu:sent:" + emitted;
         } catch (Throwable ignored) {
+            return "stu:error";
         }
     }
 
@@ -902,7 +1036,7 @@ public class BackgroundSyncJobService extends JobService {
         }
     }
 
-    private static boolean postSystemNotification(
+    public static boolean postSystemNotification(
         Context context,
         String channelId,
         String channelName,
@@ -930,14 +1064,36 @@ public class BackgroundSyncJobService extends JobService {
                 return false;
             }
 
+            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            boolean isUpdate = "open_update".equals(action) || CHANNEL_UPDATES.equals(channelId);
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel channel = new NotificationChannel(
                     channelId,
                     channelName,
                     NotificationManager.IMPORTANCE_HIGH
                 );
+                channel.setDescription(
+                    isUpdate
+                        ? "إشعارات منبثقة فور توفر إصدار أحدث للتطبيق"
+                        : "إشعارات منبثقة للدرجات والتبليغات والامتحانات والملفات والجداول والرسائل"
+                );
                 channel.enableVibration(true);
+                channel.setVibrationPattern(HEADS_UP_VIBRATE_PATTERN);
                 channel.enableLights(true);
+                channel.setShowBadge(true);
+                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                if (soundUri != null) {
+                    AudioAttributes audioAttrs = new AudioAttributes.Builder()
+                        .setUsage(
+                            isUpdate
+                                ? AudioAttributes.USAGE_NOTIFICATION
+                                : AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT
+                        )
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    channel.setSound(soundUri, audioAttrs);
+                }
                 manager.createNotificationChannel(channel);
             }
 
@@ -966,14 +1122,26 @@ public class BackgroundSyncJobService extends JobService {
             );
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_notification)
                 .setContentTitle(title)
                 .setContentText(body)
+                .setTicker(title + ": " + body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(
+                    isUpdate
+                        ? NotificationCompat.CATEGORY_RECOMMENDATION
+                        : NotificationCompat.CATEGORY_MESSAGE
+                )
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVibrate(HEADS_UP_VIBRATE_PATTERN)
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
                 .setAutoCancel(autoCancel)
                 .setContentIntent(pendingIntent);
+            if (soundUri != null) {
+                builder.setSound(soundUri);
+            }
 
             manager.notify(notificationId, builder.build());
             return true;

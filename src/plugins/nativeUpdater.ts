@@ -42,6 +42,9 @@ export interface BackgroundSyncContextPayload {
   apiKey?: string;
   projectId?: string;
   firestoreDatabaseId?: string;
+  role?: 'student' | 'admin';
+  adminId?: string;
+  adminSnapshotJson?: string;
   studentId?: string;
   studentUid?: string;
   schoolId?: string;
@@ -49,6 +52,15 @@ export interface BackgroundSyncContextPayload {
   section?: string;
   refreshToken?: string;
   snapshotJson?: string;
+}
+
+export interface BackgroundSyncStatus {
+  platform: 'android' | 'ios' | 'web';
+  notificationsEnabled: boolean;
+  ignoringBatteryOptimizations: boolean;
+  firebaseMessagingConfigured: boolean;
+  lastBgSyncAt: number;
+  lastBgSyncStatus: string;
 }
 
 export interface PendingLaunchAction {
@@ -71,6 +83,16 @@ interface NativeUpdaterPluginInterface {
   clearUpdateNotification?(): Promise<{ ok: boolean }>;
   consumePendingLaunchAction?(): Promise<PendingLaunchAction>;
   isFirebaseMessagingConfigured?(): Promise<{ configured?: boolean }>;
+  getBackgroundSyncStatus?(): Promise<Partial<BackgroundSyncStatus>>;
+  requestIgnoreBatteryOptimizations?(): Promise<{ opened?: boolean; alreadyIgnoring?: boolean }>;
+  openAppNotificationSettings?(): Promise<{ opened?: boolean }>;
+  openOemAutostartSettings?(): Promise<{ opened?: boolean }>;
+  sendTestHeadsUpNotification?(): Promise<{ sent?: boolean }>;
+  runBackgroundCheckNow?(): Promise<{
+    ok?: boolean;
+    lastBgSyncAt?: number;
+    lastBgSyncStatus?: string;
+  }>;
   showLocalAlerts?(options: {
     alerts: Array<{
       id: string;
@@ -306,6 +328,97 @@ export async function showAndroidNativeLocalAlerts(
     }
   } catch {
     // fall back cleanly
+  }
+  return false;
+}
+
+export async function getNativeBackgroundSyncStatus(): Promise<BackgroundSyncStatus | null> {
+  try {
+    if (!Capacitor.isNativePlatform()) return null;
+    const rawPlatform = Capacitor.getPlatform();
+    const safePlatform: 'android' | 'ios' | 'web' =
+      rawPlatform === 'android' || rawPlatform === 'ios' ? rawPlatform : 'web';
+    if (typeof NativeUpdater.getBackgroundSyncStatus === 'function') {
+      const res = await NativeUpdater.getBackgroundSyncStatus();
+      return {
+        platform: safePlatform,
+        notificationsEnabled: Boolean(res?.notificationsEnabled),
+        ignoringBatteryOptimizations: Boolean(res?.ignoringBatteryOptimizations),
+        firebaseMessagingConfigured: Boolean(res?.firebaseMessagingConfigured),
+        lastBgSyncAt:
+          typeof res?.lastBgSyncAt === 'number' && Number.isFinite(res.lastBgSyncAt)
+            ? res.lastBgSyncAt
+            : 0,
+        lastBgSyncStatus: typeof res?.lastBgSyncStatus === 'string' ? res.lastBgSyncStatus : '',
+      };
+    }
+  } catch {
+    // ignore outside supported native runtime
+  }
+  return null;
+}
+
+export async function requestNativeIgnoreBatteryOptimizations(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (typeof NativeUpdater.requestIgnoreBatteryOptimizations === 'function') {
+      const res = await NativeUpdater.requestIgnoreBatteryOptimizations();
+      return Boolean(res?.opened || res?.alreadyIgnoring);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function openNativeAppNotificationSettings(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (typeof NativeUpdater.openAppNotificationSettings === 'function') {
+      const res = await NativeUpdater.openAppNotificationSettings();
+      return Boolean(res?.opened);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function openNativeOemAutostartSettings(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (typeof NativeUpdater.openOemAutostartSettings === 'function') {
+      const res = await NativeUpdater.openOemAutostartSettings();
+      return Boolean(res?.opened);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function sendNativeTestHeadsUpNotification(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (typeof NativeUpdater.sendTestHeadsUpNotification === 'function') {
+      const res = await NativeUpdater.sendTestHeadsUpNotification();
+      return Boolean(res?.sent);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function runNativeBackgroundCheckNow(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (typeof NativeUpdater.runBackgroundCheckNow === 'function') {
+      const res = await NativeUpdater.runBackgroundCheckNow();
+      return Boolean(res?.ok);
+    }
+  } catch {
+    // ignore
   }
   return false;
 }

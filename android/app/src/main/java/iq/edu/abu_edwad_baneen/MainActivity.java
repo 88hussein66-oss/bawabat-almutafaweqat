@@ -54,6 +54,16 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     }
 
     @Override
+    public void onStop() {
+        super.onStop();
+        try {
+            BackgroundSyncJobService.schedulePeriodic(getApplicationContext());
+            BackgroundSyncAlarmReceiver.scheduleNext(getApplicationContext(), 45_000L);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (

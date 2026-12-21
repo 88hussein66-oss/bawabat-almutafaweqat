@@ -3971,3 +3971,42 @@ export function buildPushTokenDocId(rawToken: string): string {
   return `pt_${sha256HexSync(`push:${clean}`).slice(0, 48)}`;
 }
 
+export interface AdminBackgroundMessageSnapshot {
+  adminId: string;
+  unreadStudentMessageIds: string[];
+}
+
+export function buildAdminBackgroundMessageSnapshot(
+  adminId: string,
+  messages: Array<Pick<DirectMessageItem, 'id' | 'recipientAdminId' | 'senderRole' | 'isReadByAdmin'>>
+): AdminBackgroundMessageSnapshot {
+  const cleanAdminId = adminId.trim();
+  if (!cleanAdminId) {
+    return { adminId: '', unreadStudentMessageIds: [] };
+  }
+  const seen = new Set<string>();
+  const unreadIds: string[] = [];
+  for (const msg of messages) {
+    if (
+      msg.id &&
+      msg.recipientAdminId === cleanAdminId &&
+      msg.senderRole === 'student' &&
+      !msg.isReadByAdmin &&
+      !seen.has(msg.id)
+    ) {
+      seen.add(msg.id);
+      unreadIds.push(msg.id);
+    }
+  }
+  unreadIds.sort();
+  return { adminId: cleanAdminId, unreadStudentMessageIds: unreadIds };
+}
+
+export function serializeAdminBackgroundMessageSnapshot(
+  adminId: string,
+  messages: Array<Pick<DirectMessageItem, 'id' | 'recipientAdminId' | 'senderRole' | 'isReadByAdmin'>>
+): string {
+  return JSON.stringify(buildAdminBackgroundMessageSnapshot(adminId, messages));
+}
+
+

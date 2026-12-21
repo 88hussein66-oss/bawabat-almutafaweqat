@@ -13,8 +13,8 @@ import {
 
 export type OsNotificationPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
-const DEFAULT_CHANNEL_ID = 'mutafawiqat_alerts';
-const UPDATES_CHANNEL_ID = 'mutafawiqat_updates';
+const DEFAULT_CHANNEL_ID = 'mutafawiqat_alerts_v2';
+const UPDATES_CHANNEL_ID = 'mutafawiqat_updates_v2';
 
 let nativeChannelsInitialized = false;
 let localNotificationIdSeq = Math.floor(Date.now() % 1000000);

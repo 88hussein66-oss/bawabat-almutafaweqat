@@ -62,6 +62,22 @@ jobs:
           npm run build
           npx cap sync android
 
+      - name: Inject optional Firebase FCM config (google-services.json)
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+            echo "$ANDROID_GOOGLE_SERVICES_JSON" | base64 --decode > android/app/google-services.json 2>/dev/null || true
+            if [ -s android/app/google-services.json ] && python3 -c "import json; json.load(open('android/app/google-services.json'))" 2>/dev/null; then
+              echo "Firebase google-services.json injected successfully (instant FCM enabled)."
+            else
+              echo "Warning: ANDROID_GOOGLE_SERVICES_JSON secret was not valid JSON; building with built-in background sync."
+              rm -f android/app/google-services.json
+            fi
+          else
+            echo "ANDROID_GOOGLE_SERVICES_JSON not set; building with built-in high-priority background sync."
+          fi
+
       - name: Build Android APK
         working-directory: android
         run: |
@@ -144,6 +160,22 @@ jobs:
       - name: Install CocoaPods dependencies
         working-directory: ios/App
         run: pod install || pod install --repo-update
+
+      - name: Inject optional Firebase APNs/FCM config (GoogleService-Info.plist)
+        env:
+          IOS_GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          if [ -n "$IOS_GOOGLE_SERVICE_INFO_PLIST" ]; then
+            echo "$IOS_GOOGLE_SERVICE_INFO_PLIST" | base64 --decode > ios/App/App/GoogleService-Info.plist 2>/dev/null || true
+            if [ -s ios/App/App/GoogleService-Info.plist ] && plutil -lint ios/App/App/GoogleService-Info.plist >/dev/null 2>&1; then
+              echo "Firebase GoogleService-Info.plist injected successfully."
+            else
+              echo "Warning: IOS_GOOGLE_SERVICE_INFO_PLIST secret was not a valid plist; continuing with built-in iOS background refresh."
+              rm -f ios/App/App/GoogleService-Info.plist
+            fi
+          else
+            echo "IOS_GOOGLE_SERVICE_INFO_PLIST not set; continuing with built-in iOS background refresh."
+          fi
 
       - name: Build & Package iOS IPA
         env:

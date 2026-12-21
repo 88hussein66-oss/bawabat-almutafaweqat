@@ -18,6 +18,7 @@ public class BootReceiver extends BroadcastReceiver {
             "android.intent.action.QUICKBOOT_POWERON".equals(action)
         ) {
             BackgroundSyncJobService.schedulePeriodic(context);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 30_000L);
         }
     }
 }

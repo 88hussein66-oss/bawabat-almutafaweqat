@@ -5,6 +5,7 @@ import {
   APP_PREPARED_BY_EN,
   APP_PREPARED_BY_STUDENT_EN,
   APP_SUPERVISOR_EN,
+  buildAdminBackgroundMessageSnapshot,
   buildGithubReleaseAssetUrls,
   buildPendingAppUpdateNotification,
   buildPushTokenDocId,
@@ -76,6 +77,7 @@ import {
   sanitizeUserFacingErrorMessage,
   sealEndpointUrl,
   sealTransportEnvelope,
+  serializeAdminBackgroundMessageSnapshot,
   serializeStudentNotificationSnapshot,
   sha256HexSync,
   sortExams,
@@ -2487,6 +2489,32 @@ test('parseGithubReleasePayload preserves proxy fallbackApkUrl when present', ()
   assert.equal(parsed.versionCode, 25);
   assert.match(parsed.fallbackApkUrl ?? '', /github\.com\/88hussein66-oss\/bawabat-almutafaweqat/);
 });
+
+test('buildAdminBackgroundMessageSnapshot filters strictly unread student messages for the target admin and sorts IDs stably', () => {
+  const messages = [
+    { id: 'm_z', recipientAdminId: 'adm_1', senderRole: 'student' as const, isReadByAdmin: false },
+    { id: 'm_a', recipientAdminId: 'adm_1', senderRole: 'student' as const, isReadByAdmin: false },
+    { id: 'm_a', recipientAdminId: 'adm_1', senderRole: 'student' as const, isReadByAdmin: false },
+    { id: 'm_read', recipientAdminId: 'adm_1', senderRole: 'student' as const, isReadByAdmin: true },
+    { id: 'm_admin', recipientAdminId: 'adm_1', senderRole: 'admin' as const, isReadByAdmin: false },
+    { id: 'm_other', recipientAdminId: 'adm_2', senderRole: 'student' as const, isReadByAdmin: false },
+  ];
+
+  const snapshot = buildAdminBackgroundMessageSnapshot(' adm_1 ', messages);
+  assert.deepEqual(snapshot, {
+    adminId: 'adm_1',
+    unreadStudentMessageIds: ['m_a', 'm_z'],
+  });
+  assert.equal(
+    serializeAdminBackgroundMessageSnapshot('adm_1', messages),
+    JSON.stringify({ adminId: 'adm_1', unreadStudentMessageIds: ['m_a', 'm_z'] })
+  );
+  assert.deepEqual(buildAdminBackgroundMessageSnapshot('', messages), {
+    adminId: '',
+    unreadStudentMessageIds: [],
+  });
+});
+
 
 
 

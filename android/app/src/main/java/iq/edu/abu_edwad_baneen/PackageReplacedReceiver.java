@@ -8,6 +8,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.app.Notification;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -18,7 +22,7 @@ import java.io.File;
  * right after an in-place APK update completes (similar to in-app updaters on Android).
  */
 public class PackageReplacedReceiver extends BroadcastReceiver {
-    private static final String CHANNEL_ID = "mutafawiqat_updates";
+    private static final String CHANNEL_ID = "mutafawiqat_updates_v2";
     private static final int NOTIFICATION_ID = 94021;
 
     @Override
@@ -52,6 +56,7 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
                 manager.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
             }
             BackgroundSyncJobService.schedulePeriodic(context);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 30_000L);
         } catch (Throwable ignored) {
         }
 
@@ -91,6 +96,9 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
                 return;
             }
 
+            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            long[] vibratePattern = new long[] {0L, 260L, 140L, 260L};
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
@@ -99,6 +107,16 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
                 );
                 channel.setDescription("إشعار اكتمال تحديث بوابة المتفوقات");
                 channel.enableVibration(true);
+                channel.setVibrationPattern(vibratePattern);
+                channel.enableLights(true);
+                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                if (soundUri != null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    channel.setSound(soundUri, attrs);
+                }
                 manager.createNotificationChannel(channel);
             }
 
@@ -114,13 +132,18 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
             );
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_notification)
                 .setContentTitle("تم تحديث بوابة المتفوقات")
                 .setContentText("اكتمل تثبيت الإصدار الجديد بنجاح. اضغطي هنا لفتح التطبيق.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVibrate(vibratePattern)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent);
+            if (soundUri != null) {
+                builder.setSound(soundUri);
+            }
 
             manager.notify(NOTIFICATION_ID, builder.build());
         } catch (Throwable ignored) {

@@ -1,5 +1,6 @@
 import UIKit
 import UserNotifications
+import BackgroundTasks
 import Capacitor
 #if canImport(GoogleSignIn)
 import GoogleSignIn
@@ -12,7 +13,32 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        application.setMinimumBackgroundFetchInterval(UIApplication.backgroundFetchIntervalMinimum)
+        if #available(iOS 13.0, *) {
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: NativeUpdaterPlugin.bgTaskIdentifier, using: nil) { task in
+                guard let refreshTask = task as? BGAppRefreshTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                NativeUpdaterPlugin.scheduleNextIosBackgroundRefresh()
+                let work = DispatchWorkItem {
+                    NativeUpdaterPlugin.runIosBackgroundSync { ok in
+                        refreshTask.setTaskCompleted(success: ok)
+                    }
+                }
+                refreshTask.expirationHandler = {
+                    work.cancel()
+                }
+                DispatchQueue.global(qos: .utility).async(execute: work)
+            }
+        }
         return true
+    }
+
+    func application(_ application: UIApplication, performFetchWithCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        NativeUpdaterPlugin.runIosBackgroundSync { ok in
+            completionHandler(ok ? .newData : .noData)
+        }
     }
 
     func userNotificationCenter(
@@ -50,7 +76,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        // Use this method to release shared resources, save user data, invalidate timers, and store enough application state information.
+        NativeUpdaterPlugin.scheduleNextIosBackgroundRefresh()
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
@@ -102,9 +128,16 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         CAPPluginMethod(name: "clearUpdateNotification", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "consumePendingLaunchAction", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isFirebaseMessagingConfigured", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "showLocalAlerts", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "showLocalAlerts", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getBackgroundSyncStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestIgnoreBatteryOptimizations", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openAppNotificationSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openOemAutostartSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sendTestHeadsUpNotification", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "runBackgroundCheckNow", returnType: CAPPluginReturnPromise)
     ]
 
+    static let bgTaskIdentifier = "iq.edu.abu_edwad_baneen.bgsync"
     private static let prefsSuite = "mutafawiqat_bg_prefs"
     private static let defaultGithubRepo = "88hussein66-oss/bawabat-almutafaweqat"
     private static let pendingLock = NSLock()
@@ -222,25 +255,43 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         } else if defaults.string(forKey: "githubRepo") == nil {
             defaults.set(Self.defaultGithubRepo, forKey: "githubRepo")
         }
-        if let studentId = call.getString("studentId")?.trimmingCharacters(in: .whitespacesAndNewlines), !studentId.isEmpty {
-            defaults.set(studentId, forKey: "studentId")
-            if let snapshot = call.getString("snapshotJson"), !snapshot.isEmpty {
-                defaults.set(snapshot, forKey: "snapshotJson")
-            }
+        Self.setIfNonEmpty(defaults, key: "apiKey", value: call.getString("apiKey"))
+        Self.setIfNonEmpty(defaults, key: "projectId", value: call.getString("projectId"))
+        Self.setIfNonEmpty(defaults, key: "firestoreDatabaseId", value: call.getString("firestoreDatabaseId"))
+        Self.setIfNonEmpty(defaults, key: "role", value: call.getString("role"))
+        Self.setIfNonEmpty(defaults, key: "adminId", value: call.getString("adminId"))
+        Self.setIfNonEmpty(defaults, key: "adminSnapshotJson", value: call.getString("adminSnapshotJson"))
+        Self.setIfNonEmpty(defaults, key: "studentId", value: call.getString("studentId"))
+        Self.setIfNonEmpty(defaults, key: "studentUid", value: call.getString("studentUid"))
+        Self.setIfNonEmpty(defaults, key: "schoolId", value: call.getString("schoolId"))
+        Self.setIfNonEmpty(defaults, key: "gradeLevel", value: call.getString("gradeLevel"))
+        Self.setIfNonEmpty(defaults, key: "section", value: call.getString("section"))
+        Self.setIfNonEmpty(defaults, key: "refreshToken", value: call.getString("refreshToken"))
+        Self.setIfNonEmpty(defaults, key: "snapshotJson", value: call.getString("snapshotJson"))
+        defaults.synchronize()
+        Self.scheduleNextIosBackgroundRefresh()
+        call.resolve(["ok": true])
+    }
+
+    private static func setIfNonEmpty(_ defaults: UserDefaults, key: String, value: String?) {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return
+        }
+        defaults.set(trimmed, forKey: key)
+    }
+
+    @objc func clearStudentBackgroundContext(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        for k in ["role", "studentId", "studentUid", "adminId", "schoolId", "gradeLevel", "section", "refreshToken", "snapshotJson", "adminSnapshotJson"] {
+            defaults.removeObject(forKey: k)
         }
         defaults.synchronize()
         call.resolve(["ok": true])
     }
 
-    @objc func clearStudentBackgroundContext(_ call: CAPPluginCall) {
-        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
-        defaults.removeObject(forKey: "studentId")
-        defaults.removeObject(forKey: "snapshotJson")
-        defaults.synchronize()
-        call.resolve(["ok": true])
-    }
-
     @objc func clearUpdateNotification(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        defaults.removeObject(forKey: "lastBgNotifiedVersionCode")
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["mutafawiqat_update_available"])
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["mutafawiqat_update_available"])
         call.resolve(["ok": true])
@@ -261,11 +312,432 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
     }
 
     @objc func isFirebaseMessagingConfigured(_ call: CAPPluginCall) {
-        call.resolve(["configured": true])
+        let hasPlist = Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil
+        call.resolve(["configured": hasPlist])
     }
 
     @objc func showLocalAlerts(_ call: CAPPluginCall) {
-        call.resolve(["shown": 0])
+        guard let alerts = call.getArray("alerts") as? [[String: Any]], !alerts.isEmpty else {
+            call.resolve(["shown": 0])
+            return
+        }
+        var shown = 0
+        for item in alerts.prefix(6) {
+            let id = (item["id"] as? String) ?? UUID().uuidString
+            let type = (item["type"] as? String) ?? "notice"
+            let title = ((item["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = ((item["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetTab = ((item["targetTab"] as? String) ?? "notices").trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty && message.isEmpty { continue }
+
+            let isUpdate = (type == "update")
+            let identifier = isUpdate ? "mutafawiqat_update_available" : "mtf_\(abs(id.hashValue))"
+            Self.postIosNotification(
+                identifier: identifier,
+                title: title.isEmpty ? "بوابة المتفوقات" : title,
+                body: message,
+                userInfo: isUpdate ? ["action": "open_update", "alertType": "update"] : ["targetTab": targetTab, "alertType": type]
+            )
+            shown += 1
+        }
+        call.resolve(["shown": shown])
+    }
+
+    @objc func getBackgroundSyncStatus(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let enabled = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            let hasPlist = Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil
+            call.resolve([
+                "notificationsEnabled": enabled,
+                "ignoringBatteryOptimizations": true,
+                "firebaseMessagingConfigured": hasPlist,
+                "lastBgSyncAt": defaults.double(forKey: "lastBgSyncAt"),
+                "lastBgSyncStatus": defaults.string(forKey: "lastBgSyncStatus") ?? "",
+                "isOemRestricted": false,
+                "manufacturer": "Apple"
+            ])
+        }
+    }
+
+    @objc func requestIgnoreBatteryOptimizations(_ call: CAPPluginCall) {
+        call.resolve(["opened": false, "alreadyIgnoring": true])
+    }
+
+    @objc func openAppNotificationSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if #available(iOS 16.0, *), let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    call.resolve(["opened": ok])
+                }
+            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    call.resolve(["opened": ok])
+                }
+            } else {
+                call.resolve(["opened": false])
+            }
+        }
+    }
+
+    @objc func openOemAutostartSettings(_ call: CAPPluginCall) {
+        openAppNotificationSettings(call)
+    }
+
+    @objc func sendTestHeadsUpNotification(_ call: CAPPluginCall) {
+        Self.postIosNotification(
+            identifier: "mutafawiqat_test_popup",
+            title: "اختبار الإشعار المنبثق — بوابة المتفوقات",
+            body: "إذا ظهر هذا التنبيه أعلى الشاشة مع الصوت، فالتنبيهات المنبثقة مفعلة بنجاح.",
+            userInfo: ["targetTab": "notices", "alertType": "notice"]
+        )
+        call.resolve(["sent": true])
+    }
+
+    @objc func runBackgroundCheckNow(_ call: CAPPluginCall) {
+        let defaults = UserDefaults(suiteName: Self.prefsSuite) ?? .standard
+        Self.runIosBackgroundSync { ok in
+            call.resolve([
+                "ok": ok,
+                "lastBgSyncAt": defaults.double(forKey: "lastBgSyncAt"),
+                "lastBgSyncStatus": defaults.string(forKey: "lastBgSyncStatus") ?? ""
+            ])
+        }
+    }
+
+    static func scheduleNextIosBackgroundRefresh() {
+        if #available(iOS 13.0, *) {
+            let request = BGAppRefreshTaskRequest(identifier: bgTaskIdentifier)
+            request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+            try? BGTaskScheduler.shared.submit(request)
+        }
+    }
+
+    static func postIosNotification(identifier: String, title: String, body: String, userInfo: [String: Any]) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.userInfo = userInfo
+        if #available(iOS 15.0, *) {
+            content.interruptionLevel = .timeSensitive
+        }
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.2, repeats: false)
+        let req = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    static func runIosBackgroundSync(completion: @escaping (Bool) -> Void) {
+        let defaults = UserDefaults(suiteName: prefsSuite) ?? .standard
+        let repoSlug = normalizeGithubSlug(defaults.string(forKey: "githubRepo")) ?? defaultGithubRepo
+        let group = DispatchGroup()
+        var updStatus = "upd:skip"
+        var dataStatus = "data:skip"
+
+        // 1. Check GitHub Releases for newer IPA
+        group.enter()
+        let cdnUrl = "https://github.com/\(repoSlug)/releases/latest/download/app-release.json"
+        if let url = URL(string: cdnUrl) {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            req.setValue("application/json, */*", forHTTPHeaderField: "Accept")
+            req.setValue("BawabatAlMutafaweqat-Updater/1.0 iOS", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { data, resp, _ in
+                defer { group.leave() }
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let data = data,
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    updStatus = "upd:no_release"
+                    return
+                }
+                let remoteCode = (obj["versionCode"] as? NSNumber)?.intValue ?? 0
+                let rawBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+                let installedCode = Int(rawBuild.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1
+                if remoteCode < 1 {
+                    updStatus = "upd:invalid"
+                    return
+                }
+                if installedCode >= remoteCode {
+                    defaults.removeObject(forKey: "lastBgNotifiedVersionCode")
+                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["mutafawiqat_update_available"])
+                    updStatus = "upd:up_to_date"
+                    return
+                }
+                if defaults.integer(forKey: "lastBgNotifiedVersionCode") == remoteCode {
+                    updStatus = "upd:already_notified"
+                    return
+                }
+                let verName = (obj["versionName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0.\(remoteCode)"
+                let title = (obj["releaseTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let notes = (obj["releaseNotes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalTitle = (title?.isEmpty == false ? title! : "يتوفر إصدار أحدث من بوابة المتفوقات") + " (\(verName))"
+                let finalNotes = notes?.isEmpty == false ? notes! : "افتحي التطبيق لتنزيل التحديث وتثبيته مباشرة."
+                postIosNotification(
+                    identifier: "mutafawiqat_update_available",
+                    title: finalTitle,
+                    body: finalNotes,
+                    userInfo: ["action": "open_update", "alertType": "update"]
+                )
+                defaults.set(remoteCode, forKey: "lastBgNotifiedVersionCode")
+                updStatus = "upd:notified:\(remoteCode)"
+            }.resume()
+        } else {
+            group.leave()
+        }
+
+        // 2. Check Firestore REST API for new student alerts or admin direct messages
+        let apiKey = defaults.string(forKey: "apiKey") ?? ""
+        let projectId = defaults.string(forKey: "projectId") ?? ""
+        let dbId = (defaults.string(forKey: "firestoreDatabaseId")?.isEmpty == false) ? defaults.string(forKey: "firestoreDatabaseId")! : "(default)"
+        let refreshToken = defaults.string(forKey: "refreshToken") ?? ""
+        let role = (defaults.string(forKey: "role") ?? "student").lowercased()
+        let studentId = defaults.string(forKey: "studentId") ?? ""
+        let adminId = defaults.string(forKey: "adminId") ?? ""
+
+        if !apiKey.isEmpty, !projectId.isEmpty, !refreshToken.isEmpty, (!studentId.isEmpty || !adminId.isEmpty) {
+            group.enter()
+            exchangeIosRefreshToken(apiKey: apiKey, refreshToken: refreshToken) { idToken, nextRefresh in
+                guard let idToken = idToken, !idToken.isEmpty else {
+                    dataStatus = "fs:token_fail"
+                    group.leave()
+                    return
+                }
+                if let nextRefresh = nextRefresh, !nextRefresh.isEmpty, nextRefresh != refreshToken {
+                    defaults.set(nextRefresh, forKey: "refreshToken")
+                }
+                let docsParent = "projects/\(projectId)/databases/\(dbId)/documents"
+                if role == "admin" && !adminId.isEmpty {
+                    queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "directMessages", field: "recipientAdminId", value: adminId) { rows in
+                        defer { group.leave() }
+                        guard let rows = rows else { dataStatus = "adm:query_fail"; return }
+                        var prevUnread = Set<String>()
+                        var hasBaseline = false
+                        if let rawSnap = defaults.string(forKey: "adminSnapshotJson"),
+                           let snapData = rawSnap.data(using: .utf8),
+                           let snap = (try? JSONSerialization.jsonObject(with: snapData)) as? [String: Any],
+                           (snap["adminId"] as? String) == adminId {
+                            hasBaseline = true
+                            prevUnread = Set((snap["unreadStudentMessageIds"] as? [String]) ?? [])
+                        }
+                        var nextUnread: [String] = []
+                        var sent = 0
+                        for row in rows {
+                            let sender = stringField(row.fields, "senderRole", "student")
+                            let read = boolField(row.fields, "isReadByAdmin", false)
+                            if sender == "student" && !read {
+                                nextUnread.append(row.id)
+                                if hasBaseline && !prevUnread.contains(row.id) && sent < 5 {
+                                    let sName = stringField(row.fields, "studentFullName", "طالبة")
+                                    let body = stringField(row.fields, "body", "رسالة جديدة من الطالبة")
+                                    postIosNotification(
+                                        identifier: "mtf_adm_msg_\(row.id)",
+                                        title: "رسالة جديدة من \(sName)",
+                                        body: String(body.prefix(100)),
+                                        userInfo: ["targetTab": "messages", "alertType": "message"]
+                                    )
+                                    sent += 1
+                                }
+                            }
+                        }
+                        let newSnap: [String: Any] = ["adminId": adminId, "unreadStudentMessageIds": nextUnread]
+                        if let jsonData = try? JSONSerialization.data(withJSONObject: newSnap),
+                           let jsonStr = String(data: jsonData, encoding: .utf8) {
+                            defaults.set(jsonStr, forKey: "adminSnapshotJson")
+                        }
+                        dataStatus = "adm:sent:\(sent)"
+                    }
+                } else if !studentId.isEmpty {
+                    checkIosStudentAlerts(defaults: defaults, docsParent: docsParent, idToken: idToken, studentId: studentId) { status in
+                        dataStatus = status
+                        group.leave()
+                    }
+                } else {
+                    group.leave()
+                }
+            }
+        }
+
+        group.notify(queue: .main) {
+            defaults.set(Date().timeIntervalSince1970 * 1000.0, forKey: "lastBgSyncAt")
+            defaults.set("\(updStatus)|\(dataStatus)", forKey: "lastBgSyncStatus")
+            defaults.synchronize()
+            completion(true)
+        }
+    }
+
+    private struct IosDocRow {
+        let id: String
+        let fields: [String: Any]
+    }
+
+    private static func exchangeIosRefreshToken(apiKey: String, refreshToken: String, completion: @escaping (String?, String?) -> Void) {
+        guard let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://securetoken.googleapis.com/v1/token?key=\(encodedKey)"),
+              let encodedTok = refreshToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            completion(nil, nil)
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = "grant_type=refresh_token&refresh_token=\(encodedTok)".data(using: .utf8)
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let data = data,
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                completion(nil, nil)
+                return
+            }
+            completion(obj["id_token"] as? String, obj["refresh_token"] as? String)
+        }.resume()
+    }
+
+    private static func queryIosFirestore(docsParent: String, idToken: String, collection: String, field: String, value: String, completion: @escaping ([IosDocRow]?) -> Void) {
+        guard let url = URL(string: "https://firestore.googleapis.com/v1/\(docsParent):runQuery") else {
+            completion(nil)
+            return
+        }
+        let bodyObj: [String: Any] = [
+            "structuredQuery": [
+                "from": [["collectionId": collection]],
+                "where": [
+                    "fieldFilter": [
+                        "field": ["fieldPath": field],
+                        "op": "EQUAL",
+                        "value": ["stringValue": value]
+                    ]
+                ],
+                "limit": 150
+            ]
+        ]
+        var req = URLRequest(url: url, timeoutInterval: 18)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let data = data,
+                  let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                completion(nil)
+                return
+            }
+            var result: [IosDocRow] = []
+            for row in rows {
+                guard let doc = row["document"] as? [String: Any],
+                      let name = doc["name"] as? String,
+                      let id = name.split(separator: "/").last.map(String.init) else { continue }
+                result.append(IosDocRow(id: id, fields: (doc["fields"] as? [String: Any]) ?? [:]))
+            }
+            completion(result)
+        }.resume()
+    }
+
+    private static func checkIosStudentAlerts(defaults: UserDefaults, docsParent: String, idToken: String, studentId: String, completion: @escaping (String) -> Void) {
+        guard let rawSnap = defaults.string(forKey: "snapshotJson"),
+              let snapData = rawSnap.data(using: .utf8),
+              var snap = (try? JSONSerialization.jsonObject(with: snapData)) as? [String: Any],
+              (snap["studentId"] as? String) == studentId else {
+            completion("stu:no_snap")
+            return
+        }
+        let inner = DispatchGroup()
+        var sentCount = 0
+
+        inner.enter()
+        queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "notices", field: "studentId", value: studentId) { rows in
+            defer { inner.leave() }
+            guard let rows = rows else { return }
+            let prevSet = Set((snap["unreadNoticeIds"] as? [String]) ?? [])
+            var nextIds: [String] = []
+            for row in rows {
+                if !boolField(row.fields, "isRead", false) && !boolField(row.fields, "hiddenByStudent", false) {
+                    nextIds.append(row.id)
+                    if !prevSet.contains(row.id) && sentCount < 5 {
+                        let title = stringField(row.fields, "title", "وصل تبليغ جديد إلى حسابكِ")
+                        postIosNotification(identifier: "mtf_notice_\(row.id)", title: "تبليغ جديد من الإدارة", body: title, userInfo: ["targetTab": "notices", "alertType": "notice"])
+                        sentCount += 1
+                    }
+                }
+            }
+            snap["unreadNoticeIds"] = nextIds
+        }
+
+        inner.enter()
+        queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "grades", field: "studentId", value: studentId) { rows in
+            defer { inner.leave() }
+            guard let rows = rows else { return }
+            let prevMap = (snap["gradeSignatures"] as? [String: String]) ?? [:]
+            var nextMap: [String: String] = [:]
+            for row in rows {
+                let subj = stringField(row.fields, "subject", "")
+                let score = numField(row.fields, "score", "0")
+                let maxScore = numField(row.fields, "maxScore", "100")
+                let term = stringField(row.fields, "term", "")
+                let note = stringField(row.fields, "teacherNote", "")
+                let updatedAt = tsField(row.fields, "updatedAt")
+                let sig = "\(subj)|\(score)|\(maxScore)|\(term)|\(note)|\(updatedAt)"
+                nextMap[row.id] = sig
+                if prevMap[row.id] != sig && sentCount < 5 {
+                    let isNew = (prevMap[row.id] == nil)
+                    postIosNotification(
+                        identifier: "mtf_grade_\(row.id)",
+                        title: isNew ? "تمت إضافة درجة جديدة" : "تم تحديث درجة دراسية",
+                        body: "\(subj) — \(score)/\(maxScore)",
+                        userInfo: ["targetTab": "grades", "alertType": "grade"]
+                    )
+                    sentCount += 1
+                }
+            }
+            snap["gradeSignatures"] = nextMap
+        }
+
+        inner.enter()
+        queryIosFirestore(docsParent: docsParent, idToken: idToken, collection: "directMessages", field: "studentId", value: studentId) { rows in
+            defer { inner.leave() }
+            guard let rows = rows else { return }
+            let prevSet = Set((snap["unreadMessageIds"] as? [String]) ?? [])
+            var nextIds: [String] = []
+            for row in rows {
+                if stringField(row.fields, "senderRole", "student") == "admin" && !boolField(row.fields, "isReadByStudent", false) && !boolField(row.fields, "hiddenByStudent", false) {
+                    nextIds.append(row.id)
+                    if !prevSet.contains(row.id) && sentCount < 5 {
+                        let body = stringField(row.fields, "body", "وصل رد جديد من الإدارة")
+                        postIosNotification(identifier: "mtf_msg_\(row.id)", title: "رد جديد من الإدارة", body: String(body.prefix(100)), userInfo: ["targetTab": "messages", "alertType": "message"])
+                        sentCount += 1
+                    }
+                }
+            }
+            snap["unreadMessageIds"] = nextIds
+        }
+
+        inner.notify(queue: .global(qos: .utility)) {
+            if sentCount > 0, let d = try? JSONSerialization.data(withJSONObject: snap), let s = String(data: d, encoding: .utf8) {
+                defaults.set(s, forKey: "snapshotJson")
+            }
+            completion("stu:sent:\(sentCount)")
+        }
+    }
+
+    private static func stringField(_ fields: [String: Any], _ key: String, _ fallback: String) -> String {
+        return ((fields[key] as? [String: Any])?["stringValue"] as? String) ?? fallback
+    }
+
+    private static func boolField(_ fields: [String: Any], _ key: String, _ fallback: Bool) -> Bool {
+        return ((fields[key] as? [String: Any])?["booleanValue"] as? Bool) ?? fallback
+    }
+
+    private static func numField(_ fields: [String: Any], _ key: String, _ fallback: String) -> String {
+        guard let f = fields[key] as? [String: Any] else { return fallback }
+        if let i = f["integerValue"] as? String { return i }
+        if let d = f["doubleValue"] as? NSNumber { return d.stringValue }
+        return fallback
+    }
+
+    private static func tsField(_ fields: [String: Any], _ key: String) -> String {
+        guard let f = fields[key] as? [String: Any] else { return "" }
+        if let t = f["timestampValue"] as? String { return t }
+        if let s = f["stringValue"] as? String { return s }
+        return ""
     }
 
     @objc func downloadAndInstallApk(_ call: CAPPluginCall) {

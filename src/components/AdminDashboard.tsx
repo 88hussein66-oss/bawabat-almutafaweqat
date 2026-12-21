@@ -64,6 +64,7 @@ import {
   parseGradeNumber,
   sanitizeContactLinks,
   sanitizeUserFacingErrorMessage,
+  serializeAdminBackgroundMessageSnapshot,
   sortWeeklySchedule,
   summarizeStudentLevels,
   validateDirectMessageInput,
@@ -97,7 +98,12 @@ import {
   requestOsNotificationPermission,
   showOsLocalNotifications,
 } from '../utils/nativeNotifications';
-import { getBakedGithubRepoSlug } from '../plugins/nativeUpdater';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from '../firebase';
+import {
+  getBakedGithubRepoSlug,
+  syncNativeBackgroundContext,
+} from '../plugins/nativeUpdater';
 import {
   type AdminLiveSnapshotState,
   type DirectMessageAttachmentPayload,
@@ -471,6 +477,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       cleanupPush?.();
     };
   }, [adminId]);
+
+  const lastSyncedAdminSnapshotRef = useRef<string>('');
+  useEffect(() => {
+    if (!adminId || loadingMessages || !isNativeNotificationPlatform()) return;
+    const serialized = serializeAdminBackgroundMessageSnapshot(adminId, adminMessages);
+    if (serialized === lastSyncedAdminSnapshotRef.current) return;
+    lastSyncedAdminSnapshotRef.current = serialized;
+
+    const githubRepo =
+      getBakedGithubRepoSlug() ||
+      extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) ||
+      CANONICAL_GITHUB_REPO;
+
+    void syncNativeBackgroundContext({
+      githubRepo,
+      apiKey: firebaseConfig.apiKey,
+      projectId: firebaseConfig.projectId,
+      firestoreDatabaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+      role: 'admin',
+      adminId,
+      refreshToken: auth.currentUser?.refreshToken || '',
+      adminSnapshotJson: serialized,
+    });
+  }, [
+    adminId,
+    adminMessages,
+    loadingMessages,
+    publicConfig.apkDownloadUrl,
+    publicConfig.iosDownloadUrl,
+  ]);
 
   useEffect(() => {
     setLoadingList(true);
@@ -4458,7 +4494,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <AdminAppIconCard />
 
                 {/* Device Push Notification Activation & Firebase Certificate Checklist */}
-                <AdminPushNotificationsCard adminId={adminId} />
+                <AdminPushNotificationsCard
+                  adminId={adminId}
+                  githubRepo={otaGithubRepo || getBakedGithubRepoSlug() || CANONICAL_GITHUB_REPO}
+                />
 
                 {/* Editable Supervisor & Student Credits + Social Links (Telegram, Facebook, WhatsApp) */}
                 <form

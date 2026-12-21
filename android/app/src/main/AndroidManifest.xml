@@ -53,6 +53,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".BackgroundSyncAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="iq.edu.abu_edwad_baneen.ACTION_BG_SYNC" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".BackgroundSyncJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
@@ -60,10 +68,10 @@
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="mutafawiqat_alerts" />
+            android:value="mutafawiqat_alerts_v2" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
-            android:resource="@mipmap/ic_launcher" />
+            android:resource="@drawable/ic_stat_notification" />
     </application>
 
     <!-- Permissions -->
@@ -71,6 +79,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 </manifest>

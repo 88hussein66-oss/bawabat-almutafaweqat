@@ -1,6 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, BellRing, CheckCircle2, ShieldAlert } from 'lucide-react';
+import {
+  BatteryCharging,
+  Bell,
+  BellRing,
+  CheckCircle2,
+  RefreshCw,
+  Settings2,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { saveDevicePushTokenFirestore } from '../services/firestoreSchool';
+import {
+  type BackgroundSyncStatus,
+  fetchLatestGithubRelease,
+  getBakedGithubRepoSlug,
+  getNativeBackgroundSyncStatus,
+  openNativeAppNotificationSettings,
+  openNativeOemAutostartSettings,
+  requestNativeIgnoreBatteryOptimizations,
+  runNativeBackgroundCheckNow,
+  sendNativeTestHeadsUpNotification,
+} from '../plugins/nativeUpdater';
+import {
+  CANONICAL_GITHUB_REPO,
+  buildGithubReleaseAssetUrls,
+} from '../utils/schoolLogic';
 import {
   type OsNotificationPermissionState,
   ensureOsNotificationChannel,
@@ -12,34 +37,57 @@ import {
 
 interface AdminPushNotificationsCardProps {
   adminId: string;
+  githubRepo?: string;
 }
 
 export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProps> = ({
   adminId,
+  githubRepo,
 }) => {
   const [permission, setPermission] = useState<OsNotificationPermissionState>('prompt');
+  const [bgStatus, setBgStatus] = useState<BackgroundSyncStatus | null>(null);
   const [activating, setActivating] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [testingPopup, setTestingPopup] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const syncPermission = useCallback(async () => {
+  const isNative = isNativeNotificationPlatform();
+  const nativePlatform = (() => {
+    try {
+      return Capacitor.getPlatform();
+    } catch {
+      return 'web';
+    }
+  })();
+  const isAndroidNative = isNative && nativePlatform === 'android';
+
+  const syncStatus = useCallback(async () => {
     const state = await getOsNotificationPermissionState();
     setPermission(state);
+    if (isNative) {
+      const status = await getNativeBackgroundSyncStatus();
+      setBgStatus(status);
+    }
     return state;
-  }, []);
+  }, [isNative]);
 
   useEffect(() => {
-    void syncPermission();
+    void syncStatus();
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        void syncPermission();
+        void syncStatus();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [syncPermission]);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [syncStatus]);
 
   useEffect(() => {
-    if (permission !== 'granted' || !isNativeNotificationPlatform() || !adminId) {
+    if (permission !== 'granted' || !isNative || !adminId) {
       return;
     }
     let cleanup: (() => void) | undefined;
@@ -58,7 +106,7 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
     return () => {
       cleanup?.();
     };
-  }, [adminId, permission]);
+  }, [adminId, isNative, permission]);
 
   const handleActivate = async () => {
     setActivating(true);
@@ -69,7 +117,7 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
       setPermission(next);
 
       if (next === 'granted') {
-        if (isNativeNotificationPlatform() && adminId) {
+        if (isNative && adminId) {
           await registerDevicePushNotifications({
             onToken: async (token, platform) => {
               await saveDevicePushTokenFirestore({
@@ -81,14 +129,15 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
             },
           });
         }
+        await syncStatus();
         setFeedback({
           type: 'ok',
-          text: 'تم تفعيل إذن الإشعارات لهذا الجهاز وربط تسجيل التنبيهات الفورية بنجاح.',
+          text: 'تم تفعيل إذن الإشعارات المنبثقة لهذا الجهاز وربط التنبيهات بنجاح.',
         });
       } else if (next === 'denied') {
         setFeedback({
           type: 'err',
-          text: 'تم حظر الإشعارات من إعدادات الجهاز. يرجى السماح بها يدوياً من إعدادات التطبيق في الهاتف أو المتصفح.',
+          text: 'الإشعارات محظورة من إعدادات الجهاز. اضغطي على "إعدادات النوافذ المنبثقة" للسماح بها يدوياً.',
         });
       } else if (next === 'unsupported') {
         setFeedback({
@@ -103,6 +152,99 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
       });
     } finally {
       setActivating(false);
+    }
+  };
+
+  const handleRequestBatteryExemption = async () => {
+    setFeedback(null);
+    const ok = await requestNativeIgnoreBatteryOptimizations();
+    if (ok) {
+      setFeedback({
+        type: 'ok',
+        text: 'تم فتح إعداد البطارية. اختاري "بلا قيود / عدم التحسين" لضمان وصول الإشعارات عند إغلاق التطبيق.',
+      });
+      window.setTimeout(() => void syncStatus(), 1200);
+    } else {
+      setFeedback({
+        type: 'err',
+        text: 'تعذر فتح إعداد البطارية تلقائياً. افتحي إعدادات الهاتف > التطبيقات > بوابة المتفوقات > البطارية > بلا قيود.',
+      });
+    }
+  };
+
+  const handleOpenAutostartOrNotifSettings = async () => {
+    setFeedback(null);
+    if (isAndroidNative) {
+      const openedAuto = await openNativeOemAutostartSettings();
+      if (openedAuto) {
+        setFeedback({
+          type: 'ok',
+          text: 'تم فتح إعداد التشغيل التلقائي. فعّلي التشغيل التلقائي والسماح بالنوافذ المنبثقة لتطبيق بوابة المتفوقات.',
+        });
+        return;
+      }
+    }
+    const openedNotif = await openNativeAppNotificationSettings();
+    if (openedNotif) {
+      setFeedback({
+        type: 'ok',
+        text: 'تم فتح إعدادات إشعارات التطبيق. تأكدي من تفعيل "الإشعارات العائمة / المنبثقة" والصوت.',
+      });
+    } else {
+      setFeedback({
+        type: 'err',
+        text: 'افتحي إعدادات الجهاز > التطبيقات > بوابة المتفوقات > الإشعارات لتفعيل النوافذ المنبثقة.',
+      });
+    }
+  };
+
+  const handleSendTestPopup = async () => {
+    setTestingPopup(true);
+    setFeedback(null);
+    try {
+      const ok = await sendNativeTestHeadsUpNotification();
+      if (ok) {
+        setFeedback({
+          type: 'ok',
+          text: 'تم إرسال إشعار منبثق تجريبي. أغلقي التطبيق أو ارجعي للشاشة الرئيسية لمشاهدته أعلى الشاشة.',
+        });
+      } else {
+        setFeedback({
+          type: 'err',
+          text: 'تأكدي من تفعيل إذن الإشعارات أولاً ثم أعيدي المحاولة.',
+        });
+      }
+    } finally {
+      setTestingPopup(false);
+    }
+  };
+
+  const handleCheckGithubUpdate = async () => {
+    setCheckingUpdate(true);
+    setFeedback(null);
+    try {
+      const repoSlug = githubRepo?.trim() || getBakedGithubRepoSlug() || CANONICAL_GITHUB_REPO;
+      const urls = buildGithubReleaseAssetUrls(repoSlug);
+      const [release] = await Promise.all([
+        fetchLatestGithubRelease(urls),
+        isNative ? runNativeBackgroundCheckNow() : Promise.resolve(false),
+      ]);
+      if (release) {
+        setFeedback({
+          type: 'ok',
+          text: `تم الفحص من GitHub بنجاح — أحدث إصدار متاح: ${release.versionName || release.versionCode}. إذا كان أحدث من المثبت فسيظهر زر التنزيل مباشرة داخل التطبيق.`,
+        });
+      } else {
+        setFeedback({
+          type: 'err',
+          text: 'تعذر العثور على إصدار منشور في المستودع حالياً أو لا يوجد اتصال بالإنترنت.',
+        });
+      }
+      if (isNative) {
+        window.setTimeout(() => void syncStatus(), 1000);
+      }
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -131,6 +273,14 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
     }
   })();
 
+  const formattedLastSync =
+    bgStatus && bgStatus.lastBgSyncAt > 0
+      ? new Date(bgStatus.lastBgSyncAt).toLocaleTimeString('ar-IQ', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : null;
+
   return (
     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/85 dark:bg-slate-800/50 space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -140,10 +290,10 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
           </div>
           <div>
             <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100">
-              تفعيل الإشعارات الفورية والتنبيهات عند إغلاق التطبيق
+              تفعيل الإشعارات المنبثقة والتحديثات المباشرة (أندرويد وآيفون)
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-              تفعيل إذن التنبيهات لاستقبال إشعارات الدرجات والتبليغات والامتحانات والملفات والجداول والرسائل وتحديثات التطبيق تلقائياً.
+              تظهر إشعارات الدرجات والتبليغات والرسائل وتحديثات حزم GitHub أعلى الشاشة بصوت واهتزاز حتى عند إغلاق التطبيق.
             </p>
           </div>
         </div>
@@ -152,19 +302,90 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
         </span>
       </div>
 
+      {isNative && bgStatus && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+          <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
+            <span className="text-slate-500 dark:text-slate-400">استثناء البطارية</span>
+            <span className={bgStatus.ignoringBatteryOptimizations || !isAndroidNative ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-amber-700 dark:text-amber-300'}>
+              {!isAndroidNative
+                ? 'مدار بالنظام'
+                : bgStatus.ignoringBatteryOptimizations
+                ? 'مفعّل'
+                : 'مقيد'}
+            </span>
+          </div>
+          <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
+            <span className="text-slate-500 dark:text-slate-400">FCM / APNs</span>
+            <span className={bgStatus.firebaseMessagingConfigured ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-amber-700 dark:text-amber-300'}>
+              {bgStatus.firebaseMessagingConfigured ? 'جاهز' : 'وضع الخلفية'}
+            </span>
+          </div>
+          <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
+            <span className="text-slate-500 dark:text-slate-400">آخر فحص خلفية</span>
+            <span className="font-bold text-slate-800 dark:text-slate-200">
+              {formattedLastSync || 'قيد الانتظار'}
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={handleActivate}
           disabled={activating || permission === 'unsupported'}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer"
         >
-          <Bell className="w-4 h-4" />
+          <Bell className="w-3.5 h-3.5" />
           {activating
             ? 'جاري التفعيل...'
             : permission === 'granted'
             ? 'تحديث تسجيل الإشعارات'
-            : 'تفعيل الإشعارات على هذا الجهاز'}
+            : 'تفعيل الإشعارات'}
+        </button>
+
+        {isAndroidNative && (
+          <button
+            type="button"
+            onClick={handleRequestBatteryExemption}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer"
+          >
+            <BatteryCharging className="w-3.5 h-3.5" />
+            <span>استثناء البطارية (شاومي/سامسونج)</span>
+          </button>
+        )}
+
+        {isNative && (
+          <>
+            <button
+              type="button"
+              onClick={handleOpenAutostartOrNotifSettings}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span>{isAndroidNative ? 'التشغيل التلقائي والنوافذ المنبثقة' : 'إعدادات النوافذ المنبثقة'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSendTestPopup}
+              disabled={testingPopup}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{testingPopup ? 'جاري الإرسال...' : 'إرسال إشعار منبثق تجريبي'}</span>
+            </button>
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={handleCheckGithubUpdate}
+          disabled={checkingUpdate}
+          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-950/60 text-sky-900 dark:text-sky-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+          <span>{checkingUpdate ? 'جاري الفحص...' : 'التحقق من تحديث GitHub الآن'}</span>
         </button>
       </div>
 
@@ -187,11 +408,17 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
 
       <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
         <p className="font-extrabold text-slate-900 dark:text-slate-100">
-          آلية التنبيهات أثناء إغلاق التطبيق:
+          مهم جداً لوصول الإشعارات المنبثقة بسرعة مثل واتساب وماسنجر:
         </p>
-        <p>1. على أندرويد: يعمل فاحص الخلفية المدمج تلقائياً دون أي كلفة إضافية لفحص الدرجات والتبليغات والامتحانات والملفات وتحديثات GitHub وإظهار إشعارات منبثقة حتى عند إغلاق التطبيق.</p>
-        <p>2. للإرسال اللحظي الفوري عبر FCM: أضف <span dir="ltr" className="font-mono font-bold">google-services.json</span> لمجلد أندرويد ومفتاح <span dir="ltr" className="font-mono font-bold">APNs (.p8)</span> للآيفون في لوحة Firebase.</p>
+        <p>1. على هواتف شاومي (MIUI) وسامسونج: فعّلي "استثناء البطارية" و"التشغيل التلقائي" أعلاه كي لا يوقف النظام فحص الخلفية بعد إغلاق التطبيق.</p>
+        <p>
+          2. للتسليم الفوري خلال ثانية واحدة حتى مع إيقاف التطبيق قسرياً: أضيفي <span dir="ltr" className="font-mono font-bold">ANDROID_GOOGLE_SERVICES_JSON</span> و<span dir="ltr" className="font-mono font-bold">IOS_GOOGLE_SERVICE_INFO_PLIST</span> في GitHub Secrets، ويدمجهما البناء التلقائي دون أي تعديل يدوي.
+        </p>
+        <p>
+          3. للتثبيت المباشر لحزمة الآيفون (.ipa) عبر رابط <span dir="ltr" className="font-mono font-bold">itms-services</span> داخل التطبيق: أضيفي <span dir="ltr" className="font-mono font-bold">APPLE_CERT_P12_BASE64</span> و<span dir="ltr" className="font-mono font-bold">APPLE_PROVISIONING_PROFILE_BASE64</span> و<span dir="ltr" className="font-mono font-bold">APPLE_TEAM_ID</span> في GitHub Secrets.
+        </p>
       </div>
     </div>
   );
 };
+

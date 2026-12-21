@@ -115,7 +115,16 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../firebase';
 import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
-import { getBakedGithubRepoSlug, syncNativeBackgroundContext } from '../plugins/nativeUpdater';
+import {
+  type BackgroundSyncStatus,
+  getBakedGithubRepoSlug,
+  getNativeBackgroundSyncStatus,
+  openNativeAppNotificationSettings,
+  openNativeOemAutostartSettings,
+  requestNativeIgnoreBatteryOptimizations,
+  sendNativeTestHeadsUpNotification,
+  syncNativeBackgroundContext,
+} from '../plugins/nativeUpdater';
 import { apiFetch } from '../utils/api';
 import { useLanguage } from '../hooks/useLanguage';
 import {
@@ -261,6 +270,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [optimisticReadNoticeIds, setOptimisticReadNoticeIds] = useState<Set<string>>(() => new Set());
   const [optimisticHiddenNoticeIds, setOptimisticHiddenNoticeIds] = useState<Set<string>>(() => new Set());
   const [osNotifPermission, setOsNotifPermission] = useState<OsNotificationPermissionState>('unsupported');
+  const [bgSyncStatus, setBgSyncStatus] = useState<BackgroundSyncStatus | null>(null);
+  const [notifActionMsg, setNotifActionMsg] = useState<string | null>(null);
   const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
   const autoRequestedNotifRef = useRef(false);
   const [confirmDeleteMsgAction, setConfirmDeleteMsgAction] = useState<{
@@ -364,6 +375,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         const requested = await requestOsNotificationPermission();
         if (active) setOsNotifPermission(requested);
       }
+
+      if (isNativeNotificationPlatform()) {
+        const status = await getNativeBackgroundSyncStatus();
+        if (active) setBgSyncStatus(status);
+      }
     };
 
     void refreshAndMaybePrompt();
@@ -373,6 +389,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         void getOsNotificationPermissionState().then((perm) => {
           if (active) setOsNotifPermission(perm);
         });
+        if (isNativeNotificationPlatform()) {
+          void getNativeBackgroundSyncStatus().then((status) => {
+            if (active) setBgSyncStatus(status);
+          });
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibilityRefresh);
@@ -471,6 +492,47 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const handleEnableOsNotifications = useCallback(async () => {
     const next = await requestOsNotificationPermission();
     setOsNotifPermission(next);
+    if (isNativeNotificationPlatform()) {
+      const status = await getNativeBackgroundSyncStatus();
+      setBgSyncStatus(status);
+    }
+  }, []);
+
+  const handleStudentBatteryExemption = useCallback(async () => {
+    setNotifActionMsg(null);
+    const ok = await requestNativeIgnoreBatteryOptimizations();
+    setNotifActionMsg(
+      ok
+        ? 'تم فتح إعداد البطارية — اختاري "بلا قيود" لضمان وصول الإشعارات أثناء إغلاق التطبيق.'
+        : 'افتحي إعدادات الهاتف > التطبيقات > بوابة المتفوقات > البطارية > بلا قيود.'
+    );
+    window.setTimeout(() => {
+      void getNativeBackgroundSyncStatus().then((s) => setBgSyncStatus(s));
+    }, 1200);
+  }, []);
+
+  const handleStudentAutostartSettings = useCallback(async () => {
+    setNotifActionMsg(null);
+    const openedAuto = await openNativeOemAutostartSettings();
+    if (openedAuto) {
+      setNotifActionMsg('فعّلي التشغيل التلقائي والسماح بالنوافذ المنبثقة لبوابة المتفوقات.');
+      return;
+    }
+    const openedNotif = await openNativeAppNotificationSettings();
+    setNotifActionMsg(
+      openedNotif
+        ? 'تأكدي من تفعيل "الإشعارات المنبثقة / العائمة" والصوت.'
+        : 'افتحي إعدادات الجهاز > التطبيقات > بوابة المتفوقات > الإشعارات.'
+    );
+  }, []);
+
+  const handleStudentTestPopup = useCallback(async () => {
+    const ok = await sendNativeTestHeadsUpNotification();
+    setNotifActionMsg(
+      ok
+        ? 'تم إرسال إشعار منبثق تجريبي — ارجعي للشاشة الرئيسية لمشاهدته.'
+        : 'تأكدي من تفعيل إذن الإشعارات أولاً.'
+    );
   }, []);
 
   useEffect(() => {
@@ -538,9 +600,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       apiKey: firebaseConfig.apiKey,
       projectId: firebaseConfig.projectId,
       firestoreDatabaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+      role: 'student',
       studentId: portal.student.id,
       studentUid: auth.currentUser?.uid || '',
-      schoolId: portal.student.schoolId || undefined,
+      schoolId: portal.student.schoolId || 'main_school',
       gradeLevel: portal.student.gradeLevel,
       section: portal.student.section,
       refreshToken: auth.currentUser?.refreshToken || '',
@@ -1583,21 +1646,31 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         {/* Main Content Area */}
         <main className="lg:col-span-9 space-y-5">
           {!notifBannerDismissed &&
-            (osNotifPermission === 'prompt' || osNotifPermission === 'denied') && (
+            (osNotifPermission === 'prompt' ||
+              osNotifPermission === 'denied' ||
+              (bgSyncStatus?.platform === 'android' &&
+                !bgSyncStatus.ignoringBatteryOptimizations)) && (
               <div
                 role="region"
                 aria-label="إذن الإشعارات"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 dark:border-sky-900 bg-sky-50/90 dark:bg-sky-950/40 px-4 py-3 text-xs sm:text-sm"
+                className="flex flex-col gap-2.5 rounded-2xl border border-sky-200 dark:border-sky-900 bg-sky-50/90 dark:bg-sky-950/40 px-4 py-3 text-xs sm:text-sm"
               >
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <Bell className="w-4 h-4 text-[#0F4C81] dark:text-sky-400 shrink-0 mt-0.5" />
                   <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
                     {osNotifPermission === 'prompt'
                       ? 'فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة حتى خارج التطبيق عند إضافة أو تعديل الدرجات والامتحانات والملفات والجداول والرسائل والتحديثات.'
-                      : 'الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والامتحانات والتبليغات والتحديثات.'}
+                      : osNotifPermission === 'denied'
+                      ? 'الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والامتحانات والتبليغات والتحديثات.'
+                      : 'لضمان وصول الإشعارات المنبثقة حتى عند إغلاق التطبيق (خصوصاً هواتف شاومي وسامسونج)، ألغِي تقييد البطارية وفعّلي التشغيل التلقائي.'}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                {notifActionMsg && (
+                  <p className="text-[11px] font-semibold text-sky-900 dark:text-sky-200 bg-white/70 dark:bg-slate-900/50 border border-sky-200/70 dark:border-sky-800/70 rounded-lg px-2.5 py-1.5">
+                    {notifActionMsg}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
                   {osNotifPermission === 'prompt' && (
                     <button
                       type="button"
@@ -1605,6 +1678,36 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       className="min-h-[34px] px-3.5 rounded-xl bg-[#0F4C81] text-white text-xs font-bold hover:bg-[#0c3e6a] cursor-pointer"
                     >
                       تفعيل الإشعارات
+                    </button>
+                  )}
+                  {bgSyncStatus?.platform === 'android' &&
+                    !bgSyncStatus.ignoringBatteryOptimizations && (
+                      <button
+                        type="button"
+                        onClick={() => void handleStudentBatteryExemption()}
+                        className="min-h-[34px] px-3 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
+                      >
+                        استثناء البطارية
+                      </button>
+                    )}
+                  {isNativeNotificationPlatform() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStudentAutostartSettings()}
+                      className="min-h-[34px] px-3 rounded-xl border border-sky-300 dark:border-sky-700 bg-white/80 dark:bg-slate-900/60 text-sky-900 dark:text-sky-200 text-xs font-bold hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {bgSyncStatus?.platform === 'android'
+                        ? 'التشغيل التلقائي'
+                        : 'إعدادات النوافذ المنبثقة'}
+                    </button>
+                  )}
+                  {isNativeNotificationPlatform() && osNotifPermission === 'granted' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStudentTestPopup()}
+                      className="min-h-[34px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold hover:bg-emerald-100 cursor-pointer"
+                    >
+                      إشعار تجريبي
                     </button>
                   )}
                   <button

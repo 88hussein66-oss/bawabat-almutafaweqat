@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -11,8 +12,10 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
@@ -50,6 +53,11 @@ public class NativeUpdaterPlugin extends Plugin {
     public static final String PREF_SECTION = "section";
     public static final String PREF_REFRESH_TOKEN = "refreshToken";
     public static final String PREF_SNAPSHOT_JSON = "snapshotJson";
+    public static final String PREF_ROLE = "role";
+    public static final String PREF_ADMIN_ID = "adminId";
+    public static final String PREF_ADMIN_SNAPSHOT_JSON = "adminSnapshotJson";
+    public static final String PREF_LAST_BG_SYNC_AT = "lastBgSyncAt";
+    public static final String PREF_LAST_BG_SYNC_STATUS = "lastBgSyncStatus";
     public static final String PREF_LAST_NOTIFIED_UPDATE_CODE = "lastBgNotifiedVersionCode";
     public static final String DEFAULT_GITHUB_REPO = "88hussein66-oss/bawabat-almutafaweqat";
 
@@ -465,8 +473,22 @@ public class NativeUpdaterPlugin extends Plugin {
             putIfPresent(editor, PREF_PROJECT_ID, call.getString("projectId"));
             putIfPresent(editor, PREF_DB_ID, call.getString("firestoreDatabaseId"));
 
+            String role = call.getString("role");
+            if (role != null && !role.trim().isEmpty()) {
+                editor.putString(PREF_ROLE, role.trim().toLowerCase());
+            }
+
+            String adminId = call.getString("adminId");
+            if (adminId != null && !adminId.trim().isEmpty()) {
+                editor.putString(PREF_ROLE, "admin");
+                editor.putString(PREF_ADMIN_ID, adminId.trim());
+                putIfPresent(editor, PREF_REFRESH_TOKEN, call.getString("refreshToken"));
+                putIfPresent(editor, PREF_ADMIN_SNAPSHOT_JSON, call.getString("adminSnapshotJson"));
+            }
+
             String studentId = call.getString("studentId");
             if (studentId != null && !studentId.trim().isEmpty()) {
+                editor.putString(PREF_ROLE, "student");
                 editor.putString(PREF_STUDENT_ID, studentId.trim());
                 putIfPresent(editor, PREF_STUDENT_UID, call.getString("studentUid"));
                 putIfPresent(editor, PREF_SCHOOL_ID, call.getString("schoolId"));
@@ -478,6 +500,7 @@ public class NativeUpdaterPlugin extends Plugin {
 
             editor.apply();
             BackgroundSyncJobService.schedulePeriodic(context);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 45_000L);
 
             JSObject res = new JSObject();
             res.put("ok", true);
@@ -495,13 +518,16 @@ public class NativeUpdaterPlugin extends Plugin {
             Context context = getContext();
             SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit()
+                .remove(PREF_ROLE)
                 .remove(PREF_STUDENT_ID)
                 .remove(PREF_STUDENT_UID)
+                .remove(PREF_ADMIN_ID)
                 .remove(PREF_SCHOOL_ID)
                 .remove(PREF_GRADE_LEVEL)
                 .remove(PREF_SECTION)
                 .remove(PREF_REFRESH_TOKEN)
                 .remove(PREF_SNAPSHOT_JSON)
+                .remove(PREF_ADMIN_SNAPSHOT_JSON)
                 .apply();
         } catch (Exception ignored) {
         }
@@ -561,45 +587,11 @@ public class NativeUpdaterPlugin extends Plugin {
         int shown = 0;
         try {
             Context context = getContext();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                int perm = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                );
-                if (perm != PackageManager.PERMISSION_GRANTED) {
-                    res.put("shown", 0);
-                    call.resolve(res);
-                    return;
-                }
-            }
-
-            NotificationManager manager =
-                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             JSArray alerts = call.getArray("alerts");
-            if (manager == null || alerts == null || alerts.length() == 0) {
+            if (alerts == null || alerts.length() == 0) {
                 res.put("shown", 0);
                 call.resolve(res);
                 return;
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel alertsChannel = new NotificationChannel(
-                    "mutafawiqat_alerts",
-                    "تنبيهات بوابة المتفوقات",
-                    NotificationManager.IMPORTANCE_HIGH
-                );
-                alertsChannel.enableVibration(true);
-                alertsChannel.enableLights(true);
-                manager.createNotificationChannel(alertsChannel);
-
-                NotificationChannel updatesChannel = new NotificationChannel(
-                    "mutafawiqat_updates",
-                    "تحديثات التطبيق",
-                    NotificationManager.IMPORTANCE_HIGH
-                );
-                updatesChannel.enableVibration(true);
-                updatesChannel.enableLights(true);
-                manager.createNotificationChannel(updatesChannel);
             }
 
             int max = Math.min(alerts.length(), 6);
@@ -614,51 +606,242 @@ public class NativeUpdaterPlugin extends Plugin {
                 if (title.isEmpty() && message.isEmpty()) continue;
 
                 boolean isUpdate = "update".equals(type);
-                String channelId = isUpdate ? "mutafawiqat_updates" : "mutafawiqat_alerts";
+                String channelId = isUpdate
+                    ? BackgroundSyncJobService.CHANNEL_UPDATES
+                    : BackgroundSyncJobService.CHANNEL_ALERTS;
+                String channelName = isUpdate ? "تحديثات التطبيق" : "تنبيهات بوابة المتفوقات";
                 int notifId = isUpdate
                     ? BackgroundSyncJobService.UPDATE_NOTIFICATION_ID
                     : 95000 + Math.abs(id.hashCode() % 10000);
 
-                Intent launchIntent = new Intent(context, MainActivity.class);
-                launchIntent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK |
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP |
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-                );
-                if (isUpdate) {
-                    launchIntent.putExtra("action", "open_update");
-                } else if (!targetTab.isEmpty()) {
-                    launchIntent.putExtra("targetTab", targetTab);
-                }
-
-                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
-                }
-                PendingIntent pendingIntent = PendingIntent.getActivity(
+                boolean ok = BackgroundSyncJobService.postSystemNotification(
                     context,
+                    channelId,
+                    channelName,
                     notifId,
-                    launchIntent,
-                    piFlags
+                    !title.isEmpty() ? title : "بوابة المتفوقات",
+                    message,
+                    isUpdate ? null : targetTab,
+                    isUpdate ? "open_update" : null,
+                    !isUpdate
                 );
-
-                NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle(!title.isEmpty() ? title : "بوابة المتفوقات")
-                    .setContentText(message)
-                    .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setDefaults(NotificationCompat.DEFAULT_ALL)
-                    .setAutoCancel(!isUpdate)
-                    .setContentIntent(pendingIntent);
-
-                manager.notify(notifId, builder.build());
-                shown++;
+                if (ok) shown++;
             }
         } catch (Throwable ignored) {
         }
         res.put("shown", shown);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getBackgroundSyncStatus(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+            boolean notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled();
+            boolean ignoringBattery = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                ignoringBattery = pm == null || pm.isIgnoringBatteryOptimizations(context.getPackageName());
+            }
+            int googleAppId = context.getResources().getIdentifier(
+                "google_app_id",
+                "string",
+                context.getPackageName()
+            );
+            int senderId = context.getResources().getIdentifier(
+                "gcm_defaultSenderId",
+                "string",
+                context.getPackageName()
+            );
+            String manufacturer = Build.MANUFACTURER != null ? Build.MANUFACTURER.toLowerCase() : "";
+            boolean isOemRestricted =
+                manufacturer.contains("xiaomi") ||
+                manufacturer.contains("redmi") ||
+                manufacturer.contains("poco") ||
+                manufacturer.contains("huawei") ||
+                manufacturer.contains("honor") ||
+                manufacturer.contains("oppo") ||
+                manufacturer.contains("realme") ||
+                manufacturer.contains("vivo") ||
+                manufacturer.contains("infinix") ||
+                manufacturer.contains("tecno");
+
+            res.put("notificationsEnabled", notificationsEnabled);
+            res.put("ignoringBatteryOptimizations", ignoringBattery);
+            res.put("firebaseMessagingConfigured", googleAppId != 0 && senderId != 0);
+            res.put("lastBgSyncAt", prefs.getLong(PREF_LAST_BG_SYNC_AT, 0L));
+            res.put("lastBgSyncStatus", prefs.getString(PREF_LAST_BG_SYNC_STATUS, ""));
+            res.put("isOemRestricted", isOemRestricted);
+            res.put("manufacturer", Build.MANUFACTURER != null ? Build.MANUFACTURER : "");
+        } catch (Throwable ignored) {
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void requestIgnoreBatteryOptimizations(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName())) {
+                    res.put("opened", false);
+                    res.put("alreadyIgnoring", true);
+                    call.resolve(res);
+                    return;
+                }
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + context.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startIntentSafely(context, intent);
+                    res.put("opened", true);
+                    call.resolve(res);
+                    return;
+                } catch (Throwable fallbackErr) {
+                    Intent listIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    listIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startIntentSafely(context, listIntent);
+                    res.put("opened", true);
+                    call.resolve(res);
+                    return;
+                }
+            }
+            res.put("opened", false);
+            res.put("alreadyIgnoring", true);
+        } catch (Throwable ignored) {
+            res.put("opened", false);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openAppNotificationSettings(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:" + context.getPackageName()));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startIntentSafely(context, intent);
+            res.put("opened", true);
+        } catch (Throwable ignored) {
+            res.put("opened", false);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openOemAutostartSettings(PluginCall call) {
+        JSObject res = new JSObject();
+        Context context = getContext();
+        Intent[] candidates = new Intent[] {
+            new Intent().setComponent(new ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity"
+            )),
+            new Intent("miui.intent.action.APP_PERM_EDITOR")
+                .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                .putExtra("extra_pkgname", context.getPackageName()),
+            new Intent().setComponent(new ComponentName(
+                "com.huawei.systemmanager",
+                "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+            )),
+            new Intent().setComponent(new ComponentName(
+                "com.coloros.safecenter",
+                "com.coloros.safecenter.permission.startup.StartupAppListActivity"
+            )),
+            new Intent().setComponent(new ComponentName(
+                "com.oppo.safe",
+                "com.oppo.safe.permission.startup.StartupAppListActivity"
+            )),
+            new Intent().setComponent(new ComponentName(
+                "com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
+            )),
+            new Intent().setComponent(new ComponentName(
+                "com.vivo.permissionmanager",
+                "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+            )),
+        };
+
+        PackageManager pm = context.getPackageManager();
+        for (Intent candidate : candidates) {
+            try {
+                if (pm.resolveActivity(candidate, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                    candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startIntentSafely(context, candidate);
+                    res.put("opened", true);
+                    call.resolve(res);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.parse("package:" + context.getPackageName()));
+            details.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startIntentSafely(context, details);
+            res.put("opened", true);
+        } catch (Throwable ignored) {
+            res.put("opened", false);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void sendTestHeadsUpNotification(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            boolean ok = BackgroundSyncJobService.postSystemNotification(
+                context,
+                BackgroundSyncJobService.CHANNEL_ALERTS,
+                "تنبيهات بوابة المتفوقات",
+                94999,
+                "اختبار الإشعار المنبثق — بوابة المتفوقات",
+                "إذا ظهر هذا الإشعار في أعلى الشاشة مع الصوت والاهتزاز، فالتنبيهات المنبثقة مفعلة بنجاح.",
+                "notices",
+                null,
+                true
+            );
+            res.put("sent", ok);
+        } catch (Throwable ignored) {
+            res.put("sent", false);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void runBackgroundCheckNow(PluginCall call) {
+        Context context = getContext().getApplicationContext();
+        metadataExecutor.execute(() -> {
+            BackgroundSyncJobService.runSyncCycle(context);
+            SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            res.put("lastBgSyncAt", prefs.getLong(PREF_LAST_BG_SYNC_AT, 0L));
+            res.put("lastBgSyncStatus", prefs.getString(PREF_LAST_BG_SYNC_STATUS, ""));
+            call.resolve(res);
+        });
+    }
+
+    private void startIntentSafely(Context context, Intent intent) {
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> getActivity().startActivity(intent));
+        } else {
+            context.startActivity(intent);
+        }
     }
 
     private static void putIfPresent(SharedPreferences.Editor editor, String key, String value) {

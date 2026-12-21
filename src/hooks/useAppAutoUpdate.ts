@@ -26,6 +26,7 @@ import {
   getBakedGithubRepoSlug,
   getBakedNativeVersionCode,
   getNativeUpdaterInfo,
+  runNativeBackgroundCheckNow,
   syncNativeBackgroundContext,
   type NativeAppInfo,
   type NativeDownloadProgress,
@@ -186,6 +187,8 @@ export function useAppAutoUpdate() {
       : null
   );
   const [githubRelease, setGithubRelease] = useState<GithubReleaseMetadata | null>(null);
+  const [checkingRelease, setCheckingRelease] = useState(false);
+  const [lastReleaseCheckedAt, setLastReleaseCheckedAt] = useState<number | null>(null);
 
   const latestBuildIdRef = useRef<string | null>(null);
   const latestAssetsIdRef = useRef<string | null>(null);
@@ -376,6 +379,25 @@ export function useAppAutoUpdate() {
       window.removeEventListener('online', onOnline);
     };
   }, [repoUrls, publicConfig.releaseVersionCode]);
+
+  const checkForUpdatesNow = useCallback(async (): Promise<boolean> => {
+    setCheckingRelease(true);
+    try {
+      lastGithubCheckAtRef.current = Date.now();
+      const [fetched] = await Promise.all([
+        fetchLatestGithubRelease(repoUrls),
+        isNativePlatform ? runNativeBackgroundCheckNow() : Promise.resolve(false),
+      ]);
+      setLastReleaseCheckedAt(Date.now());
+      if (fetched) {
+        setGithubRelease(fetched);
+        return true;
+      }
+      return false;
+    } finally {
+      setCheckingRelease(false);
+    }
+  }, [isNativePlatform, repoUrls]);
 
   // Combine cloud PublicSchoolConfig + GitHub Release metadata into update prompt state
   useEffect(() => {
@@ -915,6 +937,9 @@ export function useAppAutoUpdate() {
     packageDownloadUrl,
     applyUpdateNow,
     resumeCachedInstall,
+    checkForUpdatesNow,
+    checkingRelease,
+    lastReleaseCheckedAt,
     dismissPrompt,
   };
 }
