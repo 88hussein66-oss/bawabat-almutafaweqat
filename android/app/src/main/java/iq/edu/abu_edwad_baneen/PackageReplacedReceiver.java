@@ -22,7 +22,7 @@ import java.io.File;
  * right after an in-place APK update completes (similar to in-app updaters on Android).
  */
 public class PackageReplacedReceiver extends BroadcastReceiver {
-    private static final String CHANNEL_ID = "mutafawiqat_updates_v2";
+    private static final String CHANNEL_ID = "mutafawiqat_updates_v3";
     private static final int NOTIFICATION_ID = 94021;
 
     @Override
@@ -55,9 +55,10 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
             if (manager != null) {
                 manager.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
             }
+            BackgroundSyncJobService.cancelStickyMonitorNotification(context);
             BackgroundSyncJobService.schedulePeriodic(context);
-            BackgroundSyncAlarmReceiver.scheduleNext(context, 30_000L);
-            NotificationSyncForegroundService.startSafely(context, false);
+            BackgroundSyncWorker.schedulePeriodic(context);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 15_000L);
         } catch (Throwable ignored) {
         }
 
@@ -137,6 +138,8 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
                 .setContentTitle("تم تحديث بوابة المتفوقات")
                 .setContentText("اكتمل تثبيت الإصدار الجديد بنجاح. اضغطي هنا لفتح التطبيق.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setOngoing(false)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setVibrate(vibratePattern)

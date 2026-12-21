@@ -17,9 +17,10 @@ public class BootReceiver extends BroadcastReceiver {
             Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) ||
             "android.intent.action.QUICKBOOT_POWERON".equals(action)
         ) {
+            BackgroundSyncJobService.cancelStickyMonitorNotification(context);
             BackgroundSyncJobService.schedulePeriodic(context);
-            BackgroundSyncAlarmReceiver.scheduleNext(context, 30_000L);
-            NotificationSyncForegroundService.startSafely(context, false);
+            BackgroundSyncWorker.schedulePeriodic(context);
+            BackgroundSyncAlarmReceiver.scheduleNext(context, 15_000L);
         }
     }
 }

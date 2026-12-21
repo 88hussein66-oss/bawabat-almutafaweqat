@@ -68,6 +68,7 @@ export interface BackgroundSyncStatus {
   ignoringBatteryOptimizations: boolean;
   firebaseMessagingConfigured: boolean;
   foregroundServiceRunning: boolean;
+  workManagerScheduled?: boolean;
   exactAlarmAllowed: boolean;
   lastBgSyncAt: number;
   lastBgSyncStatus: string;
@@ -96,10 +97,12 @@ interface NativeUpdaterPluginInterface {
   syncBackgroundContext?(options: BackgroundSyncContextPayload): Promise<{ ok: boolean }>;
   clearStudentBackgroundContext?(): Promise<{ ok: boolean }>;
   clearUpdateNotification?(): Promise<{ ok: boolean }>;
+  clearDeliveredNotifications?(): Promise<{ ok?: boolean }>;
   consumePendingLaunchAction?(): Promise<PendingLaunchAction>;
   isFirebaseMessagingConfigured?(): Promise<{ configured?: boolean }>;
   getBackgroundSyncStatus?(): Promise<Partial<BackgroundSyncStatus>>;
   requestIgnoreBatteryOptimizations?(): Promise<{ opened?: boolean; alreadyIgnoring?: boolean }>;
+  requestExactAlarmPermission?(): Promise<{ opened?: boolean; alreadyAllowed?: boolean }>;
   openAppNotificationSettings?(): Promise<{ opened?: boolean }>;
   openOemAutostartSettings?(): Promise<{ opened?: boolean }>;
   sendTestHeadsUpNotification?(): Promise<{ sent?: boolean }>;
@@ -366,6 +369,7 @@ export async function getNativeBackgroundSyncStatus(): Promise<BackgroundSyncSta
         ignoringBatteryOptimizations: Boolean(res?.ignoringBatteryOptimizations),
         firebaseMessagingConfigured: Boolean(res?.firebaseMessagingConfigured),
         foregroundServiceRunning: Boolean(res?.foregroundServiceRunning),
+        workManagerScheduled: Boolean(res?.workManagerScheduled ?? true),
         exactAlarmAllowed: Boolean(res?.exactAlarmAllowed ?? true),
         lastBgSyncAt:
           typeof res?.lastBgSyncAt === 'number' && Number.isFinite(res.lastBgSyncAt)
@@ -380,12 +384,36 @@ export async function getNativeBackgroundSyncStatus(): Promise<BackgroundSyncSta
   return null;
 }
 
+export async function clearNativeDeliveredNotifications(): Promise<void> {
+  try {
+    if (!Capacitor.isNativePlatform()) return;
+    if (typeof NativeUpdater.clearDeliveredNotifications === 'function') {
+      await NativeUpdater.clearDeliveredNotifications();
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function requestNativeIgnoreBatteryOptimizations(): Promise<boolean> {
   try {
     if (!Capacitor.isNativePlatform()) return false;
     if (typeof NativeUpdater.requestIgnoreBatteryOptimizations === 'function') {
       const res = await NativeUpdater.requestIgnoreBatteryOptimizations();
       return Boolean(res?.opened || res?.alreadyIgnoring);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function requestNativeExactAlarmPermission(): Promise<boolean> {
+  try {
+    if (!Capacitor.isNativePlatform()) return false;
+    if (typeof NativeUpdater.requestExactAlarmPermission === 'function') {
+      const res = await NativeUpdater.requestExactAlarmPermission();
+      return Boolean(res?.opened || res?.alreadyAllowed);
     }
   } catch {
     // ignore

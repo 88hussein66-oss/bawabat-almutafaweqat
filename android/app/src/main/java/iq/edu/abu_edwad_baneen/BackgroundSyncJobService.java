@@ -53,10 +53,12 @@ import org.json.JSONObject;
 public class BackgroundSyncJobService extends JobService {
 
     public static final int JOB_ID = 94010;
+    public static final int LEGACY_MONITOR_NOTIFICATION_ID = 94001;
     public static final int UPDATE_NOTIFICATION_ID = 94022;
     private static final int ALERT_NOTIFICATION_BASE_ID = 94100;
-    public static final String CHANNEL_ALERTS = "mutafawiqat_alerts_v2";
-    public static final String CHANNEL_UPDATES = "mutafawiqat_updates_v2";
+    public static final String LEGACY_MONITOR_CHANNEL_ID = "mutafawiqat_bg_monitor_v1";
+    public static final String CHANNEL_ALERTS = "mutafawiqat_alerts_v3";
+    public static final String CHANNEL_UPDATES = "mutafawiqat_updates_v3";
     private static final long[] HEADS_UP_VIBRATE_PATTERN = new long[] {0L, 260L, 140L, 260L};
     private static final AtomicBoolean SYNC_RUNNING = new AtomicBoolean(false);
 
@@ -109,7 +111,9 @@ public class BackgroundSyncJobService extends JobService {
     public boolean onStartJob(JobParameters params) {
         workerExecutor.execute(() -> {
             try {
-                runSyncCycle(getApplicationContext());
+                Context appCtx = getApplicationContext();
+                BackgroundSyncWorker.schedulePeriodic(appCtx);
+                runSyncCycle(appCtx, false);
             } catch (Throwable ignored) {
             } finally {
                 jobFinished(params, false);
@@ -129,8 +133,42 @@ public class BackgroundSyncJobService extends JobService {
         super.onDestroy();
     }
 
-    public static void runSyncCycle(Context context) {
+    public static void cancelStickyMonitorNotification(Context context) {
         if (context == null) return;
+        try {
+            NotificationManager nm =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            nm.cancel(LEGACY_MONITOR_NOTIFICATION_ID);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    nm.deleteNotificationChannel(LEGACY_MONITOR_CHANNEL_ID);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void clearDeliveredNotifications(Context context) {
+        if (context == null) return;
+        try {
+            NotificationManager nm =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancelAll();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void runSyncCycle(Context context) {
+        runSyncCycle(context, false);
+    }
+
+    public static void runSyncCycle(Context context, boolean forceUpdateCheck) {
+        if (context == null) return;
+        cancelStickyMonitorNotification(context);
         if (!SYNC_RUNNING.compareAndSet(false, true)) {
             return;
         }
@@ -150,7 +188,7 @@ public class BackgroundSyncJobService extends JobService {
             long now = System.currentTimeMillis();
             long lastUpdCheck = prefs.getLong(NativeUpdaterPlugin.PREF_LAST_UPDATE_CHECK_AT, 0L);
             String updateStatus = "upd:throttled";
-            if (now - lastUpdCheck >= 15L * 60L * 1000L || lastUpdCheck <= 0L) {
+            if (forceUpdateCheck || now - lastUpdCheck >= 2L * 60L * 1000L || lastUpdCheck <= 0L) {
                 prefs.edit().putLong(NativeUpdaterPlugin.PREF_LAST_UPDATE_CHECK_AT, now).apply();
                 updateStatus = checkAppUpdateBackground(context, prefs);
             }
@@ -248,7 +286,7 @@ public class BackgroundSyncJobService extends JobService {
                     releaseNotes,
                     null,
                     "open_update",
-                    false
+                    true
                 )
             ) {
                 prefs.edit()
@@ -796,7 +834,11 @@ public class BackgroundSyncJobService extends JobService {
                 noticeDocs != null ||
                 gradeDocs != null ||
                 (indSchedDocs != null && secSchedDocs != null) ||
-                imgsMap != null;
+                imgsMap != null ||
+                nextSnapshot.has("examSignatures") ||
+                nextSnapshot.has("fileSignatures") ||
+                nextSnapshot.has("unreadMessageIds") ||
+                nextSnapshot.has("birthdayGreetingIds");
             if (hasSuccessfulQuery) {
                 prefs.edit()
                     .putString(NativeUpdaterPlugin.PREF_SNAPSHOT_JSON, nextSnapshot.toString())
@@ -1066,6 +1108,14 @@ public class BackgroundSyncJobService extends JobService {
             NotificationManager manager =
                 (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
+
+            // Remove old pinned foreground-service channel so no persistent monitor entry remains
+            try {
+                manager.cancel(LEGACY_MONITOR_NOTIFICATION_ID);
+                manager.deleteNotificationChannel(LEGACY_MONITOR_CHANNEL_ID);
+            } catch (Throwable ignored) {
+            }
+
             Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
             NotificationChannel alertsChannel = new NotificationChannel(
@@ -1083,7 +1133,7 @@ public class BackgroundSyncJobService extends JobService {
             alertsChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             if (soundUri != null) {
                 AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build();
                 alertsChannel.setSound(soundUri, attrs);
@@ -1175,7 +1225,10 @@ public class BackgroundSyncJobService extends JobService {
                 .setContentText(body)
                 .setTicker(title + ": " + body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setOnlyAlertOnce(false)
+                .setOngoing(false)
                 .setCategory(
                     isUpdate
                         ? NotificationCompat.CATEGORY_RECOMMENDATION
@@ -1185,7 +1238,7 @@ public class BackgroundSyncJobService extends JobService {
                 .setVibrate(HEADS_UP_VIBRATE_PATTERN)
                 .setWhen(System.currentTimeMillis())
                 .setShowWhen(true)
-                .setAutoCancel(autoCancel)
+                .setAutoCancel(true)
                 .setContentIntent(pendingIntent);
             if (soundUri != null) {
                 builder.setSound(soundUri);

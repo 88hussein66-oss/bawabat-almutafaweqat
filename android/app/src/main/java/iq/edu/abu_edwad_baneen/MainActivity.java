@@ -32,7 +32,9 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         super.onCreate(savedInstanceState);
         captureLaunchExtras(getIntent());
         configureNativeWebView();
+        BackgroundSyncJobService.cancelStickyMonitorNotification(getApplicationContext());
         BackgroundSyncJobService.ensureAlertChannelsCreated(getApplicationContext());
+        BackgroundSyncJobService.clearDeliveredNotifications(getApplicationContext());
         ensureStartupNotificationPermission();
     }
 
@@ -89,7 +91,8 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_POST_NOTIFICATIONS) {
             try {
-                NotificationSyncForegroundService.startSafely(getApplicationContext(), true);
+                BackgroundSyncJobService.cancelStickyMonitorNotification(getApplicationContext());
+                BackgroundSyncJobService.ensureAlertChannelsCreated(getApplicationContext());
             } catch (Throwable ignored) {
             }
         }
@@ -122,7 +125,18 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     public void onStart() {
         super.onStart();
         try {
-            NotificationSyncForegroundService.startSafely(getApplicationContext(), true);
+            BackgroundSyncJobService.cancelStickyMonitorNotification(getApplicationContext());
+            BackgroundSyncJobService.clearDeliveredNotifications(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        try {
+            BackgroundSyncJobService.cancelStickyMonitorNotification(getApplicationContext());
+            BackgroundSyncJobService.clearDeliveredNotifications(getApplicationContext());
         } catch (Throwable ignored) {
         }
     }
@@ -132,8 +146,8 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         super.onStop();
         try {
             BackgroundSyncJobService.schedulePeriodic(getApplicationContext());
-            BackgroundSyncAlarmReceiver.scheduleNext(getApplicationContext(), 30_000L);
-            NotificationSyncForegroundService.startSafely(getApplicationContext(), true);
+            BackgroundSyncWorker.schedulePeriodic(getApplicationContext());
+            BackgroundSyncAlarmReceiver.scheduleNext(getApplicationContext(), 15_000L);
         } catch (Throwable ignored) {
         }
     }

@@ -47,6 +47,7 @@ import {
   uploadStudentAvatarFirestore,
 } from '../services/firestoreSchool';
 import {
+  clearOsDeliveredNotifications,
   ensureOsNotificationChannel,
   getOsNotificationPermissionState,
   isNativeNotificationPlatform,
@@ -113,14 +114,17 @@ import {
   type ZodiacSignKey,
 } from '../utils/schoolLogic';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { onIdTokenChanged } from 'firebase/auth';
 import { auth } from '../firebase';
 import { usePublicSchoolConfig } from '../hooks/usePublicSchoolConfig';
 import {
+  type BackgroundSyncContextPayload,
   type BackgroundSyncStatus,
   getBakedGithubRepoSlug,
   getNativeBackgroundSyncStatus,
   openNativeAppNotificationSettings,
   openNativeOemAutostartSettings,
+  requestNativeExactAlarmPermission,
   requestNativeIgnoreBatteryOptimizations,
   sendNativeTestHeadsUpNotification,
   syncNativeBackgroundContext,
@@ -390,6 +394,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     const onVisibilityRefresh = () => {
       if (document.visibilityState === 'visible') {
+        void clearOsDeliveredNotifications();
         void getOsNotificationPermissionState().then((perm) => {
           if (active) setOsNotifPermission(perm);
         });
@@ -539,6 +544,42 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     );
   }, []);
 
+  const handleStudentExactAlarmPermission = useCallback(async () => {
+    setNotifActionMsg(null);
+    const ok = await requestNativeExactAlarmPermission();
+    setNotifActionMsg(
+      ok
+        ? 'تم فتح إذن المنبه الدقيق — فعّلي السماح لتصل التنبيهات بسرعة في الخلفية.'
+        : 'افتحي إعدادات التطبيق > المنبهات والتذكيرات وفعّلي السماح.'
+    );
+    window.setTimeout(() => {
+      void getNativeBackgroundSyncStatus().then((s) => setBgSyncStatus(s));
+    }, 1200);
+  }, []);
+
+  const latestBgPayloadRef = useRef<BackgroundSyncContextPayload | null>(null);
+  useEffect(() => {
+    if (!isNativeNotificationPlatform()) return;
+    const unsubscribeToken = onIdTokenChanged(auth, (firebaseUser) => {
+      const basePayload = latestBgPayloadRef.current;
+      const nextRefreshToken = firebaseUser?.refreshToken || '';
+      if (!basePayload || !nextRefreshToken) return;
+      if (basePayload.refreshToken === nextRefreshToken && basePayload.studentUid === (firebaseUser?.uid || '')) {
+        return;
+      }
+      const updated: BackgroundSyncContextPayload = {
+        ...basePayload,
+        studentUid: firebaseUser?.uid || basePayload.studentUid || '',
+        refreshToken: nextRefreshToken,
+      };
+      latestBgPayloadRef.current = updated;
+      void syncNativeBackgroundContext(updated);
+    });
+    return () => {
+      unsubscribeToken();
+    };
+  }, []);
+
   useEffect(() => {
     setLoading(true);
     const unsubscribe = subscribeStudentLivePortal(
@@ -600,7 +641,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       CANONICAL_GITHUB_REPO;
 
     const apiOrigin = getBakedApiOrigin();
-    void syncNativeBackgroundContext({
+    const bgPayload: BackgroundSyncContextPayload = {
       ...(apiOrigin ? { apiOrigin } : {}),
       githubRepo,
       apiKey: firebaseConfig.apiKey,
@@ -614,7 +655,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       section: portal.student.section,
       refreshToken: auth.currentUser?.refreshToken || '',
       snapshotJson: serializedSnapshot,
-    });
+    };
+    latestBgPayloadRef.current = bgPayload;
+    void syncNativeBackgroundContext(bgPayload);
 
     if (alerts.length === 0) return;
 
@@ -642,15 +685,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setUnseenFilesCount((c) => c + newFiles);
     }
 
-    // Trigger native/OS-level local notification so alerts appear even outside the app
-    void showOsLocalNotifications(alerts, (tab) => {
-      setActiveTab(tab);
-      setShowMobileMoreSheet(false);
-      if (tab === 'grades') setUnseenGradesCount(0);
-      else if (tab === 'schedule') setUnseenScheduleCount(0);
-      else if (tab === 'exams') setUnseenExamsCount(0);
-      else if (tab === 'files') setUnseenFilesCount(0);
-    });
+    // Trigger native/OS-level local notification only when the app isn't actively visible
+    void showOsLocalNotifications(
+      alerts,
+      (tab) => {
+        setActiveTab(tab);
+        setShowMobileMoreSheet(false);
+        if (tab === 'grades') setUnseenGradesCount(0);
+        else if (tab === 'schedule') setUnseenScheduleCount(0);
+        else if (tab === 'exams') setUnseenExamsCount(0);
+        else if (tab === 'files') setUnseenFilesCount(0);
+      },
+      undefined,
+      { skipIfAppVisible: true }
+    );
   }, [
     portal,
     optimisticReadNoticeIds,
@@ -1685,7 +1733,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             (osNotifPermission === 'prompt' ||
               osNotifPermission === 'denied' ||
               (bgSyncStatus?.platform === 'android' &&
-                !bgSyncStatus.ignoringBatteryOptimizations)) && (
+                (!bgSyncStatus.ignoringBatteryOptimizations || !bgSyncStatus.exactAlarmAllowed))) && (
               <div
                 role="region"
                 aria-label="إذن الإشعارات"
@@ -1698,7 +1746,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       ? 'فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة حتى خارج التطبيق عند إضافة أو تعديل الدرجات والامتحانات والملفات والجداول والرسائل والتحديثات.'
                       : osNotifPermission === 'denied'
                       ? 'الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والامتحانات والتبليغات والتحديثات.'
-                      : 'لضمان وصول الإشعارات المنبثقة حتى عند إغلاق التطبيق (خصوصاً هواتف شاومي وسامسونج)، ألغِي تقييد البطارية وفعّلي التشغيل التلقائي.'}
+                      : 'لضمان وصول الإشعارات المنبثقة حتى عند إغلاق التطبيق (خصوصاً هواتف شاومي وسامسونج)، ألغِي تقييد البطارية وفعّلي التشغيل التلقائي والمنبه الدقيق.'}
                   </p>
                 </div>
                 {notifActionMsg && (
@@ -1726,6 +1774,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         استثناء البطارية
                       </button>
                     )}
+                  {bgSyncStatus?.platform === 'android' && !bgSyncStatus.exactAlarmAllowed && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStudentExactAlarmPermission()}
+                      className="min-h-[34px] px-3 rounded-xl bg-sky-700 text-white text-xs font-bold hover:bg-sky-800 cursor-pointer"
+                    >
+                      ضبط المنبه الدقيق
+                    </button>
+                  )}
                   {isNativeNotificationPlatform() && (
                     <button
                       type="button"

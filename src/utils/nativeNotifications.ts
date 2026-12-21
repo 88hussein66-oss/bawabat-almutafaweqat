@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import {
+  clearNativeDeliveredNotifications,
   isNativeFirebaseMessagingConfigured,
   showAndroidNativeLocalAlerts,
 } from '../plugins/nativeUpdater';
@@ -13,8 +14,8 @@ import {
 
 export type OsNotificationPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
-const DEFAULT_CHANNEL_ID = 'mutafawiqat_alerts_v2';
-const UPDATES_CHANNEL_ID = 'mutafawiqat_updates_v2';
+const DEFAULT_CHANNEL_ID = 'mutafawiqat_alerts_v3';
+const UPDATES_CHANNEL_ID = 'mutafawiqat_updates_v3';
 
 let nativeChannelsInitialized = false;
 let localNotificationIdSeq = Math.floor(Date.now() % 1000000);
@@ -29,6 +30,22 @@ export function isNativeNotificationPlatform(): boolean {
 
 export async function ensureOsNotificationChannel(): Promise<void> {
   await ensureAndroidChannels();
+}
+
+export async function clearOsDeliveredNotifications(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (isNativeNotificationPlatform()) {
+    try {
+      await clearNativeDeliveredNotifications();
+    } catch {
+      // ignore
+    }
+    try {
+      await LocalNotifications.removeAllDeliveredNotifications();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function ensureAndroidChannels(): Promise<void> {
@@ -122,9 +139,13 @@ async function getReadyServiceWorkerRegistration(): Promise<ServiceWorkerRegistr
 export async function showOsLocalNotifications(
   alerts: StudentNotificationAlert[],
   onOpenTab?: (tab: StudentTargetTab) => void,
-  onTriggerUpdate?: () => void
+  onTriggerUpdate?: () => void,
+  options?: { skipIfAppVisible?: boolean }
 ): Promise<void> {
   if (!alerts.length || typeof window === 'undefined') return;
+  if (options?.skipIfAppVisible && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    return;
+  }
 
   const perm = await getOsNotificationPermissionState();
   if (perm !== 'granted') return;

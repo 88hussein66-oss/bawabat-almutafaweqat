@@ -20,8 +20,28 @@ public class BackgroundSyncAlarmReceiver extends BroadcastReceiver {
 
     public static final String ACTION_BG_SYNC = "iq.edu.abu_edwad_baneen.ACTION_BG_SYNC";
     private static final int REQUEST_CODE = 94015;
-    private static final long DEFAULT_INTERVAL_MS = 2L * 60L * 1000L; // 2 minutes
+    private static final long FAST_INTERVAL_MS = 45_000L; // 45 seconds when battery/alarm exempt
+    private static final long FALLBACK_INTERVAL_MS = 60_000L; // 60 seconds otherwise
     private static final ExecutorService ALARM_EXECUTOR = Executors.newSingleThreadExecutor();
+
+    public static long getPreferredIntervalMs(Context context) {
+        if (context == null) return FALLBACK_INTERVAL_MS;
+        try {
+            boolean ignoringBattery = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                ignoringBattery = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+            }
+            boolean canExact = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                canExact = am != null && am.canScheduleExactAlarms();
+            }
+            return (ignoringBattery || canExact) ? FAST_INTERVAL_MS : FALLBACK_INTERVAL_MS;
+        } catch (Throwable ignored) {
+            return FALLBACK_INTERVAL_MS;
+        }
+    }
 
     public static void scheduleNext(Context context, long delayMs) {
         if (context == null) return;
@@ -62,7 +82,7 @@ public class BackgroundSyncAlarmReceiver extends BroadcastReceiver {
         final PendingResult pendingResult = goAsync();
 
         // Always chain the next wake-up even if this cycle finishes early or encounters an error
-        scheduleNext(appContext, DEFAULT_INTERVAL_MS);
+        scheduleNext(appContext, getPreferredIntervalMs(appContext));
 
         ALARM_EXECUTOR.execute(() -> {
             PowerManager.WakeLock wakeLock = null;

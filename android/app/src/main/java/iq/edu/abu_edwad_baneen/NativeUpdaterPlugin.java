@@ -742,9 +742,10 @@ public class NativeUpdaterPlugin extends Plugin {
             }
 
             editor.apply();
+            BackgroundSyncJobService.cancelStickyMonitorNotification(context);
             BackgroundSyncJobService.schedulePeriodic(context);
+            BackgroundSyncWorker.schedulePeriodic(context);
             BackgroundSyncAlarmReceiver.scheduleNext(context, 15_000L);
-            NotificationSyncForegroundService.startSafely(context, true);
 
             JSObject res = new JSObject();
             res.put("ok", true);
@@ -773,7 +774,7 @@ public class NativeUpdaterPlugin extends Plugin {
                 .remove(PREF_SNAPSHOT_JSON)
                 .remove(PREF_ADMIN_SNAPSHOT_JSON)
                 .apply();
-            NotificationSyncForegroundService.stop(context);
+            BackgroundSyncJobService.cancelStickyMonitorNotification(context);
         } catch (Exception ignored) {
         }
         JSObject res = new JSObject();
@@ -792,6 +793,19 @@ public class NativeUpdaterPlugin extends Plugin {
             if (nm != null) {
                 nm.cancel(BackgroundSyncJobService.UPDATE_NOTIFICATION_ID);
             }
+        } catch (Exception ignored) {
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearDeliveredNotifications(PluginCall call) {
+        try {
+            Context context = getContext();
+            BackgroundSyncJobService.cancelStickyMonitorNotification(context);
+            BackgroundSyncJobService.clearDeliveredNotifications(context);
         } catch (Exception ignored) {
         }
         JSObject res = new JSObject();
@@ -922,13 +936,39 @@ public class NativeUpdaterPlugin extends Plugin {
             res.put("notificationsEnabled", notificationsEnabled);
             res.put("ignoringBatteryOptimizations", ignoringBattery);
             res.put("firebaseMessagingConfigured", googleAppId != 0 && senderId != 0);
-            res.put("foregroundServiceRunning", NotificationSyncForegroundService.isRunning());
+            res.put("foregroundServiceRunning", false);
+            res.put("workManagerScheduled", true);
             res.put("exactAlarmAllowed", exactAlarmAllowed);
             res.put("lastBgSyncAt", prefs.getLong(PREF_LAST_BG_SYNC_AT, 0L));
             res.put("lastBgSyncStatus", prefs.getString(PREF_LAST_BG_SYNC_STATUS, ""));
             res.put("isOemRestricted", isOemRestricted);
             res.put("manufacturer", Build.MANUFACTURER != null ? Build.MANUFACTURER : "");
         } catch (Throwable ignored) {
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void requestExactAlarmPermission(PluginCall call) {
+        JSObject res = new JSObject();
+        try {
+            Context context = getContext();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                if (am != null && !am.canScheduleExactAlarms()) {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    intent.setData(Uri.parse("package:" + context.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startIntentSafely(context, intent);
+                    res.put("opened", true);
+                    call.resolve(res);
+                    return;
+                }
+            }
+            res.put("opened", false);
+            res.put("alreadyAllowed", true);
+        } catch (Throwable ignored) {
+            res.put("opened", false);
         }
         call.resolve(res);
     }
@@ -1079,7 +1119,7 @@ public class NativeUpdaterPlugin extends Plugin {
     public void runBackgroundCheckNow(PluginCall call) {
         Context context = getContext().getApplicationContext();
         metadataExecutor.execute(() -> {
-            BackgroundSyncJobService.runSyncCycle(context);
+            BackgroundSyncJobService.runSyncCycle(context, true);
             SharedPreferences prefs = context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE);
             JSObject res = new JSObject();
             res.put("ok", true);

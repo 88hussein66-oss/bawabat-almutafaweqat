@@ -17,6 +17,7 @@ import {
 import { useAppAutoUpdate } from './hooks/useAppAutoUpdate';
 import { useLanguage } from './hooks/useLanguage';
 import { consumeNativePendingLaunchAction } from './plugins/nativeUpdater';
+import { clearOsDeliveredNotifications } from './utils/nativeNotifications';
 import {
   CANONICAL_BRAND_NAME,
   CANONICAL_PACKAGE_ID,
@@ -184,10 +185,12 @@ export default function App() {
     };
 
     checkPendingNativeAction();
+    void clearOsDeliveredNotifications();
 
     const onFocusBannerEvent = () => focusBanner(false);
     const onVisibleCheck = () => {
       if (document.visibilityState === 'visible') {
+        void clearOsDeliveredNotifications();
         checkPendingNativeAction();
       }
     };

@@ -23530,7 +23530,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capgo/capacitor-social-login/dist/esm/index.js
-var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-Dk2P04u9.js").then((m) => new m.SocialLoginWeb()), []) });
+var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-C_Uv2cq1.js").then((m) => new m.SocialLoginWeb()), []) });
 // node_modules/@firebase/webchannel-wrapper/dist/bloom-blob/esm/bloom_blob_es2018.js
 var commonjsGlobal$1 = typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : {};
 var bloom_blob_es2018 = {};
@@ -90210,7 +90210,7 @@ function isNativeCapacitorRuntime$1() {
 	return false;
 }
 function getBakedApiOrigin() {
-	return unsealEndpointUrl("mtf1.133d72100f5c5e7a.0fcd96e6f386b79aff3db2ee6a2f84192bf56af3a50a8904eb08fcaf846dff3ed61eaccc5e718e98a116449e69f8f97758ee9045d2ce9f1ce9d014f3e4760b5b3d1e6d1cf7a4e2f1.71be8d6faf12959df5fc69f09050a3a6") ?? void 0;
+	return unsealEndpointUrl("mtf1.ecc9a7c4a54c46d9.74e904e91f0b9dc90c728f1d01254c741535e4f081fa03c466583139fec06fee5cc51151de8ed6debcb545fc1797f56cc1813d249e9e7f54959c804604e7f1bd08c9e299bc67ff84.4c5de84c77ec3c33474880473df6f8ff") ?? void 0;
 }
 function resolveApiEndpointUrl(url) {
 	if (!url.startsWith("/api/")) return {
@@ -90498,6 +90498,7 @@ async function getNativeBackgroundSyncStatus() {
 				ignoringBatteryOptimizations: Boolean(res?.ignoringBatteryOptimizations),
 				firebaseMessagingConfigured: Boolean(res?.firebaseMessagingConfigured),
 				foregroundServiceRunning: Boolean(res?.foregroundServiceRunning),
+				workManagerScheduled: Boolean(res?.workManagerScheduled ?? true),
 				exactAlarmAllowed: Boolean(res?.exactAlarmAllowed ?? true),
 				lastBgSyncAt: typeof res?.lastBgSyncAt === "number" && Number.isFinite(res.lastBgSyncAt) ? res.lastBgSyncAt : 0,
 				lastBgSyncStatus: typeof res?.lastBgSyncStatus === "string" ? res.lastBgSyncStatus : ""
@@ -90506,12 +90507,28 @@ async function getNativeBackgroundSyncStatus() {
 	} catch {}
 	return null;
 }
+async function clearNativeDeliveredNotifications() {
+	try {
+		if (!Capacitor.isNativePlatform()) return;
+		if (typeof NativeUpdater.clearDeliveredNotifications === "function") await NativeUpdater.clearDeliveredNotifications();
+	} catch {}
+}
 async function requestNativeIgnoreBatteryOptimizations() {
 	try {
 		if (!Capacitor.isNativePlatform()) return false;
 		if (typeof NativeUpdater.requestIgnoreBatteryOptimizations === "function") {
 			const res = await NativeUpdater.requestIgnoreBatteryOptimizations();
 			return Boolean(res?.opened || res?.alreadyIgnoring);
+		}
+	} catch {}
+	return false;
+}
+async function requestNativeExactAlarmPermission() {
+	try {
+		if (!Capacitor.isNativePlatform()) return false;
+		if (typeof NativeUpdater.requestExactAlarmPermission === "function") {
+			const res = await NativeUpdater.requestExactAlarmPermission();
+			return Boolean(res?.opened || res?.alreadyAllowed);
 		}
 	} catch {}
 	return false;
@@ -90731,10 +90748,10 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-B6FreTeB.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-BNKh8py8.js").then((m) => new m.FilesystemWeb()), []) });
 f();
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-BZRqFYAO.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-qvVlGHB3.js").then((m) => new m.ShareWeb()), []) });
 // src/utils/nativeDownload.ts
 function sanitizeDownloadFileName(rawName) {
 	return rawName.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, "_") || `download_${Date.now()}`;
@@ -94957,12 +94974,12 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-5mafT_5N.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-h8b7XE_q.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativeNotifications.ts
-var DEFAULT_CHANNEL_ID = "mutafawiqat_alerts_v2";
-var UPDATES_CHANNEL_ID = "mutafawiqat_updates_v2";
+var DEFAULT_CHANNEL_ID = "mutafawiqat_alerts_v3";
+var UPDATES_CHANNEL_ID = "mutafawiqat_updates_v3";
 var nativeChannelsInitialized = false;
 var localNotificationIdSeq = Math.floor(Date.now() % 1e6);
 function isNativeNotificationPlatform() {
@@ -94974,6 +94991,17 @@ function isNativeNotificationPlatform() {
 }
 async function ensureOsNotificationChannel() {
 	await ensureAndroidChannels();
+}
+async function clearOsDeliveredNotifications() {
+	if (typeof window === "undefined") return;
+	if (isNativeNotificationPlatform()) {
+		try {
+			await clearNativeDeliveredNotifications();
+		} catch {}
+		try {
+			await LocalNotifications.removeAllDeliveredNotifications();
+		} catch {}
+	}
 }
 async function ensureAndroidChannels() {
 	if (nativeChannelsInitialized || !isNativeNotificationPlatform()) return;
@@ -95046,8 +95074,9 @@ async function getReadyServiceWorkerRegistration() {
 		return null;
 	}
 }
-async function showOsLocalNotifications(alerts, onOpenTab, onTriggerUpdate) {
+async function showOsLocalNotifications(alerts, onOpenTab, onTriggerUpdate, options) {
 	if (!alerts.length || typeof window === "undefined") return;
+	if (options?.skipIfAppVisible && typeof document !== "undefined" && document.visibilityState === "visible") return;
 	if (await getOsNotificationPermissionState() !== "granted") return;
 	if (isNativeNotificationPlatform()) {
 		try {
@@ -97028,6 +97057,19 @@ var AdminPushNotificationsCard = ({ adminId, githubRepo }) => {
 			text: "تعذر فتح إعداد البطارية تلقائياً. افتحي إعدادات الهاتف > التطبيقات > بوابة المتفوقات > البطارية > بلا قيود."
 		});
 	};
+	const handleRequestExactAlarmPermission = async () => {
+		setFeedback(null);
+		if (await requestNativeExactAlarmPermission()) {
+			setFeedback({
+				type: "ok",
+				text: "تم فتح إعداد المنبه الدقيق. فعّلي السماح لتعمل تنبيهات الخلفية بسرعة ودون أي أيقونة ثابتة."
+			});
+			window.setTimeout(() => void syncStatus(), 1200);
+		} else setFeedback({
+			type: "err",
+			text: "افتحي إعدادات التطبيق > المنبهات والتذكيرات لتفعيل الفحص الدقيق في أندرويد 12+."
+		});
+	};
 	const handleOpenAutostartOrNotifSettings = async () => {
 		setFeedback(null);
 		if (isAndroidNative) {
@@ -97148,8 +97190,8 @@ var AdminPushNotificationsCard = ({ adminId, githubRepo }) => {
 							className: "text-slate-500 dark:text-slate-400",
 							children: "مراقب الخلفية"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: bgStatus.firebaseMessagingConfigured || bgStatus.foregroundServiceRunning ? "font-bold text-emerald-700 dark:text-emerald-300" : "font-bold text-amber-700 dark:text-amber-300",
-							children: bgStatus.firebaseMessagingConfigured ? "دفع فوري (FCM/APNs)" : bgStatus.foregroundServiceRunning ? "خدمة نشطة بالخلفية" : "فحص دوري بالخلفية"
+							className: bgStatus.firebaseMessagingConfigured || bgStatus.exactAlarmAllowed || bgStatus.workManagerScheduled ? "font-bold text-emerald-700 dark:text-emerald-300" : "font-bold text-amber-700 dark:text-amber-300",
+							children: bgStatus.firebaseMessagingConfigured ? "دفع فوري (FCM/APNs)" : bgStatus.exactAlarmAllowed ? "مفعّل (فحص تلقائي بدون أيقونة ثابتة)" : "مجدول بالخلفية"
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -97179,6 +97221,12 @@ var AdminPushNotificationsCard = ({ adminId, githubRepo }) => {
 						onClick: handleRequestBatteryExemption,
 						className: "inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BatteryCharging, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "استثناء البطارية (شاومي/سامسونج)" })]
+					}),
+					isAndroidNative && bgStatus && !bgStatus.exactAlarmAllowed && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: handleRequestExactAlarmPermission,
+						className: "inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition-colors cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BellRing, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "تفعيل الفحص الدقيق (أندرويد 12+)" })]
 					}),
 					isNative && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
@@ -102823,12 +102871,29 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 			cleanupPush?.();
 		};
 	}, [adminId]);
+	const [authRefreshToken, setAuthRefreshToken] = (0, import_react.useState)(() => auth.currentUser?.refreshToken || "");
+	(0, import_react.useEffect)(() => {
+		const unsubToken = onIdTokenChanged(auth, (firebaseUser) => {
+			setAuthRefreshToken(firebaseUser?.refreshToken || "");
+		});
+		const onVisible = () => {
+			if (document.visibilityState === "visible") clearOsDeliveredNotifications();
+		};
+		document.addEventListener("visibilitychange", onVisible);
+		window.addEventListener("focus", onVisible);
+		return () => {
+			unsubToken();
+			document.removeEventListener("visibilitychange", onVisible);
+			window.removeEventListener("focus", onVisible);
+		};
+	}, []);
 	const lastSyncedAdminSnapshotRef = (0, import_react.useRef)("");
 	(0, import_react.useEffect)(() => {
 		if (!adminId || loadingMessages || !isNativeNotificationPlatform()) return;
 		const serialized = serializeAdminBackgroundMessageSnapshot(adminId, adminMessages);
-		if (serialized === lastSyncedAdminSnapshotRef.current) return;
-		lastSyncedAdminSnapshotRef.current = serialized;
+		const syncKey = `${authRefreshToken}::${serialized}`;
+		if (syncKey === lastSyncedAdminSnapshotRef.current) return;
+		lastSyncedAdminSnapshotRef.current = syncKey;
 		const githubRepo = getBakedGithubRepoSlug() || extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) || "88hussein66-oss/bawabat-almutafaweqat";
 		const apiOrigin = getBakedApiOrigin();
 		syncNativeBackgroundContext({
@@ -102839,13 +102904,14 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 			firestoreDatabaseId: firebase_applet_config_default.firestoreDatabaseId || "(default)",
 			role: "admin",
 			adminId,
-			refreshToken: auth.currentUser?.refreshToken || "",
+			refreshToken: authRefreshToken || auth.currentUser?.refreshToken || "",
 			adminSnapshotJson: serialized
 		});
 	}, [
 		adminId,
 		adminMessages,
 		loadingMessages,
+		authRefreshToken,
 		publicConfig.apkDownloadUrl,
 		publicConfig.iosDownloadUrl
 	]);
@@ -102882,7 +102948,7 @@ var AdminDashboard = ({ token, adminId, schoolId, adminDisplayName, adminEmail =
 					message: (m.subject ? `${m.subject} — ` : "") + m.body.trim().slice(0, 72),
 					targetTab: "messages",
 					createdAt: m.createdAt || (/* @__PURE__ */ new Date()).toISOString()
-				})));
+				})), void 0, void 0, { skipIfAppVisible: true });
 			}
 			if (!ownCredLoaded) {
 				const selfAcc = live.admins.find((a) => a.id === adminId);
@@ -109144,6 +109210,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 		refreshAndMaybePrompt();
 		const onVisibilityRefresh = () => {
 			if (document.visibilityState === "visible") {
+				clearOsDeliveredNotifications();
 				getOsNotificationPermissionState().then((perm) => {
 					if (active) setOsNotifPermission(perm);
 				});
@@ -109261,6 +109328,34 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 		const ok = await sendNativeTestHeadsUpNotification();
 		setNotifActionMsg(ok ? "تم إرسال إشعار منبثق تجريبي — ارجعي للشاشة الرئيسية لمشاهدته." : "تأكدي من تفعيل إذن الإشعارات أولاً.");
 	}, []);
+	const handleStudentExactAlarmPermission = (0, import_react.useCallback)(async () => {
+		setNotifActionMsg(null);
+		const ok = await requestNativeExactAlarmPermission();
+		setNotifActionMsg(ok ? "تم فتح إذن المنبه الدقيق — فعّلي السماح لتصل التنبيهات بسرعة في الخلفية." : "افتحي إعدادات التطبيق > المنبهات والتذكيرات وفعّلي السماح.");
+		window.setTimeout(() => {
+			getNativeBackgroundSyncStatus().then((s) => setBgSyncStatus(s));
+		}, 1200);
+	}, []);
+	const latestBgPayloadRef = (0, import_react.useRef)(null);
+	(0, import_react.useEffect)(() => {
+		if (!isNativeNotificationPlatform()) return;
+		const unsubscribeToken = onIdTokenChanged(auth, (firebaseUser) => {
+			const basePayload = latestBgPayloadRef.current;
+			const nextRefreshToken = firebaseUser?.refreshToken || "";
+			if (!basePayload || !nextRefreshToken) return;
+			if (basePayload.refreshToken === nextRefreshToken && basePayload.studentUid === (firebaseUser?.uid || "")) return;
+			const updated = {
+				...basePayload,
+				studentUid: firebaseUser?.uid || basePayload.studentUid || "",
+				refreshToken: nextRefreshToken
+			};
+			latestBgPayloadRef.current = updated;
+			syncNativeBackgroundContext(updated);
+		});
+		return () => {
+			unsubscribeToken();
+		};
+	}, []);
 	(0, import_react.useEffect)(() => {
 		setLoading(true);
 		const unsubscribe = subscribeStudentLivePortal(studentId, initialGradeLevel, initialSection, (data) => {
@@ -109311,7 +109406,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 		} catch {}
 		const githubRepo = getBakedGithubRepoSlug() || extractGithubRepoFromUrls(publicConfig.apkDownloadUrl, publicConfig.iosDownloadUrl) || "88hussein66-oss/bawabat-almutafaweqat";
 		const apiOrigin = getBakedApiOrigin();
-		syncNativeBackgroundContext({
+		const bgPayload = {
 			...apiOrigin ? { apiOrigin } : {},
 			githubRepo,
 			apiKey: firebase_applet_config_default.apiKey,
@@ -109325,7 +109420,9 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 			section: portal.student.section,
 			refreshToken: auth.currentUser?.refreshToken || "",
 			snapshotJson: serializedSnapshot
-		});
+		};
+		latestBgPayloadRef.current = bgPayload;
+		syncNativeBackgroundContext(bgPayload);
 		if (alerts.length === 0) return;
 		setActiveAlerts((prev) => {
 			const seen = new Set(prev.map((a) => a.id));
@@ -109348,7 +109445,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 			else if (tab === "schedule") setUnseenScheduleCount(0);
 			else if (tab === "exams") setUnseenExamsCount(0);
 			else if (tab === "files") setUnseenFilesCount(0);
-		});
+		}, void 0, { skipIfAppVisible: true });
 	}, [
 		portal,
 		optimisticReadNoticeIds,
@@ -110184,7 +110281,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", {
 					className: "lg:col-span-9 space-y-5",
 					children: [
-						!notifBannerDismissed && (osNotifPermission === "prompt" || osNotifPermission === "denied" || bgSyncStatus?.platform === "android" && !bgSyncStatus.ignoringBatteryOptimizations) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						!notifBannerDismissed && (osNotifPermission === "prompt" || osNotifPermission === "denied" || bgSyncStatus?.platform === "android" && (!bgSyncStatus.ignoringBatteryOptimizations || !bgSyncStatus.exactAlarmAllowed)) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							role: "region",
 							"aria-label": "إذن الإشعارات",
 							className: "flex flex-col gap-2.5 rounded-2xl border border-sky-200 dark:border-sky-900 bg-sky-50/90 dark:bg-sky-950/40 px-4 py-3 text-xs sm:text-sm",
@@ -110193,7 +110290,7 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 									className: "flex items-start gap-2.5 min-w-0",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, { className: "w-4 h-4 text-[#0F4C81] dark:text-sky-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 										className: "text-slate-800 dark:text-slate-100 leading-relaxed",
-										children: osNotifPermission === "prompt" ? "فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة حتى خارج التطبيق عند إضافة أو تعديل الدرجات والامتحانات والملفات والجداول والرسائل والتحديثات." : osNotifPermission === "denied" ? "الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والامتحانات والتبليغات والتحديثات." : "لضمان وصول الإشعارات المنبثقة حتى عند إغلاق التطبيق (خصوصاً هواتف شاومي وسامسونج)، ألغِي تقييد البطارية وفعّلي التشغيل التلقائي."
+										children: osNotifPermission === "prompt" ? "فعّلي إشعارات الجهاز لتصلكِ التنبيهات المنبثقة حتى خارج التطبيق عند إضافة أو تعديل الدرجات والامتحانات والملفات والجداول والرسائل والتحديثات." : osNotifPermission === "denied" ? "الإشعارات معطلة من إعدادات الجهاز. فعّليها من إعدادات التطبيق في الهاتف لتظهر التنبيهات المنبثقة للدرجات والامتحانات والتبليغات والتحديثات." : "لضمان وصول الإشعارات المنبثقة حتى عند إغلاق التطبيق (خصوصاً هواتف شاومي وسامسونج)، ألغِي تقييد البطارية وفعّلي التشغيل التلقائي والمنبه الدقيق."
 									})]
 								}),
 								notifActionMsg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
@@ -110214,6 +110311,12 @@ var StudentPortal = ({ studentId, initialGradeLevel, initialSection, onLogout })
 											onClick: () => void handleStudentBatteryExemption(),
 											className: "min-h-[34px] px-3 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer",
 											children: "استثناء البطارية"
+										}),
+										bgSyncStatus?.platform === "android" && !bgSyncStatus.exactAlarmAllowed && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => void handleStudentExactAlarmPermission(),
+											className: "min-h-[34px] px-3 rounded-xl bg-sky-700 text-white text-xs font-bold hover:bg-sky-800 cursor-pointer",
+											children: "ضبط المنبه الدقيق"
 										}),
 										isNativeNotificationPlatform() && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 											type: "button",
@@ -112938,9 +113041,13 @@ function App() {
 			});
 		};
 		checkPendingNativeAction();
+		clearOsDeliveredNotifications();
 		const onFocusBannerEvent = () => focusBanner(false);
 		const onVisibleCheck = () => {
-			if (document.visibilityState === "visible") checkPendingNativeAction();
+			if (document.visibilityState === "visible") {
+				clearOsDeliveredNotifications();
+				checkPendingNativeAction();
+			}
 		};
 		window.addEventListener("mutafawiqat:focus-update-banner", onFocusBannerEvent);
 		document.addEventListener("visibilitychange", onVisibleCheck);

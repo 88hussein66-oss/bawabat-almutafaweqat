@@ -93,6 +93,7 @@ import {
   type StudentSummary,
 } from '../utils/schoolLogic';
 import {
+  clearOsDeliveredNotifications,
   ensureOsNotificationChannel,
   getOsNotificationPermissionState,
   isNativeNotificationPlatform,
@@ -101,6 +102,7 @@ import {
   showOsLocalNotifications,
 } from '../utils/nativeNotifications';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { onIdTokenChanged } from 'firebase/auth';
 import { auth } from '../firebase';
 import { getBakedApiOrigin, resolveApiEndpointUrl } from '../utils/api';
 import {
@@ -493,12 +495,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [adminId]);
 
+  const [authRefreshToken, setAuthRefreshToken] = useState<string>(
+    () => auth.currentUser?.refreshToken || ''
+  );
+
+  useEffect(() => {
+    const unsubToken = onIdTokenChanged(auth, (firebaseUser) => {
+      setAuthRefreshToken(firebaseUser?.refreshToken || '');
+    });
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void clearOsDeliveredNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      unsubToken();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, []);
+
   const lastSyncedAdminSnapshotRef = useRef<string>('');
   useEffect(() => {
     if (!adminId || loadingMessages || !isNativeNotificationPlatform()) return;
     const serialized = serializeAdminBackgroundMessageSnapshot(adminId, adminMessages);
-    if (serialized === lastSyncedAdminSnapshotRef.current) return;
-    lastSyncedAdminSnapshotRef.current = serialized;
+    const syncKey = `${authRefreshToken}::${serialized}`;
+    if (syncKey === lastSyncedAdminSnapshotRef.current) return;
+    lastSyncedAdminSnapshotRef.current = syncKey;
 
     const githubRepo =
       getBakedGithubRepoSlug() ||
@@ -514,13 +539,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       firestoreDatabaseId: firebaseConfig.firestoreDatabaseId || '(default)',
       role: 'admin',
       adminId,
-      refreshToken: auth.currentUser?.refreshToken || '',
+      refreshToken: authRefreshToken || auth.currentUser?.refreshToken || '',
       adminSnapshotJson: serialized,
     });
   }, [
     adminId,
     adminMessages,
     loadingMessages,
+    authRefreshToken,
     publicConfig.apkDownloadUrl,
     publicConfig.iosDownloadUrl,
   ]);
@@ -570,7 +596,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 message: (m.subject ? `${m.subject} — ` : '') + m.body.trim().slice(0, 72),
                 targetTab: 'messages',
                 createdAt: m.createdAt || new Date().toISOString(),
-              }))
+              })),
+              undefined,
+              undefined,
+              { skipIfAppVisible: true }
             );
           }
         }

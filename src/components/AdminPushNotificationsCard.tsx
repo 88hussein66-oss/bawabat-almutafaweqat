@@ -18,6 +18,7 @@ import {
   getNativeBackgroundSyncStatus,
   openNativeAppNotificationSettings,
   openNativeOemAutostartSettings,
+  requestNativeExactAlarmPermission,
   requestNativeIgnoreBatteryOptimizations,
   runNativeBackgroundCheckNow,
   sendNativeTestHeadsUpNotification,
@@ -172,6 +173,23 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
     }
   };
 
+  const handleRequestExactAlarmPermission = async () => {
+    setFeedback(null);
+    const ok = await requestNativeExactAlarmPermission();
+    if (ok) {
+      setFeedback({
+        type: 'ok',
+        text: 'تم فتح إعداد المنبه الدقيق. فعّلي السماح لتعمل تنبيهات الخلفية بسرعة ودون أي أيقونة ثابتة.',
+      });
+      window.setTimeout(() => void syncStatus(), 1200);
+    } else {
+      setFeedback({
+        type: 'err',
+        text: 'افتحي إعدادات التطبيق > المنبهات والتذكيرات لتفعيل الفحص الدقيق في أندرويد 12+.',
+      });
+    }
+  };
+
   const handleOpenAutostartOrNotifSettings = async () => {
     setFeedback(null);
     if (isAndroidNative) {
@@ -316,12 +334,12 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
           </div>
           <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
             <span className="text-slate-500 dark:text-slate-400">مراقب الخلفية</span>
-            <span className={bgStatus.firebaseMessagingConfigured || bgStatus.foregroundServiceRunning ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-amber-700 dark:text-amber-300'}>
+            <span className={bgStatus.firebaseMessagingConfigured || bgStatus.exactAlarmAllowed || bgStatus.workManagerScheduled ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-amber-700 dark:text-amber-300'}>
               {bgStatus.firebaseMessagingConfigured
                 ? 'دفع فوري (FCM/APNs)'
-                : bgStatus.foregroundServiceRunning
-                ? 'خدمة نشطة بالخلفية'
-                : 'فحص دوري بالخلفية'}
+                : bgStatus.exactAlarmAllowed
+                ? 'مفعّل (فحص تلقائي بدون أيقونة ثابتة)'
+                : 'مجدول بالخلفية'}
             </span>
           </div>
           <div className="px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
@@ -356,6 +374,17 @@ export const AdminPushNotificationsCard: React.FC<AdminPushNotificationsCardProp
           >
             <BatteryCharging className="w-3.5 h-3.5" />
             <span>استثناء البطارية (شاومي/سامسونج)</span>
+          </button>
+        )}
+
+        {isAndroidNative && bgStatus && !bgStatus.exactAlarmAllowed && (
+          <button
+            type="button"
+            onClick={handleRequestExactAlarmPermission}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition-colors cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            <span>تفعيل الفحص الدقيق (أندرويد 12+)</span>
           </button>
         )}
 

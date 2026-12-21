@@ -88,11 +88,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
-        // Called as part of the transition from the background to the active state.
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        application.applicationIconBadgeNumber = 0
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused while the application was inactive.
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        application.applicationIconBadgeNumber = 0
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
@@ -148,11 +150,13 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         CAPPluginMethod(name: "syncBackgroundContext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearStudentBackgroundContext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearUpdateNotification", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearDeliveredNotifications", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "consumePendingLaunchAction", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isFirebaseMessagingConfigured", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showLocalAlerts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getBackgroundSyncStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestIgnoreBatteryOptimizations", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestExactAlarmPermission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openAppNotificationSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openOemAutostartSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendTestHeadsUpNotification", returnType: CAPPluginReturnPromise),
@@ -367,6 +371,14 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
         call.resolve(["ok": true])
     }
 
+    @objc func clearDeliveredNotifications(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            UIApplication.shared.applicationIconBadgeNumber = 0
+        }
+        call.resolve(["ok": true])
+    }
+
     @objc func consumePendingLaunchAction(_ call: CAPPluginCall) {
         Self.pendingLock.lock()
         let tab = Self.pendingTargetTab
@@ -434,6 +446,10 @@ public class NativeUpdaterPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloa
 
     @objc func requestIgnoreBatteryOptimizations(_ call: CAPPluginCall) {
         call.resolve(["opened": false, "alreadyIgnoring": true])
+    }
+
+    @objc func requestExactAlarmPermission(_ call: CAPPluginCall) {
+        call.resolve(["opened": false, "alreadyAllowed": true])
     }
 
     @objc func openAppNotificationSettings(_ call: CAPPluginCall) {
